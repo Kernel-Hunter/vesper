@@ -12,7 +12,7 @@ import threading
 import pytest
 
 from vesper import browser as br
-from vesper.workspace import Workspace
+from vesper.workspace import ToolError, Workspace
 
 
 def _installed_browser():
@@ -157,7 +157,7 @@ def fake(monkeypatch):
 
 def test_the_tool_asks_per_site_and_plan_mode_only_reads(tmp_path, fake):
     asked = []
-    ws = Workspace(tmp_path, mode="ask", approve=lambda a: asked.append(a) or "yes")
+    ws = Workspace(tmp_path, mode="ask", approve=lambda a: asked.append(a) or "yes", web_open=True)
     tool = next(t for t in ws.tools() if t.name == "browser")
     assert "No page is open" in tool.invoke({"action": "read"})
     assert "Page: Fake | https://localhost:3000" in tool.invoke({"action": "open", "url": "localhost:3000"})
@@ -175,7 +175,19 @@ def test_the_tool_asks_per_site_and_plan_mode_only_reads(tmp_path, fake):
 
 def test_no_browser_no_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(br, "find_binary", lambda: None)
-    assert "browser" not in [t.name for t in Workspace(tmp_path).tools()]
+    assert "browser" not in [t.name for t in Workspace(tmp_path, web_open=True).tools()]
+
+
+def test_outside_search_the_browser_stays_on_localhost(tmp_path, fake):
+    ws = Workspace(tmp_path, mode="yolo")
+    tool = next(t for t in ws.tools() if t.name == "browser")  # for testing local web apps
+    assert "Page: Fake | http://localhost:3000" in tool.invoke({"action": "open", "url": "http://localhost:3000"})
+    with pytest.raises(ToolError, match="local dev servers"):
+        ws.browser("open", "https://example.com")
+    out = tool.invoke({"action": "click", "target": 9})  # a link out to the web is left at once
+    assert "stays on localhost" in out and fake.calls[-1] == ("open", "about:blank")
+    ws.web_open = True  # during /search any site
+    assert "example.com" in ws.browser("open", "https://example.com")
 
 
 # ---------------------------------------------------------------- a real browser, when installed
@@ -194,7 +206,7 @@ def test_a_real_browser_reads_clicks_types_and_reports_errors(tmp_path, monkeypa
                                 directory=str(tmp_path))
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    ws = Workspace(tmp_path, mode="yolo")
+    ws = Workspace(tmp_path, mode="yolo", web_open=True)
     tool = next(t for t in ws.tools() if t.name == "browser")
     try:
         page = tool.invoke({"action": "open", "url": f"http://127.0.0.1:{srv.server_port}/"})

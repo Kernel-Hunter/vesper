@@ -92,4 +92,3 @@ def test_settings_api_saves_and_checks_the_small_model(client):
     assert client.post("/api/settings", json={"small_provider": "nope"}).status_code == 400
     r = client.post("/api/settings", json={"small_provider": "", "small_model": ""})
     assert r.json()["settings"]["small_provider"] == ""
-

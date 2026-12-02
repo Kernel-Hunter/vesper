@@ -230,7 +230,7 @@ def test_fetch_and_search_without_a_network(proj, monkeypatch):
 
     monkeypatch.setattr(web, "_get", get)
     asker = Asker("yes", "always")
-    ws = Workspace(proj, approve=asker, on_rule=lambda key, rule: asker.asked.append((key, rule)))
+    ws = Workspace(proj, approve=asker, on_rule=lambda key, rule: asker.asked.append((key, rule)), web_open=True)
     assert "# Install" in ws.web_fetch("example.com/docs")
     assert asker.asked[0]["kind"] == "web" and asker.asked[0]["host"] == "example.com" and asker.asked[0]["rule"] == "example.com"
     first = ws.web_fetch("https://example.com/long")                       # "always": the host becomes a rule
@@ -241,10 +241,9 @@ def test_fetch_and_search_without_a_network(proj, monkeypatch):
         ws.web_fetch("https://example.com/pic")
     with pytest.raises(ToolError, match="http or https"):
         ws.web_fetch("file:///etc/passwd")
-    found = ws.web_search("first hit")
-    assert found.startswith("1. First hit\n   https://example.com/a\n   About the first.") and "2. Second\n   https://example.org/b" in found
+    assert not hasattr(ws, "web_search")
     with pytest.raises(ToolError):
-        Workspace(proj).web_fetch("https://example.com/docs")              # nobody to ask: refused
+        Workspace(proj, web_open=True).web_fetch("https://example.com/docs")              # nobody to ask: refused
 
 
 def test_search_uses_a_key_when_there_is_one_and_never_fights_a_human_check(monkeypatch):
@@ -576,7 +575,7 @@ def test_the_fixed_part_of_the_prompt_comes_first(proj, tmp_path):
     a, b = prompts.agent_system_prompt(proj), prompts.agent_system_prompt(other)
     shared = len(a) - len(a.split("# Environment")[1]) - len("# Environment")
     assert a[:shared] == b[:shared] and shared > 2500 and str(proj) not in a[:shared]
-    for tool in ("update_tasks", "web_fetch", "edit_file", "change_directory", "/search"):
+    for tool in ("update_tasks", "edit_file", "change_directory", "/search"):
         assert tool in a
     assert "web_search" not in a  # only /search searches the web
     assert "web_search" not in [t.name for t in Workspace(proj).tools()]
@@ -678,3 +677,17 @@ def test_engine_undo_compact_and_permissions_api(server, make_client, tmp_path, 
     assert client.post("/api/settings", json={"agent_mode": "plan"}).json()["settings"]["agent_mode"] == "plan"
     assert client.post("/api/settings", json={"thinking": "max"}).status_code == 400
     assert client.post("/api/chats/chat-1/undo", json={}, headers={"X-Token": "wrong"}).status_code in (401, 403)
+
+
+def test_the_agent_has_no_web_search_tool(proj):
+    from vesper import subagents
+
+    assert "web_search" not in {t.name for t in Workspace(proj).tools()}
+    ws = Workspace(proj)
+    assert "web_fetch" not in {t.name for t in ws.tools()}          # only /search opens it
+    with pytest.raises(ToolError, match="/search"):
+        ws.web_fetch("https://example.com")
+    ws.web_open = True
+    assert "web_fetch" in {t.name for t in ws.tools()}
+    assert "web_search" not in subagents.TOOLS
+    assert "web_search" not in prompts.agent_system_prompt(proj).replace("no search tool", "")

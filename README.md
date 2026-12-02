@@ -317,23 +317,25 @@ rule for that one tool. When the servers offer many tools, the model gets two sm
 
 Vesper is a coding agent, and it stays one. It turns down requests that have nothing to do
 with software (a recipe, a poem, trivia), also when they ask for the answer in a file, and
-it never searches the web by itself. `web_fetch` reads a page whose address it has, such as
-documentation, and in `ask` mode it asks before it reads a site for the first time.
+it never goes to the web by itself: it has no search tool, and it reads pages only while it
+answers a `/search`.
 
 Searching is yours to start: `/search TEXT` searches the web for anything, coding or not,
-and answers with a list of sources. It uses LangSearch (`LANGSEARCH_API_KEY`, set with
-`/search key`); without that key it falls back to a `BRAVE_API_KEY` or `TAVILY_API_KEY` in
-`~/.vesper/.env`, then to DuckDuckGo, which sometimes asks automated clients for a human
-check that Vesper does not try to get around.
+and answers with a list of sources. During that answer only, Vesper may also read a result
+in full with `web_fetch` (in `ask` mode it asks before it reads a site for the first time).
+It uses LangSearch (`LANGSEARCH_API_KEY`, set with `/search key`); without that key it falls
+back to a `BRAVE_API_KEY` or `TAVILY_API_KEY` in `~/.vesper/.env`, then to DuckDuckGo,
+which sometimes asks automated clients for a human check that Vesper does not try to get
+around.
 
 ### A browser for web apps
 
 When a Chrome-family browser is installed (Chrome, Chromium, Edge, Brave, or one that
-Playwright downloaded), Vesper gets a `browser` tool. It opens a page in a headless window
+Playwright downloaded), Vesper gets a `browser` tool, but only while it answers a
+`/search`; otherwise the agent has no browser. It opens a page in a headless window
 with a fresh profile, reads the page's text with its buttons, links and fields numbered,
 clicks and types by number, and goes back. Each result lists uncaught errors, console
-errors and failed requests, so Vesper can start your dev server, try the page and fix what
-breaks. It asks before it opens a site for the first time, does not click or type in `plan`
+errors and failed requests, so a `/search` answer can read pages that need clicks. It asks before it opens a site for the first time, does not click or type in `plan`
 mode, and closes the browser after five idle minutes. It is tested on macOS and Linux; on
 Windows it may not start yet. Set `VESPER_BROWSER` to pick a
 browser binary.
@@ -723,7 +725,7 @@ Found a security problem? Please report it privately, see [SECURITY.md](SECURITY
           └──────────────── coder.Session ─────────────────────────────┘
                                  │  LangGraph create_agent loop
                                  ▼
-               workspace.Workspace: list_files, read_file, glob, grep, web_fetch,
+               workspace.Workspace: list_files, read_file, glob, grep,
                change_directory, write_file, edit_file, run_command,
                command_output, update_tasks, and the tools of MCP servers (mcp.py)
                                  │
