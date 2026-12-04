@@ -165,5 +165,14 @@ def agent_system_prompt(cwd: Path, plan: bool = False) -> str:
     from vesper.memory import prompt_section
 
     instructions += prompt_section(cwd)
+    from vesper.onboarding import load_config
+
+    if load_config().get("repo_map", True) is not False:
+        from vesper import repomap
+
+        mapped = repomap.cached(Path(cwd).resolve())
+        if mapped:
+            instructions += ("\n\n# Repository map\nThe project's most used files and their definitions "
+                             "(path, then line: definition). Read a file before you change it.\n" + mapped)
     return AGENT_PROMPT.format(environment=environment(cwd), instructions=instructions,
                                plan=PLAN_PROMPT if plan else "")

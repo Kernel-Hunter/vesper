@@ -233,6 +233,13 @@ regular expression on the tool name, and Claude Code's names (`Write`, `Edit`, `
 and again after every change to it. `/hooks` lists what is configured. Commands run in your
 system shell (cmd.exe on Windows).
 
+### A map of the project
+
+Each conversation starts with a short map of the project: the files that most other files
+use, with their top-level classes and functions (about 1,500 tokens, built in milliseconds).
+The agent knows where things are before it searches, much like Aider's repo map. Put
+`"repo_map": false` in `~/.vesper/config.json` to leave it out.
+
 ### Helpers for big searches
 
 The agent can hand a question to a helper: a second agent with a fresh context that can read,
