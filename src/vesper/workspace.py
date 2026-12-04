@@ -499,6 +499,9 @@ class Workspace:
             raise ToolError("old_string is empty. Use write_file to replace a whole file.")
         if old_string == new_string:
             raise ToolError("old_string and new_string are the same.")
+        if old_string not in text and "\\n" in old_string and "\n" not in old_string:
+            # Small models sometimes escape the newlines twice: "\\n" arrives as backslash + n.
+            old_string, new_string = _unescape(old_string), _unescape(new_string)
         if old_string not in text:
             old_string, new_string = _without_line_numbers(old_string, new_string)
         hits, how = text.count(old_string), ""
@@ -1074,6 +1077,11 @@ def _without_line_numbers(old: str, new: str) -> tuple[str, str]:
 
 def _indent(line: str) -> str:
     return line[: len(line) - len(line.lstrip())]
+
+
+def _unescape(s: str) -> str:
+    """Text whose newlines, tabs and quotes came escaped once too often."""
+    return s.replace("\\n", "\n").replace("\\t", "\t").replace('\\"', '"')
 
 
 def _find_block(text: str, old: str) -> list[tuple[int, int]]:

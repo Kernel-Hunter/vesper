@@ -60,6 +60,12 @@ INTERRUPTED = "Interrupted by the user before this finished."
 SUMMARY_OPEN, SUMMARY_ACK = "<summary>", "Understood. I will continue from this summary."
 TURN_ID_PREFIX = "vesper-turn-"  # id of the user's message in a turn, so a rewind finds that turn's file copies
 SUPERSEDED = "[This file was read again later in the conversation; use the newer result.]"
+# The last sentences of a reply that announce a step instead of taking it.
+ANNOUNCED = re.compile(r"\b(let'?s|let me(?! know)|i'?ll|i will|i'm going to|we'?ll|we will|we need to|"
+                       r"next,? i|now,? i|first,? i)\b(?![^.!\n]*\b(if you|when you|once you)\b)", re.IGNORECASE)
+FOLLOW_THROUGH_HINT = ("You described a step but did not take it. If the user asked for that work, do it now "
+                       "with your tools. If it is done, or you need the user's answer first, say so in one line.")
+
 RETRY_HINT = ("Your last reply was empty or was a tool call whose arguments were not valid JSON. "
               "Reply again: either call the tool with valid JSON arguments or answer in text.")
 
@@ -484,6 +490,7 @@ class Session:
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
+        self._nudged = False                        # sent back once this turn for announcing a step without taking it
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
         workspace.on_change = self._on_change
@@ -652,7 +659,8 @@ class Session:
             last = state["messages"][-1] if state["messages"] else None
             if not isinstance(last, AIMessage) or last.tool_calls:
                 return None
-            return session._run_check() or session._run_review(last) or session._run_stop_hooks(last)
+            return (session._run_check() or session._run_review(last) or session._follow_through(last)
+                    or session._run_stop_hooks(last))
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
 
@@ -748,6 +756,23 @@ class Session:
                             f"right, ignore what is wrong, then finish:\n\n{reply[:4000]}",
                             id=f"vesper-check-{self._turn_id}",
                             additional_kwargs={CHECK_KEY: {"command": "Review", "code": 1, "output": reply[:4000]}})
+        return {"messages": [note], "jump_to": "model"}
+
+    def _follow_through(self, last: AIMessage) -> dict | None:
+        """Small models often end a turn by saying what they will do ("Let's add the flag") without
+        calling a tool. Send them back once per turn to do it."""
+        ws = self.workspace
+        if self._nudged or ws.stopped or ws.mode == "plan":
+            return None
+        tail = text_of(last.content).strip()[-300:]
+        if not ANNOUNCED.search(tail) or tail.endswith("?"):
+            return None
+        self._nudged = True
+        self._event("notice", {"text": "The model said what it would do but stopped; Vesper asked it to go on."})
+        self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        note = HumanMessage(FOLLOW_THROUGH_HINT, id=f"vesper-check-{self._turn_id}",
+                            additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 1,
+                                                           "output": "Stopped before doing the announced step."}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_stop_hooks(self, last: AIMessage) -> dict | None:
@@ -1239,7 +1264,7 @@ class Session:
         self.workspace.stopped = False
         self.start_with_preferred()  # a model that ran out earlier may be usable again
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
-        self._stand_in_hops = 0
+        self._stand_in_hops, self._nudged = 0, False
         self.workspace._seen.clear()
         if self.workspace.hooks is not None:  # UserPromptSubmit hooks may block the message or add context
             blocked, context = self.workspace.hooks.prompt(self.workspace.root, shown or text)

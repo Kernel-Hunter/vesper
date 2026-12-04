@@ -254,8 +254,9 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
 
         # The native API, not the OpenAI-compatible one: only it accepts a context size.
         base = (_base_url(p) or "").rstrip("/").removesuffix("/v1")
+        # A wedged Ollama server never answers; give up after 5 minutes without a byte instead of hanging.
         return ChatOllama(model=model, temperature=temperature, base_url=base, num_ctx=ollama_context_tokens(),
-                          reasoning=True if thinking != "off" else None)
+                          reasoning=True if thinking != "off" else None, client_kwargs={"timeout": 300})
     from langchain_openai import ChatOpenAI
 
     if p.id == "openai":

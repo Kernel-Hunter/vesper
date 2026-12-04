@@ -78,6 +78,7 @@ def test_fake_llm_off_by_default(server, monkeypatch):
     llm = server.prov.get_llm("ollama")
     # The native client, with a context window large enough for an agent (the default is 4096).
     assert isinstance(llm, ChatOllama) and llm.num_ctx >= 8192 and not llm.base_url.endswith("/v1")
+    assert llm.client_kwargs.get("timeout")  # a wedged server must not hang the turn forever
     monkeypatch.setenv("VESPER_OLLAMA_CTX", "32768")
     assert server.prov.get_llm("ollama").num_ctx == 32768 and server.prov.context_tokens("ollama") == 32768
     monkeypatch.setenv("GROQ_API_KEY", "x")
