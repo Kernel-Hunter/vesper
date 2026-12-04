@@ -9,6 +9,7 @@ export interface ModelInfo {
   input: number | null
   output: number | null
   free: boolean | null
+  free_tier?: boolean
   /** provider: the provider's own list; openrouter: the maker's list price; local: runs on this computer. */
   price_source: 'provider' | 'openrouter' | 'local' | null
 }
@@ -27,13 +28,14 @@ const money = (n: number): string => (n === 0 ? '$0' : `$${Number(n.toPrecision(
 
 /** "Free", "$0.15 / $0.6" (input / output per million tokens), or "" when the price is unknown. */
 export function formatPrice(m: ModelInfo): string {
-  if (m.free) return m.price_source === 'local' ? 'Local' : 'Free'
+  if (m.free) return m.price_source === 'local' ? 'Local' : m.free_tier ? 'Free tier' : 'Free'
   if (m.input === null || m.output === null) return ''
   return `${money(m.input)} / ${money(m.output)}`
 }
 
 export function priceTitle(m: ModelInfo): string {
   if (m.price_source === 'local') return 'Runs on this computer: no cost per token'
+  if (m.free_tier) return 'Free with a free key, within its daily and per-minute limits; paid use beyond them'
   if (m.free) return 'Free to use (the provider may limit how often)'
   if (m.input === null || m.output === null) return 'The provider does not publish a price for this model in its list'
   const source = m.price_source === 'openrouter' ? " (the maker's list price, as listed on OpenRouter)" : ''

@@ -270,3 +270,18 @@ def test_known_price_reads_saved_lists_only_and_a_turn_reports_its_cost(tmp_path
     assert first["cost"] == 6.0 and first["total_cost"] == 6.0  # 1M in at $2 + 0.5M out at $8
     second = next(d for e, d in list(s.ask("b")) if e == "usage")
     assert second["total_cost"] == 12.0
+
+
+def test_gemini_tool_calls_go_back_with_their_thought_signature():
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from vesper import providers as pv
+
+    pv._keep_signatures({"choices": [{"delta": {"tool_calls": [
+        {"id": "sig-1", "extra_content": {"google": {"thought_signature": "SIG"}}}]}}]})
+    llm = pv.gemini_chat()(model="gemini-2.5-flash", api_key="x", base_url="http://localhost:1")
+    calls = [{"id": "sig-1", "name": "t", "args": {}}, {"id": "other", "name": "t", "args": {}}]
+    messages = [HumanMessage("hi"), AIMessage("", tool_calls=calls),
+                ToolMessage("ok", tool_call_id="sig-1"), ToolMessage("ok", tool_call_id="other")]
+    sent = llm._get_request_payload(messages)["messages"][1]["tool_calls"]
+    assert [c["extra_content"]["google"]["thought_signature"] for c in sent] == ["SIG", pv.SKIP_SIGNATURE]

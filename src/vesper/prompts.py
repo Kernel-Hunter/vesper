@@ -113,6 +113,14 @@ COMPACT_PROMPT = (
     "most 300 words. Do not address the user and do not add anything that is not in the text."
 )
 
+REVIEW_TASK = (
+    "Review a change another agent just made. Read the files you need. The user asked:\n\n{request}\n\n"
+    "The agent said when it finished:\n\n{answer}\n\nThe diff of the files it changed:\n\n{diff}\n\n"
+    "Check only for real problems: parts of the request not done, bugs, broken code, or a claim in its answer "
+    "that the diff does not back. Ignore style. If there is nothing real, reply with the single word DONE. "
+    "Otherwise list each problem in one line with the file and what to fix."
+)
+
 TITLE_PROMPT = (
     "Write a title of at most six words for a conversation that starts with the user's message "
     "below. Name the task, not the user. No quotes, no final period, no emoji. Reply with the title only."

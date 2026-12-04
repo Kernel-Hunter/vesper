@@ -116,3 +116,45 @@ def test_fallback_api_saves_the_setting_and_a_custom_order(client):
     assert client.post("/api/fallback", json={"chain": [{"provider": "nope", "model": "x"}]}).status_code == 400
     assert client.post("/api/fallback", json={"chain": None}).json()["chain"] is None
     assert client.get("/api/fallback").json()["enabled"] is True
+
+
+class CannotChat(ToolFake):
+    def _generate(self, *args, **kwargs):
+        raise ApiError(400, "Error code: 400")
+
+    def _stream(self, *args, **kwargs):
+        raise ApiError(400, "Error code: 400")
+
+
+def test_a_stand_in_that_fails_for_any_reason_hands_on_to_the_next(tmp_path, monkeypatch):
+    """The real case: a rate limit moved the turn to a voice-only model, which refused with a 400."""
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(OutOfCredits(messages=iter([])), Workspace(proj, mode="yolo"), store, provider="openrouter", model="paid")
+    done = ToolFake(disable_streaming=True, messages=iter([AIMessage("Done on the third model.")]))
+    models = {"broken": CannotChat(messages=iter([])), "good": done}
+    monkeypatch.setattr(prov, "get_llm", lambda provider=None, model=None, **kw: models[model])
+    s.switcher = fallback.Switcher([{"provider": "openrouter", "model": "paid", "label": "OpenRouter"},
+                                    {"provider": "google", "model": "broken", "label": "Google"},
+                                    {"provider": "groq", "model": "good", "label": "Groq"}])
+    events = list(s.ask("fix the bug"))
+    assert (s.provider, s.model) == ("groq", "good") and not any(k == "error" for k, _ in events)
+    store.close()
+
+
+def test_models_that_cannot_chat_stay_out_of_the_order(monkeypatch):
+    for model in ("gemini-3.8-live", "lyria-3-pro-preview", "gemini-3.5-live-translate-preview", "gemini-3-pro-image"):
+        assert fallback._skip(model)
+    assert not fallback._skip("gemini-3-flash-preview")
+    monkeypatch.setattr(fallback, "settings", lambda: {"enabled": True, "chain": [
+        {"provider": "google", "model": "gemini-3.8-live"}, {"provider": "google", "model": "gemini-2.5-flash"}]})
+    assert [c["model"] for c in fallback.chain_for("google", "x")] == ["gemini-2.5-flash"]
+
+
+def test_gemini_flash_counts_as_free_and_pro_does_not():
+    models = [{"id": i, "free": False} for i in ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-flash-latest",
+                                                 "gemma-4-31b-it", "gemini-3.1-pro-preview", "gemini-4-neon")]
+    prov._mark_free_tier(prov.PROVIDERS["google"], models)
+    assert [m["id"] for m in models if m["free"]] == ["gemini-2.5-flash", "gemini-3-flash-preview",
+                                                     "gemini-flash-latest", "gemma-4-31b-it"]

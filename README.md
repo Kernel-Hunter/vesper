@@ -240,6 +240,13 @@ use, with their top-level classes and functions (about 1,500 tokens, built in mi
 The agent knows where things are before it searches, much like Aider's repo map. Put
 `"repo_map": false` in `~/.vesper/config.json` to leave it out.
 
+### A second look before it finishes
+
+Type `/review on` and, after any answer that changed files, a helper reads the diff next to
+your request before Vesper says it is done. If the helper finds a real problem (a missed part
+of the request, a bug, a broken test), Vesper fixes it first. It runs once per answer and
+costs one extra helper call. `/review off` turns it off.
+
 ### Helpers for big searches
 
 The agent can hand a question to a helper: a second agent with a fresh context that can read,

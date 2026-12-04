@@ -25,7 +25,7 @@ FAMILY_RANK: tuple[str, ...] = (
     "kimi-k3", "deepseek-v4", "gemini-3.8", "grok-4", "qwen3.7", "muse-spark", "muse-glimmer", "mistral-large-4",
     "mistral-medium-3.5", "step-5", "nemotron-3-ultra", "glm-5", "kimi-k2", "qwen3.8", "qwen-3.8", "minimax-m2",
     "gemini-3.6", "north-mini-code", "nemotron-3.5-super", "qwen3-coder", "glm-4.6", "deepseek-v3", "deepseek-r1",
-    "gpt-oss-120b", "gemini-3.5-flash-lite", "gemini-3", "devstral", "mistral-large", "codestral", "gemma-4-31b",
+    "gpt-oss-120b", "gemini-3.5-flash-lite", "gemini-3", "gemini-2.5-flash", "devstral", "mistral-large", "codestral", "gemma-4-31b",
     "gemma-4", "llama-4-maverick", "qwen3-235b", "claude-haiku", "nemotron-3.5-lightning", "mistral-medium",
     "qwen3-32b", "gpt-oss-20b", "llama-3.3-70b", "mistral-small", "gemma-3", "llama-3.1-8b",
 )
@@ -58,6 +58,11 @@ def _status(exc: BaseException) -> int | None:
         if isinstance(code, int) and 100 <= code < 600:
             return code
     return None
+
+
+def too_long(exc: BaseException) -> bool:
+    """The prompt is over the model's window: the next model would fail the same way."""
+    return bool(_CONTEXT.search(f"{type(exc).__name__}: {exc}"))
 
 
 def classify(exc: BaseException) -> str | None:
@@ -144,7 +149,8 @@ def _variant_penalty(model_id: str) -> int:
 def _skip(model_id: str) -> bool:
     """Models that are not chat models: embeddings, speech, images, moderation, guards."""
     return bool(re.search(r"embed|whisper|tts|audio|image|moderation|guard|rerank|ocr|dall|sora|"
-                          r"transcri|realtime|search-preview", model_id, re.I))
+                          r"transcri|realtime|search-preview|live|lyria|music|translate|robotics|"
+                          r"computer-use|deep-research|banana|imagen|veo|antigravity|customtools", model_id, re.I))
 
 
 # Providers whose keys come with a free plan: models they list cost nothing within the limits.
@@ -197,7 +203,8 @@ def auto_chain(main_provider: str, main_model: str) -> list[dict]:
         usable = [m for m in models if m.get("tools") is not False and not _skip(m["id"])]
         on_free_plan = p.id in FREE_PLAN_PROVIDERS
         for m in usable:
-            if m.get("free") or (on_free_plan and m.get("free") is None and rank(m["id"]) < len(FAMILY_RANK)):
+            if m.get("free") or (on_free_plan and m.get("free") is None and rank(m["id"]) < len(FAMILY_RANK)
+                                 and p.id not in prov.FREE_TIER):  # there the catalog knows which models are free
                 free.append((p.id, m["id"]))
         paids = [m for m in usable if m.get("free") is False or (m.get("free") is None and not on_free_plan)]
         if paids:  # one model per paid key: its strongest known one
@@ -223,7 +230,7 @@ def chain_for(main_provider: str, main_model: str) -> list[dict]:
     saved = settings()["chain"]
     if saved:
         return [{**c, "label": prov.PROVIDERS[c["provider"]].label, "free": None, "why": "your order"}
-                for c in saved if c["provider"] in prov.PROVIDERS]
+                for c in saved if c["provider"] in prov.PROVIDERS and not _skip(c["model"])]
     return auto_chain(main_provider, main_model)
 
 

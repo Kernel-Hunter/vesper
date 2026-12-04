@@ -667,3 +667,18 @@ def test_engine_undo_compact_and_permissions_api(server, make_client, tmp_path, 
     assert client.post("/api/settings", json={"agent_mode": "plan"}).json()["settings"]["agent_mode"] == "plan"
     assert client.post("/api/settings", json={"thinking": "max"}).status_code == 400
     assert client.post("/api/chats/chat-1/undo", json={}, headers={"X-Token": "wrong"}).status_code in (401, 403)
+
+
+def test_review_before_done_sends_back_what_is_missing_once(proj, monkeypatch):
+    monkeypatch.setattr("vesper.onboarding.load_config", lambda: {"review": True})
+    replies = [call("write_file", "w1", path="add.py", content="def add(a, b):\n    return a - b\n"),
+               AIMessage("Added add()."),
+               AIMessage("add.py: add() subtracts instead of adding."),   # the reviewer
+               call("edit_file", "e1", path="add.py", old_string="a - b", new_string="a + b"),
+               AIMessage("Fixed.")]
+    s = Session(ToolFake(disable_streaming=True, messages=iter(replies)), Workspace(proj, mode="yolo"))
+    events = list(s.ask("write add(a, b) that adds"))
+    assert (proj / "add.py").read_text() == "def add(a, b):\n    return a + b\n"
+    review = [d for e, d in events if e == "tool_end" and d["name"] == "run_check"]
+    assert len(review) == 1 and not review[0]["ok"] and "subtracts" in review[0]["output"]
+    assert s.history[-1].content == "Fixed."  # one review per turn: the fix is not reviewed again

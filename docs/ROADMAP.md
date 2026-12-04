@@ -8,6 +8,11 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Done
 
+- **Check before done** (0.43.0): with `/review on`, a read-only helper checks the turn's diff
+  against the request before the agent finishes, once per turn, and hands back what is missing.
+- **Fallback that keeps going** (0.43.0): a stand-in model that fails for any reason hands on to
+  the next one; models that cannot chat (voice, music, images) stay out of the order; Gemini
+  Flash and Gemma count as free on a free key; Gemini tool calls keep their thought signatures.
 - **MCP servers** (0.10.1): `~/.vesper/mcp.json` and a project's `.mcp.json`, stdio and
   Streamable HTTP, approval for project servers, approval for tools that change things,
   and `mcp_find` / `mcp_call` instead of dozens of schemas when servers offer many tools.
@@ -66,9 +71,8 @@ Amp, Warp, GitHub Copilot and Continue.
 Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and DeepSeek-TUI
 (December 2026), ranked by what moves coding quality and adoption most.
 
-1. **Check before done.** A reviewer pass before the agent says it is finished: a read-only helper checks the diff against the request and sends back what is missing.
-2. **Cache-friendly context.** Keep the prompt prefix stable across turns and clear old tool output instead of summarizing everything, so providers' prompt caches hit more often.
-3. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
-4. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-5. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
-6. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
+1. **Cache-friendly context.** Keep the prompt prefix stable across turns and clear old tool output instead of summarizing everything, so providers' prompt caches hit more often.
+2. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
+3. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
+4. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
+5. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.

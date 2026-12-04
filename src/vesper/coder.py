@@ -482,6 +482,7 @@ class Session:
         self._running = False                       # a turn is streaming (steering is possible)
         self._edited = False                        # a file changed since the last check
         self._check_rounds = 0                      # failed checks handed back in this turn
+        self._review_due = False                    # files changed this turn and no review ran yet
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
         workspace.on_change = self._on_change
@@ -650,7 +651,7 @@ class Session:
             last = state["messages"][-1] if state["messages"] else None
             if not isinstance(last, AIMessage) or last.tool_calls:
                 return None
-            return session._run_check() or session._run_stop_hooks(last)
+            return session._run_check() or session._run_review(last) or session._run_stop_hooks(last)
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
 
@@ -713,6 +714,39 @@ class Session:
         self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
         note = HumanMessage(checks.failure_prompt(command, code, tail), id=f"vesper-check-{self._turn_id}",
                             additional_kwargs={CHECK_KEY: {"command": command, "code": code, "output": shown}})
+        return {"messages": [note], "jump_to": "model"}
+
+    def _run_review(self, last: AIMessage) -> dict | None:
+        """Config "review": before finishing a turn that changed files, a read-only helper checks the
+        changes against the request once; what it finds missing goes back to the agent."""
+        from vesper import subagents
+        from vesper.onboarding import load_config
+        from vesper.prompts import REVIEW_TASK
+
+        ws = self.workspace
+        if self._review_due is not True or ws.stopped or ws.mode == "plan" or not load_config().get("review"):
+            return None
+        self._review_due = None  # once per turn: later edits do not ask for another review
+        diff = "\n".join(c["diff"] for c in self.changes() if c["diff"])[:20_000]
+        if not diff:
+            return None
+        request = next((user_text(m) for m in reversed(self.history) if isinstance(m, HumanMessage)
+                        and str(m.id or "").startswith(TURN_ID_PREFIX)), "")
+        call_id = f"review-{self._turn_id}"
+        self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Review"}})
+        began = time.monotonic()
+        reply = subagents.run(self, REVIEW_TASK.format(request=request[:4000], diff=diff,
+                                                       answer=text_of(last.content)[:2000]), 0).strip()
+        ok = reply.upper().startswith("DONE") or reply.startswith("Error:")
+        ms = int((time.monotonic() - began) * 1000)
+        self._event("tool_end", {"id": call_id, "name": "run_check", "output": reply[:4000], "ok": ok, "ms": ms})
+        if ok:
+            return None
+        self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        note = HumanMessage("A reviewer checked your changes against the request and found this. Fix what is "
+                            f"right, ignore what is wrong, then finish:\n\n{reply[:4000]}",
+                            id=f"vesper-check-{self._turn_id}",
+                            additional_kwargs={CHECK_KEY: {"command": "Review", "code": 1, "output": reply[:4000]}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_stop_hooks(self, last: AIMessage) -> dict | None:
@@ -842,6 +876,8 @@ class Session:
     def _on_change(self, path: Path, before: bytes | None) -> None:
         """A tool is about to write `path`: keep what was there (once per turn and file)."""
         self._edited = True
+        if self._review_due is False:
+            self._review_due = True
         if any(turn == self._turn_id and p == str(path) for turn, p, _ in self._copies):
             return
         if before is not None and len(before) > MAX_CHECKPOINT_BYTES:
@@ -1005,6 +1041,10 @@ class Session:
         from vesper import fallback
 
         reason = fallback.classify(exc)
+        if reason is None and self.switcher is not None and self.switcher.failed and not fallback.too_long(exc):
+            # Already on a stand-in model: any failure (a model that cannot chat, a timeout, a
+            # refused request) means it cannot take over, so try the next one.
+            reason = "gone"
         if self.switcher is None or reason is None:
             return False
         before = f"{self.provider}/{self.model}"
@@ -1194,7 +1234,7 @@ class Session:
         `images` are image content blocks (`attachments.image_block`), sent with this message only."""
         self.workspace.stopped = False
         self.start_with_preferred()  # a model that ran out earlier may be usable again
-        self._edited, self._check_rounds, self._stop_rounds = False, 0, 0
+        self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
         self.workspace._seen.clear()
         if self.workspace.hooks is not None:  # UserPromptSubmit hooks may block the message or add context
             blocked, context = self.workspace.hooks.prompt(self.workspace.root, shown or text)

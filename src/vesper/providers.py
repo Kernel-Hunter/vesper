@@ -8,6 +8,7 @@ different base URL covers them. Anthropic and Ollama get their own clients.
 from __future__ import annotations
 
 import json
+import functools
 import os
 import re
 import urllib.request
@@ -79,7 +80,7 @@ PROVIDERS: dict[str, Provider] = {
         Provider("anthropic", "Anthropic Claude", "anthropic", None, "ANTHROPIC_API_KEY", "claude-haiku-5-5",
                  "https://console.anthropic.com/settings/keys", ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5")),
         Provider("google", "Google Gemini", "openai", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", "gemini-2.5-flash",
-                 "https://aistudio.google.com/apikey", ("gemini-2.5-flash", "gemini-2.5-pro")),
+                 "https://aistudio.google.com/apikey", ("gemini-2.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash-lite")),
         Provider("deepseek", "DeepSeek", "openai", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY", "deepseek-chat",
                  "https://platform.deepseek.com/api_keys", ("deepseek-chat", "deepseek-flash", "deepseek-v4-pro", "deepseek-reasoner")),
         Provider("mistral", "Mistral", "openai", "https://api.mistral.ai/v1", "MISTRAL_API_KEY", "mistral-small-latest",
@@ -264,15 +265,57 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
         # No key yet: build anyway (the openai package refuses a missing key at construction);
         # the first request then fails with a clear "add your key" error instead of a crash.
         return ChatOpenAI(model=model, api_key=_key(p) or "not-set", use_responses_api=True, **extra)
+    chat = gemini_chat() if p.id == "google" else ChatOpenAI
     if thinking != "off":  # reasoning models take an effort level and no temperature
-        return ChatOpenAI(model=model, base_url=_base_url(p), api_key=_key(p) or "not-needed",
-                          reasoning_effort=thinking)
-    return ChatOpenAI(
+        return chat(model=model, base_url=_base_url(p), api_key=_key(p) or "not-needed",
+                    reasoning_effort=thinking)
+    return chat(
         model=model,
         temperature=temperature,
         base_url=_base_url(p),
         api_key=_key(p) or "not-needed",  # local servers ignore it
     )
+
+
+GEMINI_SIGNATURES: dict[str, str] = {}  # tool call id -> the thought_signature Gemini sent with it
+SKIP_SIGNATURE = "skip_thought_signature_validator"  # Google's documented value for calls it did not sign
+
+
+def _keep_signatures(response) -> None:
+    data = response if isinstance(response, dict) else getattr(response, "model_dump", dict)()
+    for choice in data.get("choices") or []:
+        for call in (choice.get("delta") or choice.get("message") or {}).get("tool_calls") or []:
+            signature = ((call.get("extra_content") or {}).get("google") or {}).get("thought_signature")
+            if signature and call.get("id"):
+                GEMINI_SIGNATURES[call["id"]] = signature
+
+
+@functools.cache
+def gemini_chat():
+    """ChatOpenAI for Gemini's OpenAI-compatible API, which refuses a tool call in the history
+    without the `thought_signature` it came with. LangChain drops it, so it is kept here by
+    tool call id and sent back."""
+    from langchain_openai import ChatOpenAI
+
+    class GeminiChat(ChatOpenAI):
+        def _convert_chunk_to_generation_chunk(self, chunk, *args, **kwargs):
+            _keep_signatures(chunk)
+            return super()._convert_chunk_to_generation_chunk(chunk, *args, **kwargs)
+
+        def _create_chat_result(self, response, *args, **kwargs):
+            _keep_signatures(response)
+            return super()._create_chat_result(response, *args, **kwargs)
+
+        def _get_request_payload(self, input_, *, stop=None, **kwargs):
+            payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+            for message in payload.get("messages", []):
+                for call in message.get("tool_calls") or []:
+                    # A call from another model, or from before a restart, gets the skip value.
+                    signature = GEMINI_SIGNATURES.get(call.get("id"), SKIP_SIGNATURE)
+                    call.setdefault("extra_content", {"google": {"thought_signature": signature}})
+            return payload
+
+    return GeminiChat
 
 
 REFUSED = ("unsupported", "not supported", "does not support", "doesn't support", "not allowed", "only the default",
@@ -493,6 +536,19 @@ def _public_prices(timeout: float) -> dict[str, dict]:
     return cached.get("prices", {})
 
 
+# Models a free key can use within its limits, though the maker also lists a price for them.
+# Checked by hand in December 2026: Flash, Flash-Lite and Gemma answer on a free Gemini key;
+# Pro and Gemini 4 report a quota of 0.
+FREE_TIER = {"google": re.compile(r"^(gemini-[\d.]+-flash(-lite)?(-preview)?|gemini-flash(-lite)?-latest|gemma-[\w.-]+-it)$")}
+
+
+def _mark_free_tier(p: Provider, models: list[dict]) -> None:
+    pattern = FREE_TIER.get(p.id)
+    for m in models if pattern else []:
+        if pattern.match(m["id"]):
+            m.update(free=True, free_tier=True)
+
+
 def _add_list_prices(p: Provider, models: list[dict], timeout: float) -> None:
     vendor = PRICE_SOURCES.get(p.id)
     if not vendor or all(m["input"] is not None for m in models):
@@ -531,6 +587,7 @@ def model_catalog(provider: str, timeout: float = CATALOG_TIMEOUT) -> dict:
             m.update(input=0.0, output=0.0, free=True, price_source="local")
     def without_list(error: str) -> dict:
         _add_list_prices(p, fallback, timeout)
+        _mark_free_tier(p, fallback)
         return {"models": fallback, "live": False, "error": error, "fetched_at": None}
 
     if p.id == "custom" and not _base_url(p):
@@ -549,6 +606,7 @@ def model_catalog(provider: str, timeout: float = CATALOG_TIMEOUT) -> dict:
     if not models:
         return without_list(f"{p.label} sent an empty model list.")
     _add_list_prices(p, models, timeout)
+    _mark_free_tier(p, models)
     order = {m: i for i, m in enumerate(p.suggestions)}
     unique = {m["id"]: m for m in models}
     models = sorted(unique.values(), key=lambda m: (order.get(m["id"], len(order)), m["id"].lower()))

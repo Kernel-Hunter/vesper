@@ -124,6 +124,7 @@ SLASH = {
     "/theme": "change the colors: /theme lists them, /theme dusk picks one",
     "/fallback": "switch models by itself when one runs out of credits (/fallback on, /fallback off, /fallback list)",
     "/small": "a cheaper model for summaries and chat titles (/small ollama llama3.2, /small off)",
+    "/review": "a helper checks each change against your request before Vesper finishes (/review on, /review off)",
     "/check": "tests or lint that run after Vesper edits files; failures go back to it (/check pytest -q, /check off)",
     "/checkpoints": "files at each of your messages; /checkpoints N puts them back as they were then",
     "/export": "save this conversation as Markdown or HTML (/export html [path])",
@@ -145,7 +146,7 @@ ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sess
 HELP_GROUPS = [
     ("Conversation", ["/new", "/resume", "/sessions", "/rewind", "/undo", "/checkpoints", "/compact", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/think"]),
-    ("How Vesper works", ["/plan", "/mode", "/check", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/mcp", "/status"]),
+    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/mcp", "/status"]),
     ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app"]),
 ]
@@ -1531,6 +1532,12 @@ class App:
             self.rewind(arg)
         elif cmd == "/compact":
             self.compact()
+        elif cmd == "/review":
+            on = arg.strip().lower()
+            if on in ("on", "off"):
+                save_config({"review": on == "on"})
+            state = "on" if load_config().get("review") else "off"
+            note(f"Review before done is {state}." + ("" if on in ("on", "off") else " Use /review on or /review off."))
         elif cmd == "/check":
             self.check(arg)
         elif cmd == "/diagnostics":
