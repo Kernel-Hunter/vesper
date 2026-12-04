@@ -18,7 +18,7 @@ and see exactly what the agent did. Use it with 17 model providers, or offline w
 
 [Install](#install) · [Quick start](#quick-start) · [Sessions and logs](#sessions-and-logs) · [Desktop app](#desktop-app) · [Models](#models) · [Safety](#safety) · [Contributing](#contributing)
 
-<img src="docs/terminal.svg" alt="Vesper in a terminal: it runs the tests, finds the bug, shows a diff, waits for approval, then runs the tests again" width="760">
+<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
 
 </div>
 
