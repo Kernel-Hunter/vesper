@@ -117,6 +117,7 @@ PROVIDERS: dict[str, Provider] = {
 # Ollama loads a model with a 4096-token window unless told otherwise. That is too small for
 # an agent (the system prompt, the tool list and one file fill it), so Vesper asks for more.
 OLLAMA_CONTEXT_TOKENS = 16_384
+OLLAMA_MAX_OUTPUT = 4096  # tokens in one reply
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed for hosted models
 
 
@@ -254,9 +255,11 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
 
         # The native API, not the OpenAI-compatible one: only it accepts a context size.
         base = (_base_url(p) or "").rstrip("/").removesuffix("/v1")
-        # A wedged Ollama server never answers; give up after 5 minutes without a byte instead of hanging.
+        # A wedged Ollama server never answers: give up after 5 minutes without a byte. A small model
+        # can also repeat one line forever; num_predict ends such a reply (an unset cap means no end).
         return ChatOllama(model=model, temperature=temperature, base_url=base, num_ctx=ollama_context_tokens(),
-                          reasoning=True if thinking != "off" else None, client_kwargs={"timeout": 300})
+                          num_predict=OLLAMA_MAX_OUTPUT, reasoning=True if thinking != "off" else None,
+                          client_kwargs={"timeout": 300})
     from langchain_openai import ChatOpenAI
 
     if p.id == "openai":
