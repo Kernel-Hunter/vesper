@@ -2064,7 +2064,7 @@ def main(argv: list[str] | None = None) -> int:
     if argv and argv[0] == "acp":
         from vesper import acp
 
-        return acp.main()
+        return acp.main(argv[1:])
     if argv and argv[0] == "telegram":
         from vesper.telegram import command as telegram_command
 

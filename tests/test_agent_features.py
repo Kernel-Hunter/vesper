@@ -682,3 +682,15 @@ def test_review_before_done_sends_back_what_is_missing_once(proj, monkeypatch):
     review = [d for e, d in events if e == "tool_end" and d["name"] == "run_check"]
     assert len(review) == 1 and not review[0]["ok"] and "subtracts" in review[0]["output"]
     assert s.history[-1].content == "Fixed."  # one review per turn: the fix is not reviewed again
+
+
+def test_a_loose_match_keeps_the_files_indent_levels_and_tabs():
+    from vesper.workspace import _fit_block
+
+    # The model collapsed 4 and 8 spaces to 2 and 4: the new lines land on 4, 8 and 12.
+    found = "    if x:\n        y = 1\n"
+    assert _fit_block(found, "  if x:\n    y = 1", "  if x:\n    y = 3\n    if y:\n      w = 0\n  q = 1") == (
+        "    if x:\n        y = 3\n        if y:\n            w = 0\n    q = 1\n")
+    # The file uses tabs and the model used spaces: the new lines use tabs.
+    assert _fit_block("\tif x:\n\t\ty = 1\n", "    if x:\n        y = 1", "    if x:\n        if y:\n            z = 0") == (
+        "\tif x:\n\t\tif y:\n\t\t\tz = 0\n")

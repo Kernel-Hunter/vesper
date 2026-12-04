@@ -20,6 +20,7 @@ import atexit
 import difflib
 import fnmatch
 import json
+import math
 import os
 import re
 import signal
@@ -1089,16 +1090,45 @@ def _find_block(text: str, old: str) -> list[tuple[int, int]]:
             if all(lines[i + j].strip() == want[j] for j in range(len(want)))]
 
 
+def _step(widths: list[int]) -> int:
+    """The indent unit of a block: the greatest common divisor of its indent widths (0 if flat)."""
+    return math.gcd(*widths) if widths else 0
+
+
 def _fit_block(found: str, old: str, new: str) -> str:
-    """`new`, indented like the block it replaces (`found`) instead of like `old`."""
-    have = next((_indent(line) for line in found.splitlines() if line.strip()), "")
-    gave = next((_indent(line) for line in old.splitlines() if line.strip()), "")
+    """`new`, indented like the block it replaces (`found`) instead of like `old`.
+
+    Each indent width of `old` maps to the indent of the matching line in the file, so a model
+    that wrote 2 and 4 spaces where the file has 4 and 8 (or spaces where it has tabs) still
+    lands on the file's levels. Lines of `new` deeper or shallower than any line of `old` move
+    by whole levels in the file's own unit."""
+    def width(line: str) -> int:
+        return len(_indent(line).expandtabs(4))
+
+    file_lines = [line for line in found.splitlines() if line.strip()]
+    old_lines = [line for line in old.splitlines() if line.strip()]
     lines = new.strip("\n").splitlines()
-    if have.startswith(gave):
-        lines = [have[len(gave):] + line if line.strip() else line for line in lines]
-    elif gave.startswith(have):
-        extra = gave[len(have):]
-        lines = [line.removeprefix(extra) for line in lines]
+    levels: dict[int, str] = {}
+    for o, f in zip(old_lines, file_lines):
+        levels.setdefault(width(o), _indent(f))
+    if levels:
+        model_unit = _step([width(x) for x in old_lines + lines if x.strip()]) or 4
+        file_indents = [_indent(f) for f in file_lines]
+        unit = "\t" if any("\t" in i for i in file_indents) else " " * (_step([len(i) for i in file_indents]) or model_unit)
+
+        def fit(line: str) -> str:
+            w, body = width(line), line.lstrip(" \t")
+            if w in levels:
+                return levels[w] + body
+            below = [k for k in levels if k < w]
+            if below:  # deeper than the nearest known level: add whole levels
+                k = max(below)
+                return levels[k] + unit * round((w - k) / model_unit) + body
+            k = min(levels)  # shallower than every known level: take whole levels off
+            drop = len(unit) * round((k - w) / model_unit)
+            return levels[k][: max(0, len(levels[k]) - drop)] + body
+
+        lines = [fit(line) if line.strip() else line for line in lines]
     newline = "\r\n" if "\r\n" in found else "\n"  # keep the file's line endings
     return newline.join(lines) + (newline if found.endswith("\n") else "")
 

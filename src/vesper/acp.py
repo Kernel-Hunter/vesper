@@ -541,8 +541,19 @@ class Agent:
                 acp.session.workspace.cancel()
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     """`vesper acp`: serve ACP on stdin and stdout until the editor closes them."""
+    import argparse
+
+    argparse.ArgumentParser(
+        prog="vesper acp",
+        description="Serve the Agent Client Protocol on stdin and stdout, for editors such as Zed. "
+                    "Your editor starts this command; you do not run it by hand.",
+        epilog='Zed: add {"agent_servers": {"Vesper": {"type": "custom", "command": "vesper", "args": ["acp"]}}} to settings.json.',
+    ).parse_args(sys.argv[2:] if argv is None else argv)
+    if sys.stdin.isatty():
+        print("vesper acp is waiting for an editor on stdin (JSON-RPC). Press ctrl+c to stop; "
+              "see vesper acp --help.", file=sys.stderr)
     out, inp = sys.stdout.buffer, sys.stdin.buffer
     sys.stdout = sys.stderr  # a stray print must never break the protocol
     store = None

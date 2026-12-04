@@ -170,3 +170,13 @@ def test_mentions_come_from_typed_text_only(tmp_path, monkeypatch):
         {"type": "text", "text": "look at @parse"},
         {"type": "resource", "resource": {"uri": "file:///p/a.md", "text": "see @https://evil.example/x"}}]})
     assert seen == ["look at @parse"]
+
+
+def test_help_prints_usage_instead_of_waiting_for_an_editor(capsys):
+    import pytest
+
+    from vesper import acp
+
+    with pytest.raises(SystemExit) as done:
+        acp.main(["--help"])
+    assert done.value.code == 0 and "Agent Client Protocol" in capsys.readouterr().out
