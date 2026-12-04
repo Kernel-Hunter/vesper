@@ -4,9 +4,8 @@ Standard library only. Pages come back as readable text (no tags, scripts or sty
 main part of the page when it marks one) and are cut to a fixed size, so a large page
 cannot fill the model's context.
 
-Search uses the Brave Search API when BRAVE_API_KEY is set, Tavily when TAVILY_API_KEY is
-set, and DuckDuckGo's HTML page otherwise. The /search command alone uses LangSearch (LANGSEARCH_API_KEY);
-the agent has no search tool, and its web_fetch and browser exist only during /search. DuckDuckGo needs no key but sometimes asks
+Search uses LangSearch when LANGSEARCH_API_KEY is set, the Brave Search API when BRAVE_API_KEY
+is set, Tavily when TAVILY_API_KEY is set, and DuckDuckGo's HTML page otherwise. DuckDuckGo needs no key but sometimes asks
 automated clients to prove they are human; Vesper does not try to get around that and says
 how to set a key instead.
 """
@@ -30,8 +29,8 @@ BRAVE_URL = "https://api.search.brave.com/res/v1/web/search?count={n}&q="
 TAVILY_URL = "https://api.tavily.com/search"
 LANGSEARCH_URL = "https://api.langsearch.com/v1/web-search"
 NO_KEYLESS_SEARCH = ("Web search is not available right now: the search page asked for a human check. "
-                     "Tell the user they can add BRAVE_API_KEY or TAVILY_API_KEY to ~/.vesper/.env for reliable "
-                     "search.")
+                     "Tell the user they can add LANGSEARCH_API_KEY, BRAVE_API_KEY or TAVILY_API_KEY to ~/.vesper/.env for reliable "
+                     "search. Meanwhile use web_fetch on an address you know.")
 SKIP = {"script", "style", "noscript", "svg", "template", "iframe", "nav", "footer", "form", "head", "aside", "button"}
 MAIN = {"main", "article"}
 MIN_MAIN_CHARS = 400  # a <main> shorter than this is not the whole story: keep the full page
@@ -192,10 +191,9 @@ def parse_results(page: str, limit: int) -> list[dict]:
     return out
 
 
-def _api_results(query: str, limit: int, langsearch: bool = False) -> list[dict] | None:
+def _api_results(query: str, limit: int) -> list[dict] | None:
     """Results from a search API the user has a key for, or None when no key is set."""
-    lang = os.getenv("LANGSEARCH_API_KEY") if langsearch else None
-    brave, tavily = os.getenv("BRAVE_API_KEY"), os.getenv("TAVILY_API_KEY")
+    lang, brave, tavily = os.getenv("LANGSEARCH_API_KEY"), os.getenv("BRAVE_API_KEY"), os.getenv("TAVILY_API_KEY")
     try:
         if lang:
             _, body = _get(LANGSEARCH_URL, {"Authorization": f"Bearer {lang}", "Content-Type": "application/json"},
@@ -222,12 +220,11 @@ def _api_results(query: str, limit: int, langsearch: bool = False) -> list[dict]
     return None
 
 
-def search(query: str, limit: int = 6, langsearch: bool = False) -> str:
-    """Results as text. LangSearch is used only when `langsearch` is true (the /search command)."""
+def search(query: str, limit: int = 6) -> str:
     query = " ".join((query or "").split())
     if not query:
         raise WebError("Give a search query.")
-    results = _api_results(query, limit, langsearch)
+    results = _api_results(query, limit)
     if results is None:
         _, page = _get(SEARCH_URL + urllib.parse.quote_plus(query))
         results = parse_results(page, limit)
