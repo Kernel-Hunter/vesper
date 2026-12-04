@@ -136,6 +136,7 @@ class Workspace:
     rules: list[str] = field(default_factory=list)      # command prefixes that never ask
     hosts: list[str] = field(default_factory=list)      # web hosts that never ask
     tasks: list[dict] = field(default_factory=list)     # [{"text", "status": pending | active | done}]
+    images: list[dict] = field(default_factory=list)    # images a tool produced, shown to the model next (coder.py)
     _seen: set = field(default_factory=set, repr=False)  # read-only calls already answered this turn
     _running: list = field(default_factory=list, repr=False)  # stop functions of commands in progress
     waited: float = 0.0  # seconds spent waiting for the user to answer approvals
@@ -338,6 +339,12 @@ class Workspace:
             raise ToolError(f"{self.rel(p)} holds secrets (keys or passwords), so Vesper does not read it. "
                             "Ask the user for the specific value you need.")
         offset, limit = max(1, int(offset)), max(1, min(int(limit), 2000))
+        from vesper import attachments as att
+
+        if p.suffix.lower() in att.IMAGE_TYPES:
+            if p.stat().st_size > att.MAX_IMAGE_BYTES:
+                raise ToolError(f"{self.rel(p)} is over 5 MB, too big to show.")
+            return self._show_image(p.read_bytes(), att.IMAGE_TYPES[p.suffix.lower()], self.rel(p))
         if p.suffix.lower() == ".pdf":
             return self._read_pdf(p, offset, limit)
         from vesper import documents
@@ -563,14 +570,20 @@ class Workspace:
         except web.WebError as exc:
             raise ToolError(str(exc)) from None
 
+    def _show_image(self, data: bytes, mime: str, name: str) -> str:
+        from vesper import attachments as att
+
+        self.images = [*self.images, att.image_block(data, mime, name)][-att.MAX_IMAGES:]
+        return f"{name}: image ({len(data) // 1024} KB). It is shown to you in the next message."
+
     def browser(self, action: str, url: str = "", target: int = 0, text: str = "", offset: int = 0) -> str:
         """The headless browser (browser.py): open a page, read it, click, type, go back, close."""
         from vesper import browser as br
         from vesper import webtools as web
 
         action = (action or "").strip().lower()
-        if action not in ("open", "read", "click", "type", "back", "close"):
-            raise ToolError("action must be open, read, click, type, back or close")
+        if action not in ("open", "read", "click", "type", "back", "close", "screenshot"):
+            raise ToolError("action must be open, read, click, type, back, screenshot or close")
         if action == "close":
             br.shutdown()
             return "The browser is closed."
@@ -593,6 +606,8 @@ class Workspace:
                     b.type(int(target), str(text))
                 elif action == "back":
                     b.back()
+                elif action == "screenshot":
+                    return self._show_image(b.screenshot(), "image/png", f"screenshot of {b.url()}")
             now = b.url()
             host = web.host_of(now) if now.startswith(("http://", "https://")) else ""
             if now and not now.startswith(("http://", "https://", "about:")):
@@ -889,7 +904,7 @@ class Workspace:
         if br.find_binary() is not None:
             @tool
             def browser(action: str, url: str = "", target: int = 0, text: str = "", offset: int = 0) -> str:
-                """Drive a headless browser: action open (url), read (offset), click (target), type (target, text; end with \\n to press Enter), back or close. Returns page text, numbered elements and page errors."""
+                """Drive a headless browser: action open (url), read (offset), click (target), type (target, text; end with \\n to press Enter), back, screenshot (to see the layout) or close. Returns page text, numbered elements and page errors."""
                 return safe(ws.browser, action, url, target, text, offset)
 
             builtin.append(browser)

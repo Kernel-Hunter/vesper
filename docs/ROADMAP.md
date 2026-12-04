@@ -23,6 +23,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Git safety net, part one** (0.25.0): `/git auto on` commits each turn's changes (only Vesper's files, the user's identity and hooks, never during a merge or on a detached HEAD); `/undo` takes the commit back. A conversation deleted in another window stops saving instead of printing errors.
 - **Daylight on dark terminals** (0.25.1): Daylight keeps its exact colors in a dark terminal; only the text and diff backgrounds change so they stay readable. `/theme daylight` fits either kind of window.
 - **Subagents** (0.28.0): a `subagent` tool hands a self-contained question to a helper with a fresh context and read-only tools (files and the web); only its findings come back. Up to four run at once, their steps show live, their tokens count toward the answer, and stopping the answer stops them.
+- **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
 - **A general agent again** (0.42.0): the class-project limits from 0.40 to 0.41.1 are gone: no software-only refusals, no `/search`-only web. The agent has `web_search` and `web_fetch` again and the browser opens any site (it asks per site). LangSearch stays as a search backend when `LANGSEARCH_API_KEY` is set.
 - **Sandboxed commands** (0.39.0): in `auto-edit` mode a command no rule covers runs without asking inside Seatbelt (macOS) or bubblewrap (Linux): writes only in the project and temp folders, no internet, servers on localhost still reachable. A command that fails there can be run outside after a yes.
 - **Scheduled recipes** (0.38.0): `vesper schedule add NAME --at "weekdays 09:00"` (or `--every 2h`) runs a saved prompt in a folder on a schedule through one login job (launchd or a systemd user timer). Each run is saved as a conversation; a missed run happens once on waking; runs default to `ask` mode, where nothing is changed without an allow rule.
@@ -61,6 +62,13 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Next, in order
 
-1. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-2. **Browser screenshots.** Let the browser tool hand a screenshot to models that read images.
-3. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
+Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and DeepSeek-TUI
+(December 2026), ranked by what moves coding quality and adoption most.
+
+1. **Repo map.** A ranked outline of the project's files and symbols (tree-sitter plus PageRank, as in Aider) in the first message, so the agent finds the right file at once.
+2. **Check before done.** A reviewer pass before the agent says it is finished: a read-only helper checks the diff against the request and sends back what is missing.
+3. **Cache-friendly context.** Keep the prompt prefix stable across turns and clear old tool output instead of summarizing everything, so providers' prompt caches hit more often.
+4. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
+5. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
+6. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
+7. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.

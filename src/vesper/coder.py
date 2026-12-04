@@ -142,6 +142,7 @@ def split_thinking(text: str) -> tuple[str, str]:
 
 
 CHECK_KEY = "vesper_check"  # on the message that hands a failed check back to the agent (vesper.checks)
+IMAGES_KEY = "vesper_images"  # on the message that shows the model images its tools produced
 STEER_KEY = "vesper_steer"  # on a message the user sent while the agent was working (Session.steer)
 MAX_STEER_CHARS = 20_000
 SHOWN_KEY = "vesper_typed"  # on a message sent by a custom command: the "/name args" the user typed
@@ -172,6 +173,8 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
                                        "args": {"command": check.get("command", "")},
                                        "output": check.get("output", ""), "ok": False})
             continue
+        if isinstance(m, HumanMessage) and m.additional_kwargs.get(IMAGES_KEY):
+            continue  # images a tool produced: the tool step already shows them
         if isinstance(m, HumanMessage):
             text = text_of(m.content)
             if text.startswith(SUMMARY_OPEN):  # older turns, replaced by a summary (Session.compact)
@@ -625,10 +628,20 @@ class Session:
         def steering(state, runtime):
             # Messages the user sent while the agent worked join the turn before the next model call.
             texts = session._take_steer()
+            shots, session.workspace.images = session.workspace.images, []
+            if shots:  # images a tool produced (read_file on an image, a browser screenshot)
+                from vesper.attachments import human_content
+
+                names = ", ".join(str(b.get("id", "")).removeprefix("attachment:") for b in shots)
+                shown = HumanMessage(human_content(f"[Images from your tool calls: {names}]", shots),
+                                     additional_kwargs={IMAGES_KEY: True})
+                if not texts:
+                    return {"messages": [shown]}
             if not texts:
                 return None
             session._turn_id = max(int(time.time() * 1000), session._turn_id + 1)
-            return {"messages": [HumanMessage("\n\n".join(texts), id=f"{TURN_ID_PREFIX}{session._turn_id}",
+            return {"messages": [*([shown] if shots else []),
+                                 HumanMessage("\n\n".join(texts), id=f"{TURN_ID_PREFIX}{session._turn_id}",
                                               additional_kwargs={STEER_KEY: texts})]}
 
         @after_model(can_jump_to=["model"])
@@ -1039,7 +1052,7 @@ class Session:
         """Positions in the history of the user's own messages (not the summary of older turns)."""
         return [i for i, m in enumerate(self.history)
                 if isinstance(m, HumanMessage) and not text_of(m.content).startswith(SUMMARY_OPEN)
-                and CHECK_KEY not in m.additional_kwargs]
+                and CHECK_KEY not in m.additional_kwargs and IMAGES_KEY not in m.additional_kwargs]
 
     def rewind(self, from_end: int, expect: str | None = None, files: bool = False, turn: str | None = None) -> dict:
         """Go back to before one of the user's messages: it and everything after it are forgotten.

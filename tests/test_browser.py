@@ -11,6 +11,8 @@ import threading
 
 import pytest
 
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
 from vesper import browser as br
 from vesper.workspace import Workspace
 
@@ -37,6 +39,11 @@ def _installed_browser():
 
 
 REAL_BROWSER = _installed_browser()
+
+
+class GenericFake(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
 
 
 # ---------------------------------------------------------------- WebSocket framing
@@ -208,3 +215,29 @@ def test_a_real_browser_reads_clicks_types_and_reports_errors(tmp_path, monkeypa
         br.shutdown()
         srv.shutdown()
     assert not br.running()
+
+
+def test_images_from_tools_reach_the_model_once(tmp_path, fake):
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from vesper.coder import IMAGES_KEY, Session, transcript
+
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 40
+    (tmp_path / "shot.png").write_bytes(png)
+    fake.screenshot = lambda: png
+    ws = Workspace(tmp_path, mode="yolo")
+    assert "shown to you in the next message" in ws.read_file("shot.png")
+    ws.browser("open", "http://localhost:3000")
+    assert "screenshot of" in ws.browser("screenshot") and len(ws.images) == 2
+    seen = []
+
+    class Model(GenericFake):
+        def _generate(self, messages, *a, **k):
+            seen.append(messages)
+            return super()._generate(messages, *a, **k)
+
+    s = Session(Model(messages=iter([AIMessage("Looks fine.")])), ws)
+    list(s.ask("look"))
+    shown = [m for m in seen[0] if isinstance(m, HumanMessage) and m.additional_kwargs.get(IMAGES_KEY)]
+    assert len(shown) == 1 and sum(b.get("type") == "image" for b in shown[0].content) == 2 and ws.images == []
+    assert all(t["role"] != "user" or t["text"] == "look" for t in transcript(s.history))

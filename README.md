@@ -327,7 +327,8 @@ that. For reliable search put a `LANGSEARCH_API_KEY`, `BRAVE_API_KEY` or `TAVILY
 When a Chrome-family browser is installed (Chrome, Chromium, Edge, Brave, or one that
 Playwright downloaded), Vesper gets a `browser` tool. It opens a page in a headless window
 with a fresh profile, reads the page's text with its buttons, links and fields numbered,
-clicks and types by number, and goes back. Each result lists uncaught errors, console
+clicks and types by number, goes back, and takes a screenshot that models which read images
+see, to check a layout. Each result lists uncaught errors, console
 errors and failed requests, so Vesper can start your dev server, try the page and fix what
 breaks. It asks before it opens a site for the first time, does not click or type in `plan`
 mode, and closes the browser after five idle minutes. It is tested on macOS and Linux; on

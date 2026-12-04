@@ -423,6 +423,12 @@ class Browser:
             time.sleep(0.25)
         self._settle(False)
 
+    def screenshot(self) -> bytes:
+        """A PNG of the visible part of the page."""
+        import base64
+
+        return base64.b64decode(self.call("Page.captureScreenshot", {"format": "png"})["data"])
+
     def snapshot(self, offset: int = 0) -> str:
         """The page as the agent reads it: title, address, text, numbered elements, problems."""
         data = json.loads(self.evaluate(SNAPSHOT_JS) or "{}")
