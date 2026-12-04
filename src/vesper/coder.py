@@ -483,6 +483,7 @@ class Session:
         self._edited = False                        # a file changed since the last check
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
+        self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
         workspace.on_change = self._on_change
@@ -1041,10 +1042,13 @@ class Session:
         from vesper import fallback
 
         reason = fallback.classify(exc)
-        if reason is None and self.switcher is not None and self.switcher.failed and not fallback.too_long(exc):
-            # Already on a stand-in model: any failure (a model that cannot chat, a timeout, a
-            # refused request) means it cannot take over, so try the next one.
-            reason = "gone"
+        if (reason is None and self.switcher is not None and self.switcher.failed and self._stand_in_hops < 3
+                and not fallback.too_long(exc) and not fallback.offline(exc)):
+            # Already on a stand-in model: another failure (a model that cannot chat, a refused
+            # request) means it cannot take over, so try the next one. Not for a dropped
+            # connection, which every model would hit, and at most three times a turn.
+            self._stand_in_hops += 1
+            reason = "broken"
         if self.switcher is None or reason is None:
             return False
         before = f"{self.provider}/{self.model}"
@@ -1235,6 +1239,7 @@ class Session:
         self.workspace.stopped = False
         self.start_with_preferred()  # a model that ran out earlier may be usable again
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
+        self._stand_in_hops = 0
         self.workspace._seen.clear()
         if self.workspace.hooks is not None:  # UserPromptSubmit hooks may block the message or add context
             blocked, context = self.workspace.hooks.prompt(self.workspace.root, shown or text)

@@ -158,3 +158,11 @@ def test_gemini_flash_counts_as_free_and_pro_does_not():
     prov._mark_free_tier(prov.PROVIDERS["google"], models)
     assert [m["id"] for m in models if m["free"]] == ["gemini-2.5-flash", "gemini-3-flash-preview",
                                                      "gemini-flash-latest", "gemma-4-31b-it"]
+
+
+def test_a_dropped_connection_does_not_walk_the_whole_order():
+    assert fallback.offline(ConnectionError("Connection error.")) and fallback.offline(TimeoutError("timed out"))
+    assert not fallback.offline(ApiError(400, "Error code: 400"))
+    sw = fallback.Switcher([{"provider": "a", "model": "x"}])
+    sw.mark("a", "x", "broken")
+    assert sw.failed[("a", "x")] - time.time() <= fallback.RATE_COOLDOWN_S

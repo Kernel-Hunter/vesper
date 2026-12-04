@@ -40,6 +40,14 @@ export interface FallbackState {
   order: FallbackEntry[] | null
 }
 
+/** The newest release (from the engine, checked at most once a day) and the update setting. */
+export interface UpdateInfo {
+  auto: boolean
+  current: string
+  latest: string | null
+  available: boolean
+}
+
 export type AgentMode = 'ask' | 'auto-edit' | 'yolo' | 'plan'
 export type Thinking = 'off' | 'low' | 'medium' | 'high'
 
@@ -336,6 +344,8 @@ export const api = {
   fallback: async (withOrder = false): Promise<FallbackState> => (await request(`/api/fallback${withOrder ? '?order=1' : ''}`)).json(),
   saveFallback: async (body: { enabled?: boolean; chain?: FallbackEntry[] | null }): Promise<FallbackState> =>
     (await request('/api/fallback', { method: 'POST', json: body })).json(),
+  update: async (check = false): Promise<UpdateInfo> => (await request(`/api/update${check ? '?check=1' : ''}`)).json(),
+  saveUpdate: async (auto: boolean): Promise<{ auto: boolean }> => (await request('/api/update', { method: 'POST', json: { auto } })).json(),
   permissions: async (): Promise<Permissions> => (await request('/api/permissions')).json(),
   removePermission: async (kind: 'commands' | 'hosts', rule: string): Promise<Permissions> =>
     (await request('/api/permissions/remove', { method: 'POST', json: { kind, rule } })).json(),

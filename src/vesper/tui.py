@@ -139,6 +139,7 @@ SLASH = {
     "/mode": "ask | auto-edit | yolo | plan",
     "/telegram": "use Vesper from your phone: /telegram sets it up or shows how it is doing; /telegram on, off, watch",
     "/app": "open the desktop app",
+    "/update": "install the newest Vesper (/update auto on or off: install updates by themselves when you quit)",
     "/exit": "quit (or ctrl+d)",
 }
 ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sessions", "/delete": "/sessions rm", "/log": "/logs",
@@ -148,7 +149,7 @@ HELP_GROUPS = [
     ("Model", ["/model", "/key", "/small", "/fallback", "/think"]),
     ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/mcp", "/status"]),
     ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
-    ("Elsewhere", ["/telegram", "/schedule", "/app"]),
+    ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
 ]
 SHORTCUTS = [
     ("@path", "attach a file, folder or image (@\"path with spaces\"); dropping an image file works too"),
@@ -1532,6 +1533,28 @@ class App:
             self.rewind(arg)
         elif cmd == "/compact":
             self.compact()
+        elif cmd == "/update":
+            from vesper import updates
+
+            words = arg.lower().split()
+            if words[:1] == ["auto"] and words[1:] in (["on"], ["off"]):
+                save_config({"auto_update": words[1] == "on"})
+            info = None
+            if words[:1] == ["auto"]:
+                note(f"Automatic updates are {'on' if updates.auto_on() else 'off'}. Use /update auto on or /update auto off.")
+            else:
+                with console.status(Text("Looking for a newer version…", style=MUTED)):
+                    info = updates.check(force=True)
+            if words[:1] == ["auto"]:
+                pass
+            elif info is None:
+                note("Could not reach GitHub to look for a newer version. Try again later.")
+            elif not info["available"]:
+                note(f"Vesper {info['current']} is the newest version.")
+            else:
+                with console.status(Text(f"Installing Vesper {info['latest']}…", style=MUTED)):
+                    ok, message = updates.install("v" + info["latest"])
+                note(message)
         elif cmd == "/review":
             on = arg.strip().lower()
             if on in ("on", "off"):
@@ -2008,6 +2031,23 @@ def pick_resume(store, ref: str | None, here: Path, interactive: bool) -> dict |
     return rows[int(raw) - 1] if raw.isdigit() and 1 <= int(raw) <= len(rows) else store.get_session(raw)
 
 
+def update_notice() -> None:
+    """One line when a newer version is out (from yesterday's check: no wait here), and a check
+    in the background for the next start."""
+    import threading
+
+    from vesper import updates
+
+    info = updates.check(fetch=False)
+    threading.Thread(target=updates.check, daemon=True).start()
+    if not info or not info["available"]:
+        return
+    if updates.auto_on() and updates.install_after_exit("v" + info["latest"]):
+        note(f"Vesper {info['latest']} is out (you have {info['current']}). It installs when you quit; /update installs it now.")
+    else:
+        console.print(f"Vesper {info['latest']} is out (you have {info['current']}). Run /update or: vesper update", style=WARN)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     for stream in (sys.stdout, sys.stderr):
@@ -2029,6 +2069,10 @@ def main(argv: list[str] | None = None) -> int:
         from vesper.telegram import command as telegram_command
 
         return telegram_command(argv[1:])
+    if argv and argv[0] == "update":
+        from vesper.updates import command as update_command
+
+        return update_command(argv[1:])
     if argv and argv[0] == "schedule":
         from vesper.schedules import command as schedule_command
 
@@ -2036,7 +2080,7 @@ def main(argv: list[str] | None = None) -> int:
     if len(argv) == 1 and not argv[0].startswith("-"):
         import difflib
 
-        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule"], n=1, cutoff=0.75)
+        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update"], n=1, cutoff=0.75)
         if close and close[0] != argv[0]:
             err_console.print(f"Did you mean `vesper {close[0]}`? To ask the agent a one-word question, "
                               f"add a question mark: vesper \"{argv[0]}?\"", style=WARN)
@@ -2044,7 +2088,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(
         prog="vesper", description="Vesper: an AI coding agent for your terminal.",
-        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule",
+        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule · vesper update",
     )
     ap.add_argument("prompt", nargs="*", help="ask once and print the answer instead of starting a session")
     ap.add_argument("-C", "--dir", default=".", help="folder to start in (default: the current folder)")
@@ -2105,6 +2149,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     app = App(root, mode, cfg, store)
     banner(root, cfg, mode)
+    update_notice()
     with console.status(Text("Starting…", style=MUTED), spinner="vesper", spinner_style=f"bold {ACCENT_3}"):
         try:
             app.build(resume)

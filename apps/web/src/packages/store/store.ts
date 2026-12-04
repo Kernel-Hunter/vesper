@@ -774,9 +774,26 @@ interface DesktopBridge {
   openSessionWindow?: (id: string) => Promise<boolean>
   openFolder?: (path: string, target: 'finder' | 'vscode') => Promise<boolean>
   pathForFile?: (file: File) => string
+  updateState?: (check?: boolean) => Promise<DesktopUpdate>
+  installUpdate?: () => Promise<{ ok: boolean; error?: string }>
+}
+
+/** The desktop app's own update: downloaded and ready, or why it cannot update itself. */
+export interface DesktopUpdate {
+  current: string
+  latest: string | null
+  ready: boolean
+  busy: boolean
+  blocked: string
+  error: string
 }
 const desktop = (): DesktopBridge | undefined => (window as unknown as { vesperDesktop?: DesktopBridge }).vesperDesktop
 export const isDesktop = (): boolean => typeof desktop()?.pickFolder === 'function'
+/** The desktop app's update controls, or undefined in a browser (there `vesper update` updates). */
+export const desktopUpdates = (): Pick<DesktopBridge, 'updateState' | 'installUpdate'> | undefined => {
+  const d = desktop()
+  return d?.updateState && d.installUpdate ? d : undefined
+}
 
 export async function openSessionWindow(id: string): Promise<void> {
   try {

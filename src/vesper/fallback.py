@@ -65,6 +65,11 @@ def too_long(exc: BaseException) -> bool:
     return bool(_CONTEXT.search(f"{type(exc).__name__}: {exc}"))
 
 
+def offline(exc: BaseException) -> bool:
+    """The connection failed (no network, a timeout): another model would fail the same way."""
+    return bool(re.search(r"connect|timed? ?out|timeout|network|resolve|getaddrinfo|ssl", f"{type(exc).__name__}: {exc}", re.I))
+
+
 def classify(exc: BaseException) -> str | None:
     """Why a model call failed, when switching models can help: "credits", "rate", "auth" or "gone".
 
@@ -92,7 +97,7 @@ def classify(exc: BaseException) -> str | None:
 
 REASONS = {
     "credits": "ran out of credits or quota", "rate": "hit a rate limit", "auth": "refused the API key",
-    "gone": "is not available any more",
+    "gone": "is not available any more", "broken": "failed",
 }
 
 
@@ -250,7 +255,7 @@ class Switcher:
         return self._chain
 
     def mark(self, provider: str, model: str, reason: str) -> None:
-        wait = RATE_COOLDOWN_S if reason == "rate" else CREDIT_COOLDOWN_S
+        wait = RATE_COOLDOWN_S if reason in ("rate", "broken") else CREDIT_COOLDOWN_S
         self.failed[(provider, model)] = time.time() + wait
 
     def usable(self, entry: dict) -> bool:

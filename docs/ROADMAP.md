@@ -8,6 +8,10 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Done
 
+- **Updates** (0.43.0): a daily check for a new release; the terminal app installs it when you
+  quit (`vesper update` or `/update` at once), the desktop app downloads it, checks its
+  checksum and swaps itself in place (macOS, Linux AppImage, Windows installer). On by default;
+  `/update auto off` or Settings → Updates turns it off.
 - **Check before done** (0.43.0): with `/review on`, a read-only helper checks the turn's diff
   against the request before the agent finishes, once per turn, and hands back what is missing.
 - **Fallback that keeps going** (0.43.0): a stand-in model that fails for any reason hands on to

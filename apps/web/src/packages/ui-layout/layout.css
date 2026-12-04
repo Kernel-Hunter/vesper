@@ -161,3 +161,18 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .env-check code, .env-links code { font-family: var(--mono); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .env-check-form { margin-top: 10px; }
 .env-check-form .input { width: 100%; height: 32px; font-family: var(--mono); font-size: 12px; }
+
+/* A newer desktop app is out (UpdateCard). Bottom left, clear of the toasts on the right. */
+.update-card {
+  position: fixed; left: 14px; bottom: 14px; z-index: 80; width: min(300px, calc(100vw - 28px));
+  display: flex; align-items: flex-start; gap: 10px;
+  background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow);
+  padding: 12px 14px; font-size: 13px; animation: rise var(--t-mid) var(--ease);
+}
+.update-card > svg { margin-top: 2px; color: var(--accent); flex: none; }
+.update-card strong { display: block; font-weight: 600; }
+.update-card span { display: block; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
+.update-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.update-actions .btn { font-size: 12.5px; padding: 5px 11px; text-decoration: none; }
+@media (prefers-reduced-motion: reduce) { .update-card { animation: none; } }

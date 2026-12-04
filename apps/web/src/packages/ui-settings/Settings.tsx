@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { api, type AgentMode, type FallbackEntry, type FallbackState, type McpState, type Permissions, type Provider, type Thinking } from '../connection/api'
+import { api, type UpdateInfo, type AgentMode, type FallbackEntry, type FallbackState, type McpState, type Permissions, type Provider, type Thinking } from '../connection/api'
 import {
-  canPickFolder, closeSettings, getState, openFolder, pickFolder, saveSettings, setAgentMode, setAppearance, setSettingsTab,
+  canPickFolder, closeSettings, desktopUpdates, getState, openFolder, pickFolder, saveSettings, setAgentMode, setAppearance, setSettingsTab,
   useStore, type SettingsTab,
 } from '../store/store'
 import { ACCENTS, EFFECTS, contrastRatio, withThemeColor, type ColorField, type EffectChoice, type Phosphor, type ThemeChoice, type ThemeColors, type ThemeStyle } from '../ui-theme/appearance'
@@ -264,6 +264,7 @@ function ModelsTab() {
         </form>
       </Section>
       <FallbackSection />
+      <UpdatesSection />
     </>
   )
 }
@@ -323,6 +324,41 @@ function FallbackSection() {
       {state?.chain && (
         <button type="button" className="btn ghost fallback-reset" onClick={() => save({ chain: null })}>Reset to automatic order</button>
       )}
+    </Section>
+  )
+}
+
+function UpdatesSection() {
+  const [info, setInfo] = useState<UpdateInfo | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => { api.update().then(setInfo, () => {}) }, [])
+  const checkNow = () => {
+    setChecking(true)
+    api.update(true).then(i => { setInfo(i); setError('') }, () => setError('Could not look for updates.')).finally(() => setChecking(false))
+  }
+  const desktop = desktopUpdates()
+  return (
+    <Section title="Updates" desc={desktop
+      ? 'Vesper looks for a newer version once a day. With automatic updates on, it downloads the update, checks it, and puts it in place when you quit; the terminal app does the same.'
+      : 'Vesper looks for a newer version once a day. In a terminal, `vesper update` installs it.'}>
+      <p className="set-desc">
+        {!info ? 'Reading…' : info.available ? `Vesper ${info.latest} is out (you have ${info.current}).` : `You have Vesper ${info.current}${info.latest ? ', the newest version' : ''}.`}
+      </p>
+      <label className="theme-art-toggle fallback-toggle">
+        <input type="checkbox" checked={!!info?.auto} disabled={!info}
+          onChange={e => { const auto = e.target.checked; api.saveUpdate(auto).then(() => setInfo(i => i && { ...i, auto }), () => setError('Could not save the setting.')) }} />
+        Install updates automatically
+      </label>
+      {error && <p className="set-desc">{error}</p>}
+      <div className="update-actions">
+        <button type="button" className="btn ghost" disabled={checking} onClick={checkNow}>{checking ? 'Looking…' : 'Check now'}</button>
+        {desktop && info?.available && (
+          <button type="button" className="btn primary" onClick={() => { desktop.installUpdate?.().then(r => { if (!r.ok) setError(r.error ?? 'The update could not be installed.') }) }}>
+            Update and restart
+          </button>
+        )}
+      </div>
     </Section>
   )
 }

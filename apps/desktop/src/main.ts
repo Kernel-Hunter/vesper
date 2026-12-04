@@ -17,6 +17,7 @@ import {
   type MenuItemConstructorOptions,
 } from 'electron'
 import { Engine, EngineError, type EngineInfo } from './engine.js'
+import { Updater } from './updater.js'
 
 const SMOKE = process.argv.includes('--smoke')
 const SMOKE_TIMEOUT_MS = 90_000
@@ -46,6 +47,15 @@ if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keycha
 const engine = new Engine(engineEnv)
 let mainWindow: BrowserWindow | undefined
 let quitting = false
+let restartForUpdate = false
+// VESPER_VERSION_OVERRIDE pretends to be an older build, to try an update end to end.
+const updater = new Updater(process.env.VESPER_VERSION_OVERRIDE || app.getVersion(), async () => {
+  const info = engine.info
+  if (!info) return { latest: null, auto: false }
+  const res = await fetch(`${info.origin}/api/update?check=1`, { headers: { 'X-Token': info.token }, signal: AbortSignal.timeout(15_000) })
+  const data = await res.json() as { latest?: string | null; auto?: boolean }
+  return { latest: data.latest ?? null, auto: data.auto === true }
+})
 
 function titleBarSymbolColor(): string {
   return nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115'
@@ -167,6 +177,19 @@ ipcMain.handle('vesper:pick-folder', async (event) => {
 })
 
 // Native file picker for attachments: any files, several at once (folders too on macOS).
+ipcMain.handle('vesper:update-state', async (_event, check: unknown) => check === true ? updater.check() : updater.state())
+ipcMain.handle('vesper:update-install', async () => {
+  try {
+    await updater.prepare()
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+  if (!updater.state().ready) return { ok: false, error: 'There is no update to install.' }
+  restartForUpdate = true
+  app.quit()
+  return { ok: true }
+})
+
 ipcMain.handle('vesper:pick-files', async (event) => {
   if (!sameOrigin(event.senderFrame?.url ?? '')) return []
   const owner = BrowserWindow.fromWebContents(event.sender)
@@ -473,6 +496,7 @@ async function launch(): Promise<void> {
     return
   }
   mainWindow = createWindow(info)
+  updater.start()
 }
 
 engine.on('restarted', (info: EngineInfo) => {
@@ -550,10 +574,13 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
           detail: 'If you quit now, everything done so far is saved, and the conversation offers a Continue button when you open Vesper again.',
         }
         const { response } = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options)
-        if (response !== 1) { askingToQuit = false; return }
+        if (response !== 1) { askingToQuit = false; restartForUpdate = false; return }
       }
       quitting = true
-      void engine.stop().finally(() => app.quit())
+      void engine.stop().finally(() => {
+        if (!SMOKE) updater.apply(restartForUpdate)  // a downloaded update goes in place now
+        app.quit()
+      })
     })()
   })
 

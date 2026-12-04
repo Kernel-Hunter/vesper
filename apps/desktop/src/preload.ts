@@ -9,4 +9,6 @@ contextBridge.exposeInMainWorld('vesperDesktop', {
   openSessionWindow: (id: string): Promise<boolean> => ipcRenderer.invoke('vesper:open-session-window', id),
   openFolder: (path: string, target: 'finder' | 'vscode'): Promise<boolean> => ipcRenderer.invoke('vesper:open-folder', path, target),
   pathForFile: (file: File): string => webUtils.getPathForFile(file),
+  updateState: (check = false): Promise<unknown> => ipcRenderer.invoke('vesper:update-state', check),
+  installUpdate: (): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke('vesper:update-install'),
 })

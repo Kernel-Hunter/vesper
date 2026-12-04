@@ -1208,6 +1208,26 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, str(exc)) from exc
         return {**saved, "order": None}
 
+    @app.get("/api/update", dependencies=[Depends(auth)])
+    def update_state(check: int = 0):
+        """The newest release and the automatic-update setting. check=1 asks GitHub (at most
+        once a day; the answer is kept). The desktop app installs it; the page shows it."""
+        from vesper import updates
+
+        info = updates.check(fetch=bool(check)) or {}
+        return {"auto": updates.auto_on(), "current": updates.current(), "latest": info.get("latest"),
+                "available": bool(info.get("available"))}
+
+    @app.post("/api/update", dependencies=[Depends(auth)])
+    async def update_save(request: Request):
+        body = await json_body(request)
+        if not isinstance(body, dict) or not isinstance(body.get("auto"), bool):
+            raise HTTPException(400, 'Send {"auto": true} or {"auto": false}.')
+        from vesper import onboarding
+
+        onboarding.save_config({"auto_update": body["auto"]})
+        return {"auto": body["auto"]}
+
     @app.get("/api/busy", dependencies=[Depends(auth)])
     def busy():
         return {"working": engine.busy_count()}

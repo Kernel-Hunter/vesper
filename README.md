@@ -68,9 +68,21 @@ uv tool install "vesper-agent @ https://github.com/Kernel-Hunter/vesper/archive/
 pip install "vesper-agent @ https://github.com/Kernel-Hunter/vesper/archive/main.tar.gz"
 ```
 
-To update, run the install command again. To remove the command: `uv tool uninstall vesper-agent`.
+To remove the command: `uv tool uninstall vesper-agent`.
 
 </details>
+
+### Updates
+
+Vesper looks for a new release once a day and updates itself, like most apps. The terminal
+app tells you when one is out and installs it when you quit, so the next start runs the new
+version; `vesper update` (or `/update` in a session) installs it right away. The desktop app
+downloads the new build, checks it against the release's `SHA256SUMS.txt`, and puts it in
+place when you quit, or at once with **Restart now**. Turn this off with `/update auto off`
+or under Settings → Updates; you are still told when a new version is out. Set
+`VESPER_NO_UPDATE_CHECK=1` to skip the check entirely. Copies installed with pip or from a
+clone are not touched: update them the way you installed them. Versions before 0.43.0 have
+no updater, so run the install command once more to get it.
 
 ## Quick start
 
