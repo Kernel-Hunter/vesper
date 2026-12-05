@@ -285,3 +285,22 @@ def test_gemini_tool_calls_go_back_with_their_thought_signature():
                 ToolMessage("ok", tool_call_id="sig-1"), ToolMessage("ok", tool_call_id="other")]
     sent = llm._get_request_payload(messages)["messages"][1]["tool_calls"]
     assert [c["extra_content"]["google"]["thought_signature"] for c in sent] == ["SIG", pv.SKIP_SIGNATURE]
+
+
+def test_a_local_server_s_own_window_is_used(monkeypatch):
+    """Colibri and LM Studio say in /models how large a window they run; Vesper uses it."""
+    calls = []
+
+    def fake(p, timeout):
+        calls.append(p.id)
+        if p.id == "lmstudio":
+            raise OSError("not running")
+        return [{"id": "huihui-35b", "context": 32768}]
+
+    monkeypatch.setattr(prov, "_fetch_models", fake)
+    monkeypatch.setattr(prov, "_SERVED", {})
+    assert prov.context_window("colibri", "huihui-35b") == (32768, "reported")
+    assert prov.context_window("colibri", "huihui-35b") == (32768, "reported")
+    assert calls == ["colibri"]  # asked once
+    assert prov.context_window("colibri", "other")[1] == "assumed"
+    assert prov.context_window("lmstudio", "x")[1] == "assumed"  # not running: assumed, asked again later

@@ -659,7 +659,7 @@ Start it with `vesper app`, from Launchpad or the Start menu, or with `vesper-ap
 
 | Cloud | Local |
 |---|---|
-| OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Mistral, Groq, OpenRouter, xAI Grok, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, Hugging Face, Moonshot Kimi | Ollama, LM Studio, any OpenAI-compatible server |
+| OpenAI, Anthropic Claude, Google Gemini, DeepSeek, Mistral, Groq, OpenRouter, xAI Grok, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, Hugging Face, Moonshot Kimi | Ollama, LM Studio, Colibri, any OpenAI-compatible server |
 
 Pick one with `/model` (or the model button in the app), or once with `--model provider/model`, for example
 `--model anthropic/claude-sonnet-5-5` or `--model ollama/qwen2.5:7b-instruct`.
@@ -672,6 +672,12 @@ than a guess. Models marked "no tools" cannot call tools, so they cannot work as
 
 The model needs tool calling. Larger models make better agents: a 7B local model handles
 reading, searching and small edits, and a hosted model is the better choice for long tasks.
+
+[Colibri](https://github.com/JustVugg/colibri) runs larger mixture-of-experts models on a
+laptop by reading the experts from disk as they are needed. On an Apple M5 with 16 GB, a 35B
+model (Qwen3.6-35B-A3B, 4-bit) served with `coli serve --ctx 32768` ran on the GPU at about 7
+tokens a second and finished a small edit-and-test task in 69 to 84 seconds in all three tries.
+Start Colibri, then pick `colibri/<model id>`. Vesper uses the context size the server reports.
 
 Small models make two mistakes that end a task early: they write a tool call as plain text,
 and they copy the text for an edit with the wrong indentation. Vesper repairs the first

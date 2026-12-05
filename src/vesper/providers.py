@@ -107,6 +107,8 @@ PROVIDERS: dict[str, Provider] = {
                  "https://ollama.com/download", ("qwen2.5:7b-instruct", "llama3.2", "gemma3"), local=True),
         Provider("lmstudio", "LM Studio (local)", "openai", "http://localhost:1234/v1", None, "local-model",
                  "https://lmstudio.ai", local=True),
+        Provider("colibri", "Colibri (local)", "openai", "http://127.0.0.1:8000/v1", None, "",
+                 "https://github.com/JustVugg/colibri", local=True),
         Provider("custom", "Custom (OpenAI-compatible)", "openai", "", "CUSTOM_API_KEY", "",
                  ""),
     ]
@@ -139,6 +141,8 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if provider == "ollama":
         return ollama_context_tokens(), "requested"
     p = PROVIDERS.get(provider or "")
+    if p is not None and p.local and model and (served := _served_window(p.id, model)):
+        return served, "reported"
     name = (model or (p.chat_model if p else "")).lower()
     if provider == "openai":
         if re.fullmatch(r"gpt-4\.1(?:-(?:mini|nano))?(?:-2025-04-14)?", name):
@@ -153,6 +157,22 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if provider == "groq" and name in {"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b"}:
         return 131_072, "documented"
     return DEFAULT_CONTEXT_TOKENS, "assumed"
+
+
+_SERVED: dict[tuple[str, str], int] = {}
+
+
+def _served_window(provider: str, model: str) -> int | None:
+    """The window a local server says it runs `model` with (Colibri and LM Studio list it in /models)."""
+    if (provider, model) not in _SERVED:
+        try:
+            found = next((m["context"] for m in _fetch_models(PROVIDERS[provider], 2) if m["id"] == model), None)
+        except Exception:  # noqa: BLE001 - not running: assume, and ask again next time
+            return None
+        if not found:
+            return None
+        _SERVED[(provider, model)] = found
+    return _SERVED[(provider, model)]
 
 
 def context_tokens(provider: str | None, model: str | None = None) -> int:
