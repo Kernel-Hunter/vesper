@@ -54,6 +54,10 @@ CHARS_PER_TOKEN = 3.5            # rough, on the safe side for code
 OLD_OUTPUT_CHARS = 1_200         # tool output from earlier turns is cut to this when space runs out
 RECENT_OUTPUTS = 3               # tool results of the current turn that are never shortened
 KEEP_TURNS = 2                   # latest turns kept word for word when older ones are summarized
+CLEAR_AT = 0.8                   # share of the history budget at which older tool output is cleared
+CLEAR_TO = 0.5                   # ... and how far down it goes when it does
+CLEAR_MIN_CHARS = 300            # tool output shorter than this is kept when clearing
+CLEARED = "[Older tool output cleared to save context. Run the tool again if you need it.]"
 MAX_SUMMARY_INPUT_CHARS = 60_000
 MAX_CHECKPOINT_BYTES = 5_000_000  # larger files are changed without an undo copy
 INTERRUPTED = "Interrupted by the user before this finished."
@@ -482,6 +486,7 @@ class Session:
         self._undone: list[str] = []                # files put back by undo, to tell the model next turn
         self.extra_mcp: list[dict] = []             # MCP servers a client handed over ({"name", "spec"}), see acp.py
         self._told_trimmed = False                  # the "shortened copy" notice is shown once per session
+        self._cleared: set[str] = set()             # tool call ids whose output the model no longer sees
         self._told_mcp: set[str] = set()            # MCP problems already shown in this session
         self._steer: list[str] = []                 # messages sent during a turn, joined at its next step
         self._steer_lock = threading.Lock()
@@ -818,6 +823,28 @@ class Session:
             return texts
 
     # ---------------------------------------------------------------- context
+    def _sent_view(self) -> list[BaseMessage]:
+        """The history as the model gets it: cleared tool output replaced by a fixed note.
+        The saved history keeps every output."""
+        if not self._cleared:
+            return list(self.history)
+        return [_shorter(m, CLEARED) if isinstance(m, ToolMessage) and m.tool_call_id in self._cleared else m
+                for m in self.history]
+
+    def _clear_old(self) -> bool:
+        """Stop sending older tool output: that of turns before the latest KEEP_TURNS, and of more
+        recent ones too until what is sent is at most CLEAR_TO of the budget, so one clearing
+        leaves room for several turns. Returns whether any output was cleared."""
+        starts = [i for i, m in enumerate(self.history) if isinstance(m, HumanMessage)]
+        before = len(self._cleared)
+        for keep in range(min(KEEP_TURNS, len(starts)), -1, -1):
+            cut = starts[-keep] if keep else len(self.history)
+            self._cleared |= {m.tool_call_id for m in self.history[:cut]
+                              if isinstance(m, ToolMessage) and len(text_of(m.content)) > CLEAR_MIN_CHARS}
+            if sum(map(_size, self._sent_view())) <= CLEAR_TO * self._budget():
+                break
+        return len(self._cleared) > before
+
     def compact(self, keep_turns: int = KEEP_TURNS) -> bool:
         """Replace older turns with a summary written by the model. Returns whether it did.
 
@@ -1290,9 +1317,16 @@ class Session:
             text += ("\n\n<note>The user undid your changes to these files; they are back to how they were "
                      "before: " + ", ".join(self._undone) + "</note>")
             self._undone = []
-        if sum(map(_size, self.history)) > self._budget() and self.compact():
+        # Clear older tool output in one batch before it fills the window, and summarize only if that is
+        # not enough. Done once, it keeps the start of what the model sees the same for many turns,
+        # so the provider's prompt cache (or Ollama's) still holds it.
+        view = self._sent_view()
+        if sum(map(_size, view)) > CLEAR_AT * self._budget() and self._clear_old():
+            view = self._sent_view()
+        if sum(map(_size, view)) > self._budget() and self.compact():
             yield "notice", {"text": "The conversation is long, so older turns were summarized to save context."}
-        history, cut = fit_history(self.history, self._budget())
+            view = self._sent_view()
+        history, cut = fit_history(view, self._budget())
         if cut and not self._told_trimmed:
             self._told_trimmed = True
             yield "notice", {"text": "The conversation is long, so the model now sees a shortened copy: older tool output "

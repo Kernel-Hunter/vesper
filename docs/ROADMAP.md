@@ -8,6 +8,7 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Done
 
+- **Cache-friendly context** (0.44.0): when a conversation nears the model's window, older tool output is cleared in one batch, down to half the window, instead of trimming a little more on every call or summarizing. What the model gets then starts the same way for many turns, so prompt caches keep hitting, and the saved conversation keeps every output. On a local model this is most of the wait: Ollama re-read a 6,200-token conversation in 0.2 s with the same start and 12 s after one early message changed.
 - **Updates** (0.43.0): a daily check for a new release; the terminal app installs it when you
   quit (`vesper update` or `/update` at once), the desktop app downloads it, checks its
   checksum and swaps itself in place (macOS, Linux AppImage, Windows installer). On by default;
@@ -75,8 +76,7 @@ Amp, Warp, GitHub Copilot and Continue.
 Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and DeepSeek-TUI
 (December 2026), ranked by what moves coding quality and adoption most.
 
-1. **Cache-friendly context.** Keep the prompt prefix stable across turns and clear old tool output instead of summarizing everything, so providers' prompt caches hit more often.
-2. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
-3. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-4. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
-5. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
+1. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
+2. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
+3. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
+4. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.

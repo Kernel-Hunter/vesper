@@ -423,8 +423,9 @@ def test_compact_replaces_older_turns_with_a_summary(proj, store):
 
 
 def test_a_long_conversation_is_summarized_before_the_next_turn(proj):
+    # Long answers, not tool output: clearing old output cannot make this fit.
     s = Session(fake(AIMessage("- notes"), AIMessage("next answer")), Workspace(proj), context_tokens=2000)
-    s.history = long_history()
+    s.history = [AIMessage("y" * 4000) if isinstance(m, AIMessage) and not m.tool_calls else m for m in long_history()]
     events = list(s.ask("and now?"))
     assert any(e == "notice" and "summarized" in d["text"] for e, d in events)
     assert s.history[0].content.startswith(SUMMARY_OPEN) and s.history[-1].content == "next answer"
