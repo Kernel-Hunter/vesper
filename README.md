@@ -678,6 +678,16 @@ laptop by reading the experts from disk as they are needed. On an Apple M5 with 
 model (Qwen3.6-35B-A3B, 4-bit) served with `coli serve --ctx 32768` ran on the GPU at about 7
 tokens a second and finished a small edit-and-test task in 69 to 84 seconds in all three tries.
 Start Colibri, then pick `colibri/<model id>`. Vesper uses the context size the server reports.
+Vesper can also start the server for you. Add the command that serves the model to
+`~/.vesper/config.json`:
+
+```json
+"local_servers": {"colibri/my-model": "~/start-my-model.sh"}
+```
+
+Vesper then starts it when you pick that model and stops it when you switch to another model
+or quit. It works for any local server: the key is `provider/model`. A server that was already
+running is left alone.
 
 Small models make two mistakes that end a task early: they write a tool call as plain text,
 and they copy the text for an edit with the wrong indentation. Vesper repairs the first

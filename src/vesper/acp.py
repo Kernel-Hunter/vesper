@@ -341,8 +341,10 @@ class Agent:
     def _llm(self, cfg: dict):
         if self.make_llm is not None:
             return self.make_llm(cfg)
+        from vesper import localserver
         from vesper import providers as prov
 
+        localserver.use(cfg.get("provider"), cfg.get("model") or None)
         return prov.get_llm(cfg.get("provider"), cfg.get("model") or None, thinking=cfg.get("thinking") or "off")
 
     def _open(self, cwd: str, session_id: str | None = None, mcp_servers=None) -> AcpSession:

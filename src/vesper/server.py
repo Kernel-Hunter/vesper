@@ -30,6 +30,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
 
 from vesper import __version__
+from vesper import localserver
 from vesper import providers as prov
 
 if getattr(sys, "frozen", False):
@@ -311,6 +312,7 @@ class Engine:
             fresh = _load_saved_settings()
             if fresh != self.settings:
                 self.settings, self._llm = fresh, None
+                self._switch_server()
             self._config_mtime = mtime
 
     def save(self, changed: dict | None = None):
@@ -348,12 +350,19 @@ class Engine:
         if changed:
             self.save(changed)
         self._llm = None
+        self._switch_server()
+
+    def _switch_server(self) -> None:
+        """Start the picked model's local server now, and stop the old one, without holding up the request."""
+        s = self.settings
+        threading.Thread(target=localserver.use, args=(s["provider"], s["model"] or None), daemon=True).start()
 
     # ----- chat -----
     def llm(self):
         s = self.settings
         key = (s["provider"], s["model"], s["thinking"])
         if self._llm is None or self._llm_key != key:
+            localserver.use(s["provider"], s["model"] or None)
             self._llm = prov.get_llm(s["provider"], s["model"] or None, thinking=s["thinking"])
             self._llm_key = key
         return self._llm
@@ -643,6 +652,7 @@ class Engine:
         from vesper import browser
 
         browser.shutdown()  # and the headless browser
+        localserver.stop()  # and the local model server Vesper started
 
     def rewind_chat(self, chat_id: str, session_id: str | None, from_end: int, expect: str | None, files: bool,
                     turn: str | None = None) -> dict:

@@ -200,8 +200,10 @@ def open_store():
 
 
 def make_llm(cfg: dict):
+    from vesper import localserver
     from vesper import providers as prov
 
+    localserver.use(cfg.get("provider"), cfg.get("model") or None, notify=note)
     return prov.get_llm(cfg.get("provider"), cfg.get("model") or None, thinking=cfg.get("thinking") or "off")
 
 
