@@ -82,15 +82,15 @@ def _stop() -> None:
     proc, _state["proc"], _state["key"] = _state["proc"], None, None
     if proc is None or proc.poll() is not None:
         return
-    kill = proc.kill if os.name == "nt" else lambda: os.killpg(proc.pid, signal.SIGKILL)
+    if os.name == "nt":  # the shell and the server it started
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+        proc.wait(10)
+        return
     try:
-        if os.name == "nt":
-            proc.terminate()
-        else:
-            os.killpg(proc.pid, signal.SIGTERM)  # the whole group: a shell script and the server it runs
+        os.killpg(proc.pid, signal.SIGTERM)  # the whole group: a shell script and the server it runs
         proc.wait(10)
     except subprocess.TimeoutExpired:
-        kill()
+        os.killpg(proc.pid, signal.SIGKILL)
         proc.wait(5)
     except ProcessLookupError:
         pass
