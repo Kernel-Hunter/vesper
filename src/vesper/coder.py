@@ -1474,7 +1474,8 @@ class Session:
 
     def _usage(self, final: list[BaseMessage], sent: int, started: float, tools: int) -> dict:
         """Sum each model call, estimating only the fields a provider did not report."""
-        report = context_report(self.history, self.workspace, self.provider, self.model, self.context_tokens)
+        # What the model gets: cleared output counts as its short note, not as the saved text.
+        report = context_report(self._sent_view(), self.workspace, self.provider, self.model, self.context_tokens)
         # The graph may have trimmed messages; a stale positional offset can miss model calls.
         start = next((i + 1 for i in range(len(final) - 1, -1, -1) if isinstance(final[i], HumanMessage)), sent)
         inp = out = cached = 0
