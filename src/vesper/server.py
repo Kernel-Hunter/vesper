@@ -798,7 +798,8 @@ class Engine:
             done = session.compact()
             from vesper.coder import context_report
 
-            report = context_report(session.history, session.workspace, session.provider, session.model, session.context_tokens)
+            report = context_report(session._sent_view(), session.workspace, session.provider, session.model,
+                                    session.context_tokens)
             return {"compacted": done, "before": before, "context": report["used"], "context_report": report}
         finally:
             entry["lock"].release()
