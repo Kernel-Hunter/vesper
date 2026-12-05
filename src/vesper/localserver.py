@@ -35,6 +35,11 @@ def _commands() -> dict:
     return servers if isinstance(servers, dict) else {}
 
 
+def models_for(provider: str) -> list[str]:
+    """The models of `provider` that have a start command."""
+    return [k.split("/", 1)[1] for k in _commands() if isinstance(k, str) and k.startswith(provider + "/")]
+
+
 def _serving(base_url: str, model: str) -> bool:
     try:
         with urllib.request.urlopen(base_url.rstrip("/") + "/models", timeout=2) as r:

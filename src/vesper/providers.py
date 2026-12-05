@@ -607,9 +607,15 @@ def model_catalog(provider: str, timeout: float = CATALOG_TIMEOUT) -> dict:
     blank = {"name": "", "context": None, "tools": None, "input": None, "output": None, "free": None, "price_source": None}
     fallback = [{"id": m, **blank} for m in (list(p.suggestions) or ([p.chat_model] if p.chat_model else []))]
     if p.local:
+        from vesper.localserver import models_for
+
+        started = models_for(p.id)  # Vesper starts these when picked, so list them while the server is off
+        fallback = [{"id": m, **blank} for m in started] + [m for m in fallback if m["id"] not in started]
         for m in fallback:
             m.update(input=0.0, output=0.0, free=True, price_source="local")
     def without_list(error: str) -> dict:
+        if p.local and started:
+            error = f"{p.label} is not running. Vesper starts it when you pick {', '.join(started)}."
         _add_list_prices(p, fallback, timeout)
         _mark_free_tier(p, fallback)
         return {"models": fallback, "live": False, "error": error, "fetched_at": None}

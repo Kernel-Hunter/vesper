@@ -51,3 +51,13 @@ def test_a_model_without_a_command_starts_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(prov, "HOME", tmp_path)
     localserver.use("colibri", "unknown")
     assert localserver._state["proc"] is None
+
+
+def test_the_picker_lists_a_model_vesper_can_start(tmp_path, monkeypatch):
+    monkeypatch.setattr(prov, "HOME", tmp_path)
+    monkeypatch.setitem(prov.PROVIDERS, "colibri",
+                        dataclasses.replace(prov.PROVIDERS["colibri"], base_url="http://127.0.0.1:9/v1"))  # nothing there
+    (tmp_path / "config.json").write_text(json.dumps({"local_servers": {"colibri/big": "start-big"}}))
+    catalog = prov.model_catalog("colibri", timeout=1)
+    assert [m["id"] for m in catalog["models"]] == ["big"]
+    assert "starts it when you pick big" in catalog["error"]
