@@ -157,4 +157,53 @@ def skills_prompt(root: str | Path) -> str:
         return ""
     lines = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in skills)
     return ("\n\n# Skills\nWhen a task matches one of these skills, read its file with read_file first and "
-            "follow it. Files next to it hold more detail; read them only when the skill says to.\n" + lines)
+            "follow it. Prefer a matching skill, and the specialized tools or commands it names, over doing "
+            "the work by hand — use them whenever they could help, even a little. Files next to it hold more "
+            "detail; read them only when the skill says to.\n" + lines)
+
+
+# A skill whose topic matches the user's message is pulled straight into the turn, so a weaker model
+# does not have to decide to open it. Only the best match is injected, and each skill only once per session.
+_STOP = frozenset((
+    "the a an and or but for with from into onto this that these those your you want need make made use using"
+    " used help helps when where what which while have has had will would could should can may might just also"
+    " them they then than there here about over under more most some any all one two file files code task work"
+    " please thanks test tests run runs find found give given does doing done able even possible whenever"
+).split())
+
+
+def _keywords(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower()) if len(w) >= 4 and w not in _STOP}
+
+
+def matching_skill(root: str | Path, user_text: str) -> dict | None:
+    """The skill whose name/description best matches the message, or None. Needs a real overlap."""
+    words = _keywords(user_text)
+    if not words:
+        return None
+    best, best_score = None, 0
+    for s in find_skills(root):
+        kw = _keywords(s["name"] + " " + s["description"])
+        score = len(kw & words) + (2 if s["name"].lower() in words else 0)
+        if score > best_score:
+            best, best_score = s, score
+    return best if best_score >= 2 else None
+
+
+def skill_note(root: str | Path, user_text: str, already: set[str]) -> tuple[str, str] | None:
+    """(name, note) to append to the user's turn so the model follows the matching skill, or None.
+
+    `already` holds skill names injected earlier this session, so each is pulled in only once.
+    """
+    skill = matching_skill(root, user_text)
+    if skill is None or skill["name"] in already:
+        return None
+    body = _read(Path(skill["path"]))
+    if not body:
+        return None
+    _meta, text = front_matter(body)
+    text = text.strip()[:8000]
+    note = (f"<skill name=\"{skill['name']}\">\nThis task matches the \"{skill['name']}\" skill. Follow it. Use the "
+            "tools and commands it names whenever they could help, even a little, rather than improvising with "
+            "basic commands.\n\n" + text + "\n</skill>")
+    return skill["name"], note

@@ -496,6 +496,7 @@ class Session:
         self._review_due = False                    # files changed this turn and no review ran yet
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self._nudged = False                        # sent back once this turn for announcing a step without taking it
+        self._injected: set[str] = set()            # skills pulled into a turn already, so each lands only once
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
         workspace.on_change = self._on_change
@@ -1317,6 +1318,18 @@ class Session:
             text += ("\n\n<note>The user undid your changes to these files; they are back to how they were "
                      "before: " + ", ".join(self._undone) + "</note>")
             self._undone = []
+        # Pull a matching skill's body straight into the turn, so a weaker model uses the skill and the
+        # tools it names instead of having to decide to open the file. Once per skill per session.
+        try:
+            from vesper.commands import skill_note
+
+            matched = skill_note(self.workspace.root, shown or text, self._injected)
+        except Exception:  # noqa: BLE001 - a skill folder problem must never stop the turn
+            matched = None
+        if matched is not None:
+            name, note = matched
+            self._injected.add(name)
+            text += f"\n\n{note}"
         # Clear older tool output in one batch before it fills the window, and summarize only if that is
         # not enough. Done once, it keeps the start of what the model sees the same for many turns,
         # so the provider's prompt cache (or Ollama's) still holds it.

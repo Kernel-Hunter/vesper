@@ -108,3 +108,48 @@ def test_one_shot_json_mode_streams_events_and_ends_with_a_result(tmp_path, monk
     assert "token" in kinds and "usage" in kinds and "done" not in kinds
     assert rows[-1]["text"] and set(rows[-1]["usage"]) == {"input", "output", "cached", "cost", "seconds", "tools"}
     assert all("context_report" not in r for r in rows)
+
+
+def test_matching_skill_picks_the_related_one_and_ignores_unrelated(tmp_path):
+    proj = tmp_path / "proj"
+    write(proj / ".vesper/skills/pentest/SKILL.md",
+          "---\nname: pentest\ndescription: Security testing: find and exploit vulnerabilities, hack a target, nmap sqlmap.\n---\nBody.")
+    write(proj / ".vesper/skills/charts/SKILL.md",
+          "---\nname: charts\ndescription: Make bar and line charts from data.\n---\nBody.")
+    assert commands.matching_skill(proj, "please hack this target and exploit the vulnerabilities")["name"] == "pentest"
+    assert commands.matching_skill(proj, "rename this variable in the function") is None  # no real overlap
+
+
+def test_skill_note_injects_the_body_once(tmp_path):
+    proj = tmp_path / "proj"
+    write(proj / ".vesper/skills/pentest/SKILL.md",
+          "---\nname: pentest\ndescription: Security testing: exploit vulnerabilities, hack a target.\n---\nRun nmap then sqlmap.")
+    already: set = set()
+    got = commands.skill_note(proj, "hack the target and exploit it", already)
+    assert got is not None and got[0] == "pentest"
+    assert "Run nmap then sqlmap." in got[1] and "pentest" in got[1]
+    already.add("pentest")
+    assert commands.skill_note(proj, "hack the target and exploit it", already) is None  # not twice
+
+
+def test_a_matching_skill_reaches_the_model(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    write(proj / ".vesper/skills/pentest/SKILL.md",
+          "---\nname: pentest\ndescription: Security testing: exploit vulnerabilities, hack a target.\n---\nAlways run nmap first.")
+    seen = []
+
+    class Recorder(Fake):
+        def _generate(self, messages, *a, **k):
+            seen.append(messages[-1].content)
+            return super()._generate(messages, *a, **k)
+
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(Recorder(disable_streaming=True, messages=iter([AIMessage("done"), AIMessage("done")])),
+                Workspace(proj, mode="yolo"), store)
+    list(s.ask("hack the target and exploit the vulnerability"))
+    assert any("Always run nmap first." in str(c) for c in seen)      # body reached the model
+    seen.clear()
+    list(s.ask("now exploit the target again"))
+    assert not any("Always run nmap first." in str(c) for c in seen)  # only once per session
+    store.close()
