@@ -1,5 +1,5 @@
 import type { Catalog } from '../ui-model-selection/catalog'
-import { SSEParser } from './sse'
+import { SSEParser, type SSEEvent } from './sse'
 
 export interface Provider {
   id: string
@@ -262,8 +262,41 @@ export interface DictationProgress {
   total: number
 }
 
+export interface LabStatus {
+  id: string; name: string; installed: boolean; skill: boolean
+  tools: Record<string, boolean>; tools_ok: number; tools_total: number
+  wordlists: Record<string, boolean>; wordlists_ok: number; wordlists_total: number
+  docker_image: boolean | null; os: string
+}
+export interface LabInfo {
+  id: string; name: string; tagline?: string; description?: string; authorization?: string
+  status: LabStatus | null
+}
+
 export const api = {
   dictationProgress: async (): Promise<DictationProgress> => (await request('/api/dictation/progress')).json(),
+  labs: async (): Promise<LabInfo[]> => ((await (await request('/api/labs')).json()) as { labs: LabInfo[] }).labs,
+  uninstallLab: async (id: string): Promise<{ ok: boolean; message: string }> =>
+    (await request(`/api/labs/${encodeURIComponent(id)}/uninstall`, { method: 'POST' })).json(),
+  installLab: async (
+    id: string,
+    opts: { docker?: boolean; large?: boolean },
+    onEvent: (e: SSEEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> => {
+    const q = `?docker=${opts.docker ? 1 : 0}&large=${opts.large === false ? 0 : 1}`
+    const res = await request(`/api/labs/${encodeURIComponent(id)}/install${q}`, { method: 'POST', signal })
+    if (!res.body) throw new ApiError('No response stream', 0)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    const parser = new SSEParser()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      for (const e of parser.push(decoder.decode(value, { stream: true }))) onEvent(e)
+    }
+    for (const e of parser.push(decoder.decode() + '\n\n')) onEvent(e)
+  },
   transcribe: async (audio: Blob): Promise<string> =>
     ((await (await request('/api/dictation', { method: 'POST', body: audio, headers: { 'Content-Type': 'application/octet-stream' } })).json()) as { text: string }).text,
   state: async (): Promise<ServerState> => (await request('/api/state')).json(),

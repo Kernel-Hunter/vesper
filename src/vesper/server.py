@@ -55,6 +55,7 @@ APPROVAL_TIMEOUT_S = 600
 MAX_HISTORY_TURNS = 40
 CHAT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SESSION_ID = re.compile(r"^[0-9a-f]{4,32}$")  # an id from the session database, or its first characters
+LAB_ID = re.compile(r"^[a-z0-9_-]{1,32}$")  # a bundled lab folder name
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -1238,6 +1239,34 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
 
         onboarding.save_config({"auto_update": body["auto"]})
         return {"auto": body["auto"]}
+
+    @app.get("/api/labs", dependencies=[Depends(auth)])
+    def labs_list():
+        from vesper import labs
+
+        return {"labs": [{**m, "status": labs.status(m["id"])} for m in labs.available()]}
+
+    @app.post("/api/labs/{lab_id}/install", dependencies=[Depends(auth)])
+    def labs_install(lab_id: str, docker: int = 0, large: int = 1):
+        from vesper import labs
+
+        if not LAB_ID.match(lab_id) or labs.manifest(lab_id) is None:
+            raise HTTPException(404, "no such lab")
+
+        def events():
+            for event, data in labs.install(lab_id, include_large=bool(large), want_docker=bool(docker)):
+                yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+    @app.post("/api/labs/{lab_id}/uninstall", dependencies=[Depends(auth)])
+    def labs_uninstall(lab_id: str):
+        from vesper import labs
+
+        if not LAB_ID.match(lab_id):
+            raise HTTPException(404, "no such lab")
+        return labs.uninstall(lab_id)
 
     @app.get("/api/busy", dependencies=[Depends(auth)])
     def busy():
