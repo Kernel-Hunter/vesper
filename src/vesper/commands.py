@@ -202,8 +202,10 @@ def skill_note(root: str | Path, user_text: str, already: set[str]) -> tuple[str
     if not body:
         return None
     _meta, text = front_matter(body)
-    text = text.strip()[:8000]
-    note = (f"<skill name=\"{skill['name']}\">\nThis task matches the \"{skill['name']}\" skill. Follow it. Use the "
-            "tools and commands it names whenever they could help, even a little, rather than improvising with "
-            "basic commands.\n\n" + text + "\n</skill>")
+    text = text.strip()[:12000]
+    note = (f"<skill name=\"{skill['name']}\">\nThis task matches the \"{skill['name']}\" skill — follow it now. The "
+            "tools and commands it names are installed on this machine; actually run them with run_command, step by "
+            "step, instead of improvising with basic shell commands. If the skill gives exact commands, run those "
+            "first. Do not stop after a plan, and do not settle for a hand-written probe when a named tool does the "
+            "job. Use these whenever they could help, even a little.\n\n" + text + "\n</skill>")
     return skill["name"], note
