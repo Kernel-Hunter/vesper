@@ -47,6 +47,7 @@ args = [
     "--clean",
     "--paths", str(ROOT / "src"),
     "--add-data", f"{ROOT / 'src' / 'vesper' / 'web'}{SEP}vesper/web",
+    "--add-data", f"{ROOT / 'src' / 'vesper' / 'labs'}{SEP}vesper/labs",
     "--distpath", str(WORK / "dist"),
     "--workpath", str(WORK / "work"),
     "--specpath", str(WORK),

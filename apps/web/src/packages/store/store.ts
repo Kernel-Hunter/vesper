@@ -85,7 +85,7 @@ export interface Attachment {
   preview?: string
 }
 
-export type SettingsTab = 'agent' | 'models' | 'tools' | 'labs' | 'appearance'
+export type SettingsTab = 'agent' | 'models' | 'tools' | 'appearance'
 
 export interface Toast {
   id: number
@@ -103,6 +103,7 @@ export interface State {
   streamingIds: string[]
   appearance: Appearance
   settings: { open: boolean; tab: SettingsTab; focusProvider: string | null }
+  labsOpen: boolean
   sidebar: boolean
   toasts: Toast[]
   /** Every saved conversation (terminal and desktop), newest first. */
@@ -144,6 +145,7 @@ let state: State = {
   streamingIds: [],
   appearance: loadAppearance(),
   settings: { open: false, tab: 'models', focusProvider: null },
+  labsOpen: false,
   sidebar: true,
   toasts: [],
   history: [],
@@ -218,6 +220,8 @@ export function openSettings(tab: SettingsTab = 'models', focusProvider: string 
   set({ settings: { open: true, tab, focusProvider } })
 }
 export const closeSettings = (): void => set(s => ({ settings: { ...s.settings, open: false } }))
+export const openLabs = (): void => set({ labsOpen: true })
+export const closeLabs = (): void => set({ labsOpen: false })
 export const setSettingsTab = (tab: SettingsTab): void => set(s => ({ settings: { ...s.settings, tab, focusProvider: null } }))
 export const toggleSidebar = (): void => set(s => ({ sidebar: !s.sidebar }))
 export function toggleTranscript(): void {

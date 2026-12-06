@@ -338,15 +338,6 @@ def command(argv: list[str]) -> int:
             return 2
         want_docker = "--docker" in args
         include_large = "--no-large" not in args
-        if m.get("authorization") and "--yes" not in args:
-            console.print(f"[bold yellow]{m['authorization']}[/bold yellow]")
-            try:
-                ans = input("Install this lab? [y/N] ").strip().lower()
-            except EOFError:
-                ans = ""
-            if ans not in ("y", "yes"):
-                console.print("Cancelled.")
-                return 1
         for event, data in install(lab_id, include_large=include_large, want_docker=want_docker):
             tag = {"warn": "[yellow]!", "error": "[red]x", "phase": "[bold]#", "done": "[green]ok"}.get(event, " ")
             console.print(f"{tag} {data['message']}")

@@ -10,6 +10,7 @@ import { Environment } from './packages/ui-layout/Environment'
 import { Review } from './packages/ui-layout/Review'
 import { Thread } from './packages/ui-conversation/Thread'
 import { Settings } from './packages/ui-settings/Settings'
+import { LabsModal } from './packages/ui-settings/Labs'
 import { Icon } from './packages/ui-primitives/Icon'
 import { Toasts } from './packages/ui-primitives/Toasts'
 import { UpdateCard } from './packages/ui-layout/UpdateCard'
@@ -114,6 +115,7 @@ export function App() {
       </div>
       {review && <Review onClose={() => setReview(false)} />}
       <Settings />
+      <LabsModal />
       {dragging && (
         <div className="drop-overlay"><div><Icon name="paperclip" size={34} />Drop to attach to your message</div></div>
       )}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type SavedSession } from '../connection/api'
 import {
-  currentChat, deleteSession, exportSession, folderName, forkSession, isDesktop, newChat, openFolderIn, openSession, openSessionWindow, openSettings,
+  currentChat, deleteSession, exportSession, folderName, forkSession, isDesktop, newChat, openFolderIn, openLabs, openSession, openSessionWindow, openSettings,
   renameSession, selectChat, toggleTranscript, updateSidebar, useStore,
 } from '../store/store'
 import { Icon } from '../ui-primitives/Icon'
@@ -205,6 +205,7 @@ export function Sidebar() {
       <Icon name="plus" size={16} /> New <kbd>{/Mac/.test(navigator.userAgent) ? '⌘N' : 'Ctrl N'}</kbd></button>
     <label className="side-search"><Icon name="search" size={14} /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" /></label>
     <button type="button" className="side-link" onClick={() => openSettings('appearance')}><Icon name="sliders" size={16} /> Customize</button>
+    <button type="button" className="side-link" onClick={openLabs}><Icon name="terminal" size={16} /> Labs</button>
     <button type="button" className={`side-link${archived ? ' on' : ''}`} aria-pressed={archived} onClick={() => { setArchived(!archived); setMenu(null) }}>
       <Icon name={archived ? 'undo' : 'folder'} size={16} />{archived ? 'Back to conversations' : 'Archived'}</button>
     {!!workspace && <div className="segmented mini side-scope" role="group" aria-label="Which conversations">
