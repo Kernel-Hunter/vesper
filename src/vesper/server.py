@@ -1268,6 +1268,26 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(404, "no such lab")
         return labs.uninstall(lab_id)
 
+    @app.get("/api/local-models", dependencies=[Depends(auth)])
+    def local_models():
+        from vesper import localmodels
+
+        return {"machine": localmodels.machine(), "models": localmodels.catalog()}
+
+    @app.post("/api/local-models/{model_id}/install", dependencies=[Depends(auth)])
+    def local_model_install(model_id: str):
+        from vesper import localmodels
+
+        if not LAB_ID.match(model_id) or not any(m["id"] == model_id for m in localmodels.CATALOG):
+            raise HTTPException(404, "no such model")
+
+        def events():
+            for event, data in localmodels.install(model_id):
+                yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     @app.get("/api/busy", dependencies=[Depends(auth)])
     def busy():
         return {"working": engine.busy_count()}

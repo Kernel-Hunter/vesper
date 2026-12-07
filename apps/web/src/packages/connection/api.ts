@@ -273,9 +273,30 @@ export interface LabInfo {
   status: LabStatus | null
 }
 
+export interface LocalMachine { ram_gb: number; vram_gb: number; os: string; arch: string; has_engine: boolean }
+export interface LocalModelInfo {
+  id: string; name: string; summary?: string; download_gb: number; ctx: number; installed: boolean
+  compat: { status: 'good' | 'tight' | 'no' | 'unknown'; fits: boolean | null; reason: string }
+}
+
 export const api = {
   dictationProgress: async (): Promise<DictationProgress> => (await request('/api/dictation/progress')).json(),
   labs: async (): Promise<LabInfo[]> => ((await (await request('/api/labs')).json()) as { labs: LabInfo[] }).labs,
+  localModels: async (): Promise<{ machine: LocalMachine; models: LocalModelInfo[] }> =>
+    (await request('/api/local-models')).json(),
+  installLocalModel: async (id: string, onEvent: (e: SSEEvent) => void, signal?: AbortSignal): Promise<void> => {
+    const res = await request(`/api/local-models/${encodeURIComponent(id)}/install`, { method: 'POST', signal })
+    if (!res.body) throw new ApiError('No response stream', 0)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    const parser = new SSEParser()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      for (const e of parser.push(decoder.decode(value, { stream: true }))) onEvent(e)
+    }
+    for (const e of parser.push(decoder.decode() + '\n\n')) onEvent(e)
+  },
   uninstallLab: async (id: string): Promise<{ ok: boolean; message: string }> =>
     (await request(`/api/labs/${encodeURIComponent(id)}/uninstall`, { method: 'POST' })).json(),
   installLab: async (

@@ -2083,10 +2083,14 @@ def main(argv: list[str] | None = None) -> int:
         from vesper.labs import command as lab_command
 
         return lab_command(argv[1:])
+    if argv and argv[0] == "model":
+        from vesper.localmodels import command as model_command
+
+        return model_command(argv[1:])
     if len(argv) == 1 and not argv[0].startswith("-"):
         import difflib
 
-        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab"], n=1, cutoff=0.75)
+        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab", "model"], n=1, cutoff=0.75)
         if close and close[0] != argv[0]:
             err_console.print(f"Did you mean `vesper {close[0]}`? To ask the agent a one-word question, "
                               f"add a question mark: vesper \"{argv[0]}?\"", style=WARN)

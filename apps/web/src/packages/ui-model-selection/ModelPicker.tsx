@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { LocalModels } from './LocalModels'
 import { api } from '../connection/api'
 import { openSettings, saveSettings, useStore } from '../store/store'
 import { Icon } from '../ui-primitives/Icon'
@@ -170,6 +171,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
               })}
               {!models.length && !showCustom && !loading && <p className="picker-empty">No models found. Type a model id.</p>}
             </div>
+            {provider?.local && provider.id === 'colibri' && <LocalModels onInstalled={() => setAttempt(a => a + 1)} />}
           </>
         )}
       </div>

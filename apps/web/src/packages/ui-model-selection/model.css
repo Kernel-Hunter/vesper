@@ -47,3 +47,18 @@
 .picker-locked p { margin: 0; }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-2); border-top-color: var(--accent); animation: spin .7s linear infinite; flex: none; }
 @media (max-width: 640px) { .picker { grid-template-columns: 1fr; grid-template-rows: 120px 1fr; } .picker-providers { border-right: 0; border-bottom: 1px solid var(--line); } }
+
+/* Local model installer (Colibri) */
+.local-models { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+.local-models-head { display: flex; flex-direction: column; gap: 2px; }
+.local-model { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.local-model-row { display: flex; align-items: center; gap: 8px; }
+.local-model-row .pm-id { flex: 1; font-weight: 600; }
+.lm-badge { padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); white-space: nowrap; }
+.lm-badge.s-good { color: #2faa6a; border-color: #2faa6a55; }
+.lm-badge.s-tight { color: #c9972b; border-color: #c9972b55; }
+.lm-badge.s-no { color: #c0504d; border-color: #c0504d55; }
+.lm-summary { opacity: .85; }
+.lm-reason { font-size: 11px; opacity: .7; }
+.btn.sm { padding: 3px 12px; font-size: 13px; }
+.lm-log { max-height: 180px; overflow: auto; font-size: 11px; white-space: pre-wrap; margin: 0; font-family: var(--mono, monospace); background: var(--bg-sunken, rgba(0,0,0,.15)); padding: 8px; border-radius: 6px; }
