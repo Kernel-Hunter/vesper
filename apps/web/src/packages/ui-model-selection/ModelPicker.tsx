@@ -141,7 +141,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
               )}
               <span className="picker-unit" title="Price in US dollars per million input / output tokens">$ per 1M in / out</span>
             </div>
-            {catalog && !catalog.live && catalog.error && (
+            {catalog && !catalog.live && catalog.error && !provider?.local && (
               <div className="picker-note" role="status">
                 <span>{catalog.error}{catalog.models.length ? (catalog.fetched_at ? ' Showing the last list fetched.' : ' Showing suggested models.') : ''}</span>
                 <button type="button" onClick={() => setAttempt(a => a + 1)}>Retry</button>
@@ -169,9 +169,9 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                   </button>
                 )
               })}
-              {!models.length && !showCustom && !loading && <p className="picker-empty">No models found. Type a model id.</p>}
+              {!models.length && !showCustom && !loading && !provider?.local && <p className="picker-empty">No models found. Type a model id.</p>}
+              {provider?.local && provider.id === 'colibri' && <LocalModels onInstalled={() => setAttempt(a => a + 1)} />}
             </div>
-            {provider?.local && provider.id === 'colibri' && <LocalModels onInstalled={() => setAttempt(a => a + 1)} />}
           </>
         )}
       </div>

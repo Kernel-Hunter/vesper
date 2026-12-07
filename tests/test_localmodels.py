@@ -45,6 +45,7 @@ def test_install_without_engine_clones_first_and_needs_git(monkeypatch, tmp_path
 def test_install_downloads_converts_and_registers(monkeypatch, tmp_path):
     monkeypatch.setattr(lm, "MODELS_DIR", tmp_path / "colibri-models")
     monkeypatch.setattr(lm, "_coli", lambda: "/fake/coli")
+    monkeypatch.setattr(lm, "_win", lambda: False)  # pin to the .sh path regardless of host OS
     monkeypatch.setattr(lm, "_download", lambda url, dest, cb: dest.write_bytes(b"GGUF"))
 
     def fake_run(cmd, **kw):
