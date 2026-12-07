@@ -18,15 +18,21 @@ export function LocalModels({ onInstalled }: { onInstalled: () => void }) {
   }
   useEffect(load, [])
 
+  const stream = (e: { event: string; data: unknown }): void => {
+    const d = e.data as { message?: string }
+    if (d?.message) setLog(l => [...l, (e.event === 'phase' ? '\n— ' : e.event === 'error' ? '✕ ' : e.event === 'done' ? '✓ ' : '  ') + d.message])
+  }
+
   const install = async (m: LocalModelInfo): Promise<void> => {
     setBusy(m.id); setLog([]); setError(null)
-    try {
-      await api.installLocalModel(m.id, e => {
-        const d = e.data as { message?: string }
-        if (d?.message) setLog(l => [...l, (e.event === 'phase' ? '\n— ' : e.event === 'error' ? '✕ ' : e.event === 'done' ? '✓ ' : '  ') + d.message])
-      })
-    } catch { setError('Install was interrupted.') }
+    try { await api.installLocalModel(m.id, stream) } catch { setError('Install was interrupted.') }
     setBusy(null); load(); onInstalled()
+  }
+
+  const installEngine = async (): Promise<void> => {
+    setBusy('__engine__'); setLog([]); setError(null)
+    try { await api.installLocalEngine(stream) } catch { setError('Install was interrupted.') }
+    setBusy(null); load()
   }
 
   if (error && !models) return <div className="picker-note"><span>{error}</span></div>
@@ -44,8 +50,18 @@ export function LocalModels({ onInstalled }: { onInstalled: () => void }) {
         )}
       </div>
       {!machine?.has_engine && (
-        <div className="picker-note"><span>The Colibri engine is not installed. Get it from{' '}
-          <a href="https://github.com/JustVugg/colibri" target="_blank" rel="noreferrer">github.com/JustVugg/colibri</a>, then reopen this.</span></div>
+        <div className="local-model s-tight">
+          <div className="local-model-row">
+            <span className="pm-id">Colibri</span>
+            <small className="lm-badge s-no">needed first</small>
+            <button type="button" className="btn primary sm" disabled={busy === '__engine__'}
+              title="Download Colibri; installing a model then builds the engine it needs"
+              onClick={() => void installEngine()}>
+              {busy === '__engine__' ? 'Setting up…' : 'Set up Colibri'}
+            </button>
+          </div>
+          <span className="set-note lm-reason">Downloads Colibri (needs git and Python 3.10+). The engine for a model is built or fetched when you install that model. Manual: <a href="https://github.com/JustVugg/colibri" target="_blank" rel="noreferrer">github.com/JustVugg/colibri</a>.</span>
+        </div>
       )}
       {models.map(m => {
         const working = busy === m.id

@@ -297,6 +297,19 @@ export const api = {
     }
     for (const e of parser.push(decoder.decode() + '\n\n')) onEvent(e)
   },
+  installLocalEngine: async (onEvent: (e: SSEEvent) => void, signal?: AbortSignal): Promise<void> => {
+    const res = await request('/api/local-engine/install', { method: 'POST', signal })
+    if (!res.body) throw new ApiError('No response stream', 0)
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder()
+    const parser = new SSEParser()
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      for (const e of parser.push(decoder.decode(value, { stream: true }))) onEvent(e)
+    }
+    for (const e of parser.push(decoder.decode() + '\n\n')) onEvent(e)
+  },
   uninstallLab: async (id: string): Promise<{ ok: boolean; message: string }> =>
     (await request(`/api/labs/${encodeURIComponent(id)}/uninstall`, { method: 'POST' })).json(),
   installLab: async (

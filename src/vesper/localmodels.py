@@ -25,6 +25,8 @@ from pathlib import Path
 
 HF = "https://huggingface.co"
 MODELS_DIR = Path.home() / "colibri-models"
+ENGINE_DIR = Path.home() / ".vesper" / "colibri"  # where "Install engine" clones Colibri
+COLIBRI_REPO = "https://github.com/JustVugg/colibri"
 
 # Curated uncensored models for the Colibri (local) provider. Verified GGUF repos.
 CATALOG: list[dict] = [
@@ -85,9 +87,20 @@ def _vram_gb() -> int:
 
 
 def _coli() -> str | None:
-    for c in (shutil.which("coli"), str(Path.home() / "Claude Mac/oss/colibri/c/coli")):
-        if c and Path(c).is_file():
-            return c
+    """The Colibri launcher: $COLIBRI_HOME, on PATH, or in the engine we cloned."""
+    from vesper.providers import refresh_keys
+    refresh_keys()  # pick up COLIBRI_HOME from ~/.vesper/.env if set there
+    names = ("coli.cmd", "coli") if platform.system() == "Windows" else ("coli",)
+    home = os.getenv("COLIBRI_HOME")  # a checkout already on this machine (set by the user)
+    bases = ([Path(home) / "c", Path(home)] if home else []) + [ENGINE_DIR / "c", ENGINE_DIR]
+    hit = shutil.which("coli")
+    if hit:
+        return hit
+    for base in bases:
+        for name in names:
+            p = base / name
+            if p.is_file():
+                return str(p)
     return None
 
 
@@ -173,21 +186,70 @@ def _register(model: dict, script: Path) -> None:
     onboarding.save_config({"local_servers": servers})
 
 
+def _win() -> bool:
+    return platform.system() == "Windows"
+
+
+def _clone_colibri():
+    """Clone COLIBRI_REPO into ENGINE_DIR. Yields (event, data); ends with a step or an error."""
+    git = shutil.which("git")
+    if git is None:
+        yield _ev("error", "git is required to download Colibri. Install git, then try again.")
+        return
+    yield _ev("phase", "Downloading Colibri (git clone)")
+    ENGINE_DIR.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        r = subprocess.run([git, "clone", "--depth", "1", COLIBRI_REPO, str(ENGINE_DIR)],
+                           capture_output=True, text=True, timeout=1800)
+    except (OSError, subprocess.SubprocessError) as exc:
+        yield _ev("error", f"git clone failed: {str(exc)[:160]}")
+        return
+    if r.returncode != 0 and not (ENGINE_DIR / "c").is_dir():
+        yield _ev("error", f"git clone failed: {(r.stderr or r.stdout or '').strip()[:200]}")
+        return
+    yield _ev("step", "Colibri downloaded")
+
+
+def _write_start_script(model: dict, coli: str, served: Path) -> Path:
+    """Write the per-model start script localserver runs (shell=True). .cmd on Windows, .sh elsewhere."""
+    mid = model["id"]
+    serve = f'"{coli}" serve --model "{served}" --model-id {mid} --port 8000 --ctx {model["ctx"]}'
+    if _win():
+        script = MODELS_DIR / f"start-{mid}.cmd"
+        script.write_text(f'@rem Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}\r\n{serve}\r\n')
+        return script
+    script = MODELS_DIR / f"start-{mid}.sh"
+    script.write_text(f'#!/bin/sh\n# Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}\nexec {serve}\n')
+    script.chmod(0o755)
+    return script
+
+
 def install(model_id: str):
-    """Install a catalog model, yielding (event, {message,...}). Download → coli import → register."""
+    """Install a catalog model. Ensure Colibri, download GGUF, import, build its engine, register.
+
+    The engine is per model family, so after import we run `coli setup --model-dir <folder>
+    --backend auto`, which builds or fetches the engine this model needs with a CPU fallback."""
     model = next((m for m in CATALOG if m["id"] == model_id), None)
     if model is None:
         yield _ev("error", f"No model named {model_id!r}.")
-        return
-    coli = _coli()
-    if coli is None:
-        yield _ev("error", "Colibri is not installed. Get it from https://github.com/JustVugg/colibri, then try again.")
         return
     if not model.get("repo"):
         yield _ev("error", f"{model['name']} has no download source configured; set it up with `coli setup`.")
         return
 
     yield _ev("start", model["name"], id=model_id)
+
+    coli = _coli()
+    if coli is None:  # one click: fetch Colibri first
+        for ev in _clone_colibri():
+            yield ev
+            if ev[0] == "error":
+                return
+        coli = _coli()
+        if coli is None:
+            yield _ev("error", "Colibri was downloaded but the coli launcher was not found.")
+            return
+
     folder = MODELS_DIR / model_id
     folder.mkdir(parents=True, exist_ok=True)
     gguf = folder / model["file"]
@@ -208,14 +270,14 @@ def install(model_id: str):
         yield _ev("step", "Download complete")
 
     yield _ev("phase", "Converting for Colibri (coli import)")
-    if list(folder.glob("*.colibri")):
+    converted = folder / "config.json"  # import writes config.json + a GGUF pointer into --out
+    if converted.is_file():
         yield _ev("step", "Already converted")
     else:
         try:
-            # import writes a .colibri next to / into the --out folder (link mode reads the GGUF in place)
             r = subprocess.run([coli, "import", str(gguf), "--out", str(folder), "--mode", "link", "--auto-tier"],
                                capture_output=True, text=True, timeout=3600)
-            if r.returncode != 0 and not list(folder.glob("*.colibri")):
+            if r.returncode != 0 and not converted.is_file():
                 yield _ev("error", f"coli import failed: {(r.stderr or r.stdout or '').strip()[:200]}")
                 return
         except (OSError, subprocess.SubprocessError) as exc:
@@ -223,16 +285,68 @@ def install(model_id: str):
             return
         yield _ev("step", "Converted")
 
-    served = next(iter(folder.glob("*.colibri")), gguf)
-    script = MODELS_DIR / f"start-{model_id}.sh"
-    script.write_text(
-        "#!/bin/sh\n"
-        f'# Start {model["name"]} on Colibri. Then: vesper --model colibri/{model_id}\n'
-        f'exec "{coli}" serve --model "{served}" --model-id {model_id} --port 8000 --ctx {model["ctx"]}\n')
-    script.chmod(0o755)
+    # Build or fetch the engine for THIS model's family (--backend auto: CUDA, then Vulkan, then CPU).
+    yield _ev("phase", "Setting up the engine for this model (coli setup; builds or fetches, with a CPU fallback)")
+    try:
+        r = subprocess.run([coli, "setup", "--model-dir", str(folder), "--backend", "auto",
+                            "--no-start", "--no-browser", "--yes"],
+                           capture_output=True, text=True, timeout=5400)
+        if r.returncode != 0:
+            yield _ev("error", f"Engine setup failed: {(r.stderr or r.stdout or '').strip()[-200:]}")
+            return
+    except subprocess.TimeoutExpired:
+        yield _ev("error", "Engine setup timed out (90 min). Build it by hand: see github.com/JustVugg/colibri.")
+        return
+    except (OSError, subprocess.SubprocessError) as exc:
+        yield _ev("error", f"Engine setup failed: {str(exc)[:160]}")
+        return
+    yield _ev("step", "Engine ready")
+
+    # import --out <folder> makes <folder> itself the colibri model dir (config.json + pointer inside);
+    # coli serve takes that directory.
+    served = folder
+    script = _write_start_script(model, coli, served)
     _register(model, script)
     yield _ev("done", f"{model['name']} is installed. Pick colibri/{model_id} in the model picker to use it.",
               model_id=model_id)
+
+
+# -------------------------------------------------------------- engine install
+def engine_installed() -> bool:
+    return _coli() is not None
+
+
+def install_engine():
+    """Download Colibri (clone into ENGINE_DIR) and verify its launcher runs.
+
+    The native engine is per model family, so the actual engine build/fetch happens on the
+    first model install (`coli setup --model-dir`), not here. Yields (event, data) to stream."""
+    existing = _coli()
+    if existing:
+        yield _ev("done", "Colibri is already installed.", path=existing)
+        return
+
+    yield _ev("start", "Colibri")
+    if (ENGINE_DIR / ".git").is_dir() or (ENGINE_DIR / "c").is_dir():
+        yield _ev("step", "Already downloaded")
+    else:
+        for ev in _clone_colibri():
+            yield ev
+            if ev[0] == "error":
+                return
+
+    coli = _coli()
+    if coli is None:
+        yield _ev("error", "Downloaded, but the coli launcher was not found. Install by hand: github.com/JustVugg/colibri.")
+        return
+    try:  # the launcher is a Python 3.10+ script; confirm it runs before we call it an install
+        ok = subprocess.run([coli, "--version"], capture_output=True, text=True, timeout=120).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        ok = False
+    if not ok:
+        yield _ev("error", "Colibri is downloaded but could not run. It needs Python 3.10+ on PATH; install Python, then retry.")
+        return
+    yield _ev("done", "Colibri is installed. Install a model and its engine is set up on first install.", path=coli)
 
 
 # ---------------------------------------------------------------------- CLI
@@ -264,5 +378,13 @@ def command(argv: list[str]) -> int:
                 return 1
         return 0
 
-    err_console.print(f"Unknown: vesper model {sub}. Use list | install <id>.")
+    if sub == "engine":
+        for event, data in install_engine():
+            tag = {"error": "[red]x", "phase": "[bold]#", "done": "[green]ok"}.get(event, " ")
+            console.print(f"{tag} {data['message']}")
+            if event == "error":
+                return 1
+        return 0
+
+    err_console.print(f"Unknown: vesper model {sub}. Use list | install <id> | engine.")
     return 2

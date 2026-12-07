@@ -1288,6 +1288,17 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         return StreamingResponse(events(), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
+    @app.post("/api/local-engine/install", dependencies=[Depends(auth)])
+    def local_engine_install():
+        from vesper import localmodels
+
+        def events():
+            for event, data in localmodels.install_engine():
+                yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     @app.get("/api/busy", dependencies=[Depends(auth)])
     def busy():
         return {"working": engine.busy_count()}
