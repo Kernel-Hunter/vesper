@@ -38,6 +38,10 @@ version:
 2. Add or update a test for what you changed.
 3. Describe what you changed and how you checked it. Screenshots help for UI changes.
 
+## Translations
+
+Translations of the README are welcome. Corrections from native speakers are welcome as pull requests; the English `README.md` is the source.
+
 ## Reporting bugs
 
 Open an issue with what you ran, what you expected and what happened. Include
