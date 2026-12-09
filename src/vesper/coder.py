@@ -473,6 +473,7 @@ class Session:
         self._llm = llm
         self.small_llm = None                       # cheaper model for summaries and titles (None: use the main one)
         self.switcher = None                        # fallback.Switcher when automatic switching is on
+        self.key_index = 0                          # which of the provider's keys is in use (rotation)
         self._agent = None
         self._agent_key = None
         self._pending: list[tuple[str, dict]] = []  # events raised by tools while the agent runs
@@ -610,6 +611,11 @@ class Session:
                         continue
                     if switched < 40 and session._switch_after(exc):
                         switched += 1
+                        # The stand-in may have a smaller window: fit the history to it again.
+                        messages, cut = fit_history(request.messages, session._budget())
+                        if cut:
+                            session.workspace._seen.clear()
+                            request = request.override(messages=messages)
                         continue
                     raise
             example_retry = False
@@ -1073,16 +1079,23 @@ class Session:
             self.store.update_session(self.id, title=self.title)
 
     # ---------------------------------------------------------------- automatic switching
-    def _use_model(self, entry: dict) -> bool:
-        """Switch this conversation to `entry` ({provider, model}). False when it cannot be built."""
+    def _use_model(self, entry: dict, key_index: int | None = None) -> bool:
+        """Switch this conversation to `entry` ({provider, model}). False when it cannot be built.
+        With several keys for the provider, uses `key_index`, else the first key not waiting out a limit."""
         from vesper import providers as prov
 
+        p = prov.PROVIDERS.get(entry["provider"])
+        found = prov.keys(p) if p is not None else []
+        if key_index is None or key_index >= len(found):
+            ok = [i for i, k in enumerate(found) if self.switcher is None or self.switcher.key_usable(entry["provider"], k)]
+            key_index = ok[0] if ok else 0
         try:
-            llm = prov.get_llm(entry["provider"], entry["model"])
+            llm = prov.get_llm(entry["provider"], entry["model"], key_index=key_index)
         except Exception as exc:  # noqa: BLE001 - a missing package or key: skip this one
             self._log("error", detail={"error": f"switch to {entry['provider']}/{entry['model']}: {exc}"[:500]})
             return False
         self._llm, self._agent = llm, None
+        self.key_index = key_index
         self.provider, self.model = entry["provider"], entry["model"]
         self.context_tokens = prov.context_tokens(entry["provider"], entry["model"])
         if self.store is not None and self._saved:
@@ -1093,8 +1106,13 @@ class Session:
         """After a failed model call: move to the next model in the fallback order when the
         error is about credits, quota, rate limits, the key or a missing model."""
         from vesper import fallback
+        from vesper import providers as prov
 
         reason = fallback.classify(exc)
+        p = prov.PROVIDERS.get(self.provider)
+        if reason is None and p is not None and p.local and fallback.offline(exc):
+            # A local model whose server is down or crashed: a hosted model is not affected.
+            reason = "broken"
         if (reason is None and self.switcher is not None and self.switcher.failed and self._stand_in_hops < 3
                 and not fallback.too_long(exc) and not fallback.offline(exc)):
             # Already on a stand-in model: another failure (a model that cannot chat, a refused
@@ -1102,28 +1120,59 @@ class Session:
             # connection, which every model would hit, and at most three times a turn.
             self._stand_in_hops += 1
             reason = "broken"
-        if self.switcher is None or reason is None:
+        if self.switcher is None or reason is None or not self.switcher.switching:
             return False
         before = f"{self.provider}/{self.model}"
+        why = fallback.REASONS[reason]
+        # Several keys for this provider: the next key with the same model comes first.
+        found = prov.keys(p) if p is not None and reason in ("rate", "credits", "auth") else []
+        n = len(found)
+        if n > 1:
+            old = min(self.key_index, n - 1)
+            self.switcher.mark_key(self.provider, found[old], reason)
+            for step in range(1, n):
+                idx = (old + step) % n
+                if self.switcher.key_usable(self.provider, found[idx]) and self._use_model(
+                        {"provider": self.provider, "model": self.model}, key_index=idx):
+                    self._log("switch", detail={"from": f"{before} key {old + 1}", "to": f"key {idx + 1}", "reason": reason})
+                    self._event("notice", {"text": f"{before} {why} on key {old + 1}, so Vesper moved to key {idx + 1} "
+                                                   "with the same model and kept going."})
+                    return True
         self.switcher.mark(self.provider, self.model, reason)
         while (nxt := self.switcher.next_after(self.provider, self.model)) is not None:
             if self._use_model(nxt):
-                why = fallback.REASONS[reason]
                 self._log("switch", detail={"from": before, "to": f"{nxt['provider']}/{nxt['model']}", "reason": reason})
                 self._event("notice", {"text": f"{before} {why}, so Vesper switched to {nxt['label']} {nxt['model']} and kept going."})
-                self._event("model", {"provider": self.provider, "model": self.model})
+                self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
                 return True
             self.switcher.mark(nxt["provider"], nxt["model"], "auth")
-        self._event("notice", {"text": f"{before} {fallback.REASONS[reason]}, and no other model in the fallback list "
+        self._event("notice", {"text": f"{before} {why}, and no other model in the fallback list "
                                        "can take over right now. Add a key or wait for the limits to reset."})
         return False
 
-    def start_with_preferred(self) -> None:
-        """At the start of a turn: go back to the best model whose wait is over."""
-        best = self.switcher.preferred() if self.switcher is not None else None
+    def start_with_preferred(self, text: str = "") -> None:
+        """At the start of a turn: with routing on, the model that fits this request; otherwise go
+        back to the best model whose wait is over."""
+        from vesper import router
+        from vesper.onboarding import load_config
+
+        sw = self.switcher
+        if sw is None:
+            return
+        level = ""
+        if sw.routing and text:
+            cfg = load_config()
+            small = {"provider": cfg.get("small_provider"), "model": cfg.get("small_model")}
+            turns = sum(isinstance(m, HumanMessage) for m in self.history)
+            best, level = router.pick(text, sw, turns=turns, small=small)
+        else:
+            best = sw.preferred()
         if best is not None and (best["provider"], best["model"]) != (self.provider, self.model):
             if self._use_model(best):
-                self._event("model", {"provider": self.provider, "model": self.model})
+                if level:
+                    label = best.get("label") or best["provider"]
+                    self._event("notice", {"text": f"Routing: a {level} request, so this one runs on {label} {best['model']}."})
+                self._event("model", {"provider": self.provider, "model": self.model, "why": "route" if level else "limit"})
 
     def name_with_small_model(self, first_text: str) -> str:
         """Ask the small model for a short title of a new conversation. Returns it ("" when none)."""
@@ -1290,7 +1339,7 @@ class Session:
         """`shown` is what the user typed when `text` also carries attached files (for titles and logs).
         `images` are image content blocks (`attachments.image_block`), sent with this message only."""
         self.workspace.stopped = False
-        self.start_with_preferred()  # a model that ran out earlier may be usable again
+        self.start_with_preferred(shown or text)  # routing, or a model that ran out earlier may be usable again
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
         self._stand_in_hops, self._nudged = 0, False
         self.workspace._seen.clear()

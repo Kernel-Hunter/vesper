@@ -195,6 +195,19 @@ def validate_settings(values, current: dict) -> tuple[dict, dict, str | None]:
             if not p or not p.key_env or key is None:
                 continue  # unknown providers are ignored
             env[p.key_env] = _text_field(f"The {p.label} key", key, MAX_KEY_LEN)
+    extra = values.get("extra_keys")  # {provider: [key2, key3, ...]}: rotated when one hits a limit
+    if extra is not None:
+        if not isinstance(extra, dict):
+            _bad("extra_keys must be an object of provider id to a list of keys.")
+        for pid, more in extra.items():
+            p = prov.PROVIDERS.get(pid)
+            if not p or not p.key_env:
+                continue
+            if not isinstance(more, list) or len(more) > prov.MAX_KEYS - 1:
+                _bad(f"Send at most {prov.MAX_KEYS - 1} extra keys per provider, as a list.")
+            more = [_text_field(f"The {p.label} key", k, MAX_KEY_LEN) for k in more if isinstance(k, str) and k.strip()]
+            for i in range(2, prov.MAX_KEYS + 1):
+                env[f"{p.key_env}_{i}"] = more[i - 2] if i - 2 < len(more) else ""
 
     custom_url = values.get("custom_base_url")
     if custom_url is not None:
@@ -853,14 +866,16 @@ class Engine:
         from vesper import fallback
 
         fb = fallback.settings()
-        if not fb["enabled"]:
+        if not fb["enabled"] and not fb["routing"]:
             session.switcher = None
             return
         s = self.settings
         key = (s["provider"], s["model"], json.dumps(fb["chain"]))
         if session.switcher is None or getattr(session, "_switcher_key", None) != key:
-            session.switcher = fallback.Switcher(lambda: fallback.chain_for(s["provider"], s["model"] or prov.PROVIDERS[s["provider"]].chat_model))
+            pid, model = s["provider"], s["model"] or prov.PROVIDERS[s["provider"]].chat_model
+            session.switcher = fallback.Switcher(lambda: fallback.chain_for(pid, model))
             session._switcher_key = key
+        session.switcher.switching, session.switcher.routing = fb["enabled"], fb["routing"]
 
     def busy_count(self) -> int:
         """How many answers are running right now (the desktop app asks before quitting)."""
@@ -892,7 +907,7 @@ class Engine:
                 {
                     "id": p.id, "label": p.label, "local": p.local, "key_url": p.key_url,
                     "needs_key": bool(p.key_env) and not p.local,
-                    "has_key": bool(prov._key(p)), "chat_model": p.chat_model,
+                    "has_key": bool(prov._key(p)), "key_count": len(prov.keys(p)), "chat_model": p.chat_model,
                     "suggestions": list(p.suggestions),
                 }
                 for p in prov.PROVIDERS.values()
@@ -1215,7 +1230,8 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, "Send a JSON object.")
         try:
             saved = fallback.save(enabled=body["enabled"] if isinstance(body.get("enabled"), bool) else None,
-                                  chain=body["chain"] if "chain" in body else False)
+                                  chain=body["chain"] if "chain" in body else False,
+                                  routing=body["routing"] if isinstance(body.get("routing"), bool) else None)
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         return {**saved, "order": None}

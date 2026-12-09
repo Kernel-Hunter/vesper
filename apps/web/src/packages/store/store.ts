@@ -72,6 +72,8 @@ export interface Chat {
   lastUsage?: Usage
   /** The last answer never finished: Vesper closed or crashed while it ran. */
   cutOff?: boolean
+  /** The model this chat runs now, when automatic switching moved it off the chosen one. */
+  liveModel?: { provider: string; model: string; why?: string }
 }
 
 /** Something to send with the next message: a file or folder by path, or a pasted image. */
@@ -207,6 +209,8 @@ export async function saveSettings(values: Record<string, unknown>, okText?: str
   try {
     const server = await api.settings(values)
     set({ server })
+    // A model picked by hand replaces whatever automatic switching chose for each chat.
+    if ('provider' in values || 'model' in values) set(st => ({ chats: st.chats.map(c => (c.liveModel ? { ...c, liveModel: undefined } : c)) }))
     if (okText) toast(okText)
     return true
   } catch (e) {
@@ -625,6 +629,9 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           break
         case 'notice':
           toast(e.data.text)
+          break
+        case 'model': // automatic switching moved this chat to another model
+          set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, liveModel: { provider: e.data.provider, model: e.data.model, why: e.data.why } } : c) }))
           break
         case 'stopped':
           stopped = true

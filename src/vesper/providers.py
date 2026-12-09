@@ -180,9 +180,22 @@ def context_tokens(provider: str | None, model: str | None = None) -> int:
     return context_window(provider, model)[0]
 
 
-def _key(provider: Provider) -> str | None:
+MAX_KEYS = 9  # GROQ_API_KEY, then GROQ_API_KEY_2 ... GROQ_API_KEY_9
+
+
+def keys(provider: Provider) -> list[str]:
+    """Every key set for this provider, in order: NAME, then NAME_2 to NAME_9. When one hits a
+    limit, automatic switching tries the next key with the same model (fallback.py)."""
     refresh_keys()
-    return os.getenv(provider.key_env) if provider.key_env else None
+    if not provider.key_env:
+        return []
+    names = [provider.key_env] + [f"{provider.key_env}_{i}" for i in range(2, MAX_KEYS + 1)]
+    return [v for v in (os.getenv(n) for n in names) if v]
+
+
+def _key(provider: Provider, index: int = 0) -> str | None:
+    found = keys(provider)
+    return found[index] if 0 <= index < len(found) else (found[0] if found else None)
 
 
 def _base_url(provider: Provider) -> str | None:
@@ -249,9 +262,10 @@ OLD_CLAUDE = ("claude-3", "claude-haiku-4", "claude-sonnet-4-0", "claude-sonnet-
 
 
 def get_llm(provider: str | None = None, model: str | None = None, temperature: float = 0,
-            thinking: str = "off"):
+            thinking: str = "off", key_index: int = 0):
     """The chat model. `thinking` (low | medium | high) asks reasoning models to think and to
-    show it; "off" sends nothing extra, so each model does what it does by default."""
+    show it; "off" sends nothing extra, so each model does what it does by default.
+    `key_index` picks one of several keys for the provider (`keys`)."""
     thinking = thinking if thinking in THINKING else "off"
     if fake_llm_enabled():
         return _fake_chat_model()
@@ -260,6 +274,7 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
         raise ValueError(f"Unknown LLM_PROVIDER {pid!r}. Use one of {sorted(PROVIDERS)}.")
     p = PROVIDERS[pid]
     model = model or os.getenv("LLM_MODEL") or p.chat_model
+    key = _key(p, key_index) if key_index else _key(p)
     if p.kind == "anthropic":
         from langchain_anthropic import ChatAnthropic
 
@@ -269,7 +284,7 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
             extra = {"thinking": {"type": "enabled", "budget_tokens": 4096}, "max_tokens": 16_000}
         elif thinking != "off":
             extra = {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": thinking}}
-        return ChatAnthropic(model=model, api_key=_key(p) or "not-set", **extra)
+        return ChatAnthropic(model=model, api_key=key or "not-set", **extra)
     if p.id == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -288,16 +303,16 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
         extra = {"reasoning": {"effort": thinking, "summary": "auto"}} if thinking != "off" else {}
         # No key yet: build anyway (the openai package refuses a missing key at construction);
         # the first request then fails with a clear "add your key" error instead of a crash.
-        return ChatOpenAI(model=model, api_key=_key(p) or "not-set", use_responses_api=True, **extra)
+        return ChatOpenAI(model=model, api_key=key or "not-set", use_responses_api=True, **extra)
     chat = gemini_chat() if p.id == "google" else ChatOpenAI
     if thinking != "off":  # reasoning models take an effort level and no temperature
-        return chat(model=model, base_url=_base_url(p), api_key=_key(p) or "not-needed",
+        return chat(model=model, base_url=_base_url(p), api_key=key or "not-needed",
                     reasoning_effort=thinking)
     return chat(
         model=model,
         temperature=temperature,
         base_url=_base_url(p),
-        api_key=_key(p) or "not-needed",  # local servers ignore it
+        api_key=key or "not-needed",  # local servers ignore it
     )
 
 

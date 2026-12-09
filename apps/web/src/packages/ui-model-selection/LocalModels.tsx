@@ -70,6 +70,7 @@ export function LocalModels({ onInstalled }: { onInstalled: () => void }) {
           <div key={m.id} className={`local-model s-${m.compat.status}`}>
             <div className="local-model-row">
               <span className="pm-id">{m.name}</span>
+              {m.recommended && <small className="lm-badge s-best" title="The strongest model that fits this machine">Best fit</small>}
               <small className={`lm-badge s-${m.compat.status}`} title={m.compat.reason}>{BADGE[m.compat.status]}</small>
               <small className="pm-ctx">{m.download_gb} GB</small>
               {m.installed

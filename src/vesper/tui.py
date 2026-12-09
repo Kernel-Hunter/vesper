@@ -123,6 +123,7 @@ SLASH = {
     "/schedule": "prompts that run on a schedule: /schedule add NAME --at \"weekdays 09:00\" PROMPT, /schedule run NAME",
     "/theme": "change the colors: /theme lists them, /theme dusk picks one",
     "/fallback": "switch models by itself when one runs out of credits (/fallback on, /fallback off, /fallback list)",
+    "/route": "pick the model per request: strongest for hard work, fast for quick asks (/route on, /route off)",
     "/small": "a cheaper model for summaries and chat titles (/small ollama llama3.2, /small off)",
     "/review": "a helper checks each change against your request before Vesper finishes (/review on, /review off)",
     "/check": "tests or lint that run after Vesper edits files; failures go back to it (/check pytest -q, /check off)",
@@ -146,7 +147,7 @@ ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sess
            "/allow": "/permissions", "/thinking": "/think"}
 HELP_GROUPS = [
     ("Conversation", ["/new", "/resume", "/sessions", "/rewind", "/undo", "/checkpoints", "/compact", "/transcript", "/export", "/logs"]),
-    ("Model", ["/model", "/key", "/small", "/fallback", "/think"]),
+    ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
     ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/mcp", "/status"]),
     ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
@@ -222,11 +223,12 @@ def make_switcher(cfg: dict):
     from vesper import fallback
     from vesper import providers as prov
 
-    if not fallback.settings()["enabled"]:
+    fb = fallback.settings()
+    if not fb["enabled"] and not fb["routing"]:
         return None
     pid = cfg.get("provider") or "ollama"
     model = cfg.get("model") or (prov.PROVIDERS[pid].chat_model if pid in prov.PROVIDERS else "")
-    return fallback.Switcher(lambda: fallback.chain_for(pid, model))
+    return fallback.Switcher(lambda: fallback.chain_for(pid, model), switching=fb["enabled"], routing=fb["routing"])
 
 
 def context_tokens(cfg: dict) -> int:
@@ -589,6 +591,12 @@ class App:
             cols = get_app().output.get_size().columns
             sep = [(f"fg:{FAINT}", "  │  " if cols >= 90 else " · ")]
             model = model_label(app.cfg).split(" · ", 1)[-1]
+            if app.session and app.session.model:
+                from vesper import providers as prov
+                pid = app.cfg.get("provider") or "ollama"  # same default as make_switcher
+                want = app.cfg.get("model") or (prov.PROVIDERS[pid].chat_model if pid in prov.PROVIDERS else "")
+                if (app.session.provider, app.session.model) != (pid, want):
+                    model = f"↻ {app.session.model}"  # switched after a limit, or routed for this request
             used = app.session.tokens["context"] if app.session else 0
             share = min(1.0, used / app.session.context_tokens) if used else 0.0
             branch = git_branch(app.root)
@@ -1163,6 +1171,20 @@ class App:
             return
         console.print(Text("  ") + gradient(f"✦ {chosen.label}") + Text(f"  {chosen.mood}", style=MUTED))
 
+    def route(self, arg: str) -> None:
+        from vesper import fallback
+
+        word = arg.strip().lower()
+        if word in ("on", "off"):
+            fallback.save(routing=word == "on")
+            self.session.switcher = make_switcher(self.cfg)
+            note("Routing is on: hard requests (build, fix, refactor, debug, review) run on the strongest model "
+                 "your keys reach, quick ones on your small model or a fast free one. A local model you chose stays."
+                 if word == "on" else "Routing is off: every request runs on the model you chose.")
+            return
+        state = "on" if fallback.settings()["routing"] else "off"
+        note(f"Routing is {state}. /route on or /route off changes it.")
+
     def fallback(self, arg: str) -> None:
         from vesper import fallback
 
@@ -1579,6 +1601,8 @@ class App:
             self.small(arg)
         elif cmd == "/fallback":
             self.fallback(arg)
+        elif cmd == "/route":
+            self.route(arg)
         elif cmd == "/theme":
             self.theme(arg)
         elif cmd == "/vim":
@@ -1621,6 +1645,7 @@ class App:
             self.wait_idle()
             self.session.set_llm(make_llm(self.cfg), self.cfg.get("provider", ""), self.cfg.get("model", ""),
                                  context_tokens(self.cfg))
+            self.session.switcher = make_switcher(self.cfg)  # the order starts from the new model
             console.print(Text.assemble(("  model: ", MUTED), (model_label(self.cfg), "bold")))
         except Exception as exc:  # noqa: BLE001
             self.show_error(exc)

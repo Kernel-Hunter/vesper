@@ -220,6 +220,36 @@ function KeyRow({ p, focus }: { p: Provider; focus: boolean }) {
           </button>
         )}
       </form>
+      {p.has_key && <ExtraKeys p={p} />}
+    </div>
+  )
+}
+
+/** More keys for one provider: when one hits a limit, Vesper moves to the next with the same model. */
+function ExtraKeys({ p }: { p: Provider }) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState('')
+  const extra = Math.max(0, (p.key_count ?? 1) - 1)
+  const save = async (keys: string[]): Promise<void> => {
+    if (await saveSettings({ extra_keys: { [p.id]: keys } }, keys.length ? `${keys.length} extra ${p.label} key${keys.length > 1 ? 's' : ''} saved` : `Extra ${p.label} keys removed`)) {
+      setText(''); setOpen(false)
+    }
+  }
+  return (
+    <div className="key-extra">
+      <button type="button" className="btn ghost" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        {extra ? `${extra} extra key${extra > 1 ? 's' : ''} in rotation` : 'Add more keys for rotation'}
+      </button>
+      {open && (
+        <form onSubmit={e => { e.preventDefault(); void save(text.split(/[\s,]+/).filter(Boolean).slice(0, 8)) }}>
+          <textarea className="input" rows={3} value={text} onChange={e => setText(e.target.value)} spellCheck={false} autoComplete="off"
+            placeholder="One key per line (up to 8). These replace any extra keys saved before." aria-label={`Extra ${p.label} API keys`} />
+          <div className="key-extra-actions">
+            <button type="submit" className="btn primary" disabled={!text.trim()}>Save keys</button>
+            {extra > 0 && <button type="button" className="btn ghost danger" onClick={() => void save([])}>Remove extra keys</button>}
+          </div>
+        </form>
+      )}
     </div>
   )
 }
@@ -280,7 +310,7 @@ function FallbackSection() {
     api.fallback(withOrder).then(s => { setState(s); setError('') }, () => setError('Could not read the order.')).finally(() => setLoading(false))
   }
   useEffect(() => { load(true) }, [])
-  const save = (body: { enabled?: boolean; chain?: FallbackEntry[] | null }) => {
+  const save = (body: { enabled?: boolean; chain?: FallbackEntry[] | null; routing?: boolean }) => {
     api.saveFallback(body).then(() => load(true), () => setError('Could not save the order.'))
   }
   const order = state?.order ?? []
@@ -292,11 +322,16 @@ function FallbackSection() {
     save({ chain: keep(next) })
   }
   return (
-    <Section title="Automatic switching" desc="When a model runs out of credits, hits a rate limit or refuses its key, Vesper moves to the next model in this order and goes on with the same step. Paid models come first, then free ones from best to weakest, then a model on this computer. A model that failed is tried again later.">
+    <Section title="Automatic switching" desc="When a model runs out of credits, hits a rate limit or refuses its key, Vesper first tries your other keys for that provider, then moves to the next model in this order and goes on with the same step. Paid models come first, then free ones from best to weakest, then a model on this computer. A model that failed is tried again later.">
       <label className="theme-art-toggle fallback-toggle">
         <input type="checkbox" checked={!!state?.enabled} disabled={!state} onChange={e => save({ enabled: e.target.checked })} />
         Switch models automatically
       </label>
+      <label className="theme-art-toggle fallback-toggle">
+        <input type="checkbox" checked={!!state?.routing} disabled={!state} onChange={e => save({ routing: e.target.checked })} />
+        Pick the model for each request
+      </label>
+      <p className="set-desc">Hard requests (build, fix, refactor, debug, review) go to the strongest model in this order, quick questions to your small model or a fast free one. A local model you chose stays in use.</p>
       {error && <p className="set-desc">{error}</p>}
       {loading && !order.length ? <p className="set-desc">Reading the models your keys can use…</p> : order.length === 0 ? (
         <p className="set-desc">No other model found. Add an API key above, or start Ollama, to give Vesper somewhere to switch to.</p>
@@ -322,7 +357,10 @@ function FallbackSection() {
         </ol>
       )}
       {state?.chain && (
-        <button type="button" className="btn ghost fallback-reset" onClick={() => save({ chain: null })}>Reset to automatic order</button>
+        <>
+          <p className="set-desc">This is your own order: new keys and models are not added to it. Your chosen model always stays first.</p>
+          <button type="button" className="btn ghost fallback-reset" onClick={() => save({ chain: null })}>Reset to automatic order</button>
+        </>
       )}
     </Section>
   )

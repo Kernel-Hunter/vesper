@@ -85,7 +85,7 @@ def test_a_turn_switches_models_and_keeps_going(tmp_path, monkeypatch):
     events = list(s.ask("fix the bug"))
     texts = [d.get("text", "") for k, d in events if k == "notice"]
     assert any("switched to Groq free-model" in t for t in texts)
-    assert ("model", {"provider": "groq", "model": "free-model"}) in events
+    assert ("model", {"provider": "groq", "model": "free-model", "why": "limit"}) in events
     assert any(k == "done" for k, _ in events) and not any(k == "error" for k, _ in events)
     assert (s.provider, s.model) == ("groq", "free-model")
     assert store.get_session(s.id)["model"] == "free-model"
@@ -109,7 +109,9 @@ def test_without_switching_the_error_still_stops_the_turn(tmp_path):
 
 def test_fallback_api_saves_the_setting_and_a_custom_order(client):
     r = client.get("/api/fallback")
-    assert r.status_code == 200 and r.json()["enabled"] is False and r.json()["chain"] is None
+    # On by default: work should not stop on a limit unless the user turned switching off.
+    assert r.status_code == 200 and r.json()["enabled"] is True and r.json()["chain"] is None
+    assert client.post("/api/fallback", json={"enabled": False}).json()["enabled"] is False
     assert client.post("/api/fallback", json={"enabled": True}).json()["enabled"] is True
     order = [{"provider": "groq", "model": "llama-3.3-70b-versatile"}, {"provider": "ollama", "model": "llama3.2"}]
     assert client.post("/api/fallback", json={"chain": order}).json()["chain"] == order
@@ -149,7 +151,9 @@ def test_models_that_cannot_chat_stay_out_of_the_order(monkeypatch):
     assert not fallback._skip("gemini-3-flash-preview")
     monkeypatch.setattr(fallback, "settings", lambda: {"enabled": True, "chain": [
         {"provider": "google", "model": "gemini-3.8-live"}, {"provider": "google", "model": "gemini-2.5-flash"}]})
-    assert [c["model"] for c in fallback.chain_for("google", "x")] == ["gemini-2.5-flash"]
+    # The chosen model ("x") leads even when the saved order predates it; "live" stays out.
+    assert [c["model"] for c in fallback.chain_for("google", "x")] == ["x", "gemini-2.5-flash"]
+    assert [c["model"] for c in fallback.chain_for("google", "gemini-3.8-live")] == ["gemini-2.5-flash"]
 
 
 def test_gemini_flash_counts_as_free_and_pro_does_not():
@@ -166,3 +170,111 @@ def test_a_dropped_connection_does_not_walk_the_whole_order():
     sw = fallback.Switcher([{"provider": "a", "model": "x"}])
     sw.mark("a", "x", "broken")
     assert sw.failed[("a", "x")] - time.time() <= fallback.RATE_COOLDOWN_S
+
+
+class MidStream(Exception):
+    """openai's APIError raised inside a stream: code is a string, the reason is in the body."""
+
+    def __init__(self, code: str, body):
+        super().__init__("Provider returned error")
+        self.code, self.body = code, body
+
+
+def test_classify_reads_string_codes_and_the_body():
+    assert fallback.classify(MidStream("429", {"message": "Rate limit exceeded: try again later"})) == "rate"
+    gemini = ApiError(400, "Error code: 400")
+    gemini.body = [{"error": {"message": "Quota exceeded for metric generate_content_free_tier_requests"}}]
+    assert fallback.classify(gemini) == "credits"
+
+
+def test_a_dead_key_skips_every_model_on_it():
+    chain = [{"provider": "openrouter", "model": m} for m in ("a:free", "b:free", "c:free")] + [
+        {"provider": "groq", "model": "d"}]
+    sw = fallback.Switcher(chain)
+    sw.mark("openrouter", "a:free", "credits")  # free-models-per-day is per key
+    assert sw.next_after("openrouter", "a:free")["provider"] == "groq"
+    sw2 = fallback.Switcher(chain)
+    sw2.mark("openrouter", "a:free", "rate")  # a rate limit is per model: the next one may work
+    assert sw2.next_after("openrouter", "a:free")["model"] == "b:free"
+
+
+class ServerDown(ToolFake):
+    def _generate(self, *args, **kwargs):
+        raise ConnectionError("Connection error.")
+
+    def _stream(self, *args, **kwargs):
+        raise ConnectionError("Connection error.")
+
+
+def test_a_local_model_whose_server_is_down_hands_on(tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(ServerDown(messages=iter([])), Workspace(proj, mode="yolo"), store, provider="colibri", model="huihui-35b")
+    done = ToolFake(disable_streaming=True, messages=iter([AIMessage("Done on the hosted model.")]))
+    monkeypatch.setattr(prov, "get_llm", lambda provider=None, model=None, **kw: done)
+    s.switcher = fallback.Switcher([{"provider": "colibri", "model": "huihui-35b", "label": "Colibri"},
+                                    {"provider": "groq", "model": "good", "label": "Groq"}])
+    events = list(s.ask("fix the bug"))
+    assert (s.provider, s.model) == ("groq", "good") and not any(k == "error" for k, _ in events)
+    store.close()
+
+
+def test_a_hosted_model_offline_does_not_walk_the_order(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(ServerDown(messages=iter([])), Workspace(proj, mode="yolo"), store, provider="groq", model="m")
+    s.switcher = fallback.Switcher([{"provider": "groq", "model": "m", "label": "Groq"},
+                                    {"provider": "openrouter", "model": "n", "label": "OpenRouter"}])
+    try:  # no network: every hosted model would fail alike, so the error stops the turn
+        list(s.ask("fix the bug"))
+        raised = False
+    except ConnectionError:
+        raised = True
+    assert raised and (s.provider, s.model) == ("groq", "m")
+    store.close()
+
+
+def test_switching_is_on_unless_turned_off(monkeypatch):
+    monkeypatch.setattr(fallback.onboarding, "load_config", lambda: {})
+    assert fallback.settings()["enabled"] is True
+    monkeypatch.setattr(fallback.onboarding, "load_config", lambda: {"fallback": {"enabled": False}})
+    assert fallback.settings()["enabled"] is False
+
+
+def test_several_keys_rotate_before_the_model_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "k1")
+    monkeypatch.setenv("GROQ_API_KEY_2", "k2")
+    monkeypatch.setattr(prov, "refresh_keys", lambda: None)
+    assert prov.keys(prov.PROVIDERS["groq"]) == ["k1", "k2"]
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(OutOfCredits(messages=iter([])), Workspace(proj, mode="yolo"), store, provider="groq", model="m")
+    done = ToolFake(disable_streaming=True, messages=iter([AIMessage("Done on key 2.")]))
+    used = []
+    monkeypatch.setattr(prov, "get_llm", lambda provider=None, model=None, key_index=0, **kw: used.append(key_index) or done)
+    s.switcher = fallback.Switcher([{"provider": "groq", "model": "m", "label": "Groq"},
+                                    {"provider": "openrouter", "model": "other", "label": "OpenRouter"}])
+    events = list(s.ask("fix the bug"))
+    texts = [d.get("text", "") for k, d in events if k == "notice"]
+    assert (s.provider, s.model, s.key_index) == ("groq", "m", 1) and used == [1]
+    assert any("moved to key 2" in t for t in texts) and not any(k == "error" for k, _ in events)
+    store.close()
+
+
+def test_switching_off_keeps_the_error(tmp_path):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    store = Store(tmp_path / "db" / "v.db")
+    s = Session(OutOfCredits(messages=iter([])), Workspace(proj, mode="yolo"), store, provider="openrouter", model="m")
+    s.switcher = fallback.Switcher([{"provider": "openrouter", "model": "m"}, {"provider": "groq", "model": "n"}],
+                                   switching=False, routing=True)
+    try:
+        list(s.ask("fix it"))
+        raised = False
+    except ApiError:
+        raised = True
+    assert raised
+    store.close()

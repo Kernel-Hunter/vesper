@@ -25,31 +25,48 @@ from pathlib import Path
 
 HF = "https://huggingface.co"
 MODELS_DIR = Path.home() / "colibri-models"
-ENGINE_DIR = Path.home() / ".vesper" / "colibri"  # where "Install engine" clones Colibri
+ENGINE_DIR = Path.home() / ".vesper" / "colibri"  # where "Set up Colibri" clones Colibri
+SETUP_HOME = Path.home() / ".vesper" / "colibri-setup"  # COLI_SETUP_HOME for our installs (not the user's own)
 COLIBRI_REPO = "https://github.com/JustVugg/colibri"
 
-# Curated uncensored models for the Colibri (local) provider. Verified GGUF repos.
+# Curated uncensored models for the Colibri (local) provider, ordered by the memory they need. Every repo and
+# file was checked on Hugging Face; download_gb is the real file size, rounded up.
 CATALOG: list[dict] = [
     {
-        "id": "huihui-35b", "provider": "colibri",
-        "name": "Huihui Qwen3.6-35B-A3B (abliterated)",
-        "repo": "", "file": "Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf",
-        "download_gb": 20, "ram_min_gb": 16, "ram_good_gb": 24, "ctx": 32768, "moe": True,
-        "summary": "Uncensored 35B mixture-of-experts (3B active), Q4_K. Fast for its size; the default lab model.",
+        "id": "qwen3-4b-abliterated", "provider": "colibri",
+        "name": "Qwen3-4B (abliterated)",
+        "repo": "mradermacher/Qwen3-4B-abliterated-GGUF", "file": "Qwen3-4B-abliterated.Q4_K_M.gguf",
+        "download_gb": 3, "ram_min_gb": 6, "ram_good_gb": 8, "ctx": 32768, "moe": False,
+        "summary": "Uncensored dense 4B, Q4_K_M. Runs on almost any machine; good for quick tasks.",
+    },
+    {
+        "id": "qwen3-8b-abliterated", "provider": "colibri",
+        "name": "Qwen3-8B (abliterated)",
+        "repo": "mradermacher/Qwen3-8B-abliterated-GGUF", "file": "Qwen3-8B-abliterated.Q4_K_M.gguf",
+        "download_gb": 6, "ram_min_gb": 8, "ram_good_gb": 12, "ctx": 32768, "moe": False,
+        "summary": "Uncensored dense 8B, Q4_K_M. The sweet spot for 8 to 16 GB machines.",
     },
     {
         "id": "qwen3-14b-abliterated", "provider": "colibri",
         "name": "Qwen3-14B (abliterated)",
         "repo": "mradermacher/Qwen3-14B-abliterated-GGUF", "file": "Qwen3-14B-abliterated.Q4_K_M.gguf",
         "download_gb": 9, "ram_min_gb": 12, "ram_good_gb": 16, "ctx": 32768, "moe": False,
-        "summary": "Uncensored dense 14B, Q4_K_M. All params active — steadier reasoning than the 35B-A3B, and lighter.",
+        "summary": "Uncensored dense 14B, Q4_K_M. Steadier multi-step reasoning than the smaller ones.",
+    },
+    {
+        "id": "huihui-35b", "provider": "colibri",
+        "name": "Huihui Qwen3.6-35B-A3B (abliterated)",
+        "repo": "huihui-ai/Huihui-Qwen3.6-35B-A3B-abliterated-MTP-GGUF",
+        "file": "Huihui-Qwen3.6-35B-A3B-abliterated-ggml-model-Q4_K.gguf",
+        "download_gb": 22, "ram_min_gb": 16, "ram_good_gb": 24, "ctx": 32768, "moe": True,
+        "summary": "Uncensored 35B mixture-of-experts (3B active per token), Q4_K. Fast for its size.",
     },
     {
         "id": "qwen3-32b-abliterated", "provider": "colibri",
         "name": "Qwen3-32B (abliterated)",
         "repo": "mradermacher/Qwen3-32B-abliterated-GGUF", "file": "Qwen3-32B-abliterated.Q4_K_M.gguf",
         "download_gb": 20, "ram_min_gb": 24, "ram_good_gb": 32, "ctx": 32768, "moe": False,
-        "summary": "Uncensored dense 32B, Q4_K_M. The strongest of these; wants a big machine or GPU offload.",
+        "summary": "Uncensored dense 32B, Q4_K_M. The strongest here; wants a big machine or a GPU.",
     },
 ]
 
@@ -112,17 +129,31 @@ def machine() -> dict:
 
 # -------------------------------------------------------------------- compat
 def compat(model: dict, mach: dict) -> dict:
+    """How a model fits this machine. Colibri splits layers across GPU and RAM, so an NVIDIA
+    card's VRAM counts toward the budget."""
     ram = mach.get("ram_gb", 0)
+    vram = mach.get("vram_gb", 0)
     if ram <= 0:
         return {"status": "unknown", "fits": None, "reason": "Could not read this machine's memory."}
-    if ram >= model["ram_good_gb"]:
-        return {"status": "good", "fits": True, "reason": f"Fits comfortably ({ram} GB RAM)."}
-    if ram >= model["ram_min_gb"]:
-        note = " MoE, so this is workable." if model.get("moe") else " Expect swapping and slower output."
-        vram = mach.get("vram_gb", 0)
-        gpu = f" GPU offload ({vram} GB VRAM) helps." if vram >= 8 else ""
-        return {"status": "tight", "fits": True, "reason": f"Runs but tight ({ram} GB RAM).{note}{gpu}"}
-    return {"status": "no", "fits": False, "reason": f"Needs about {model['ram_min_gb']} GB RAM; this machine has {ram} GB."}
+    have = ram + vram
+    mem = f"{ram} GB RAM" + (f" + {vram} GB VRAM" if vram else "")
+    if have >= model["ram_good_gb"]:
+        return {"status": "good", "fits": True, "reason": f"Fits comfortably ({mem})."}
+    if have >= model["ram_min_gb"]:
+        note = " Mixture-of-experts, so this is workable." if model.get("moe") else " Expect slower output."
+        return {"status": "tight", "fits": True, "reason": f"Runs, but tight ({mem}).{note}"}
+    return {"status": "no", "fits": False,
+            "reason": f"Needs about {model['ram_min_gb']} GB of memory; this machine has {mem}."}
+
+
+def best_fit(models: list[dict]) -> str | None:
+    """The strongest model that fits comfortably, else the strongest that runs at all.
+    CATALOG is ordered by the memory each model needs, so the last match is the most capable one that fits."""
+    for status in ("good", "tight"):
+        hits = [m for m in models if m["compat"]["status"] == status]
+        if hits:
+            return hits[-1]["id"]
+    return None
 
 
 # ------------------------------------------------------------------ installed
@@ -152,7 +183,9 @@ def catalog() -> list[dict]:
     """Every catalog model with its machine fit and whether it is installed."""
     mach = machine()
     done = installed_ids()
-    return [{**m, "compat": compat(m, mach), "installed": m["id"] in done} for m in CATALOG]
+    models = [{**m, "compat": compat(m, mach), "installed": m["id"] in done} for m in CATALOG]
+    best = best_fit(models)
+    return [{**m, "recommended": m["id"] == best} for m in models]
 
 
 # ------------------------------------------------------------------- install
@@ -210,16 +243,64 @@ def _clone_colibri():
     yield _ev("step", "Colibri downloaded")
 
 
-def _write_start_script(model: dict, coli: str, served: Path) -> Path:
+def _setup_config(folder: Path) -> dict | None:
+    """What `coli setup` recorded for `folder`: the launcher, engine, env and args `coli start` runs.
+
+    The launcher is not always our checkout's: on a machine with no compiler, setup fetches a
+    prebuilt engine into SETUP_HOME/runtime, with its own launcher next to it."""
+    try:
+        cfg = json.loads((SETUP_HOME / "setup.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(cfg, dict) or not cfg.get("launcher") or not isinstance(cfg.get("args"), list):
+        return None
+    try:  # never reuse a configuration left by another model's install
+        def same(a: Path, b: Path) -> bool:  # Windows: case, short names and \\?\ prefixes differ
+            try:
+                return a.samefile(b)
+            except OSError:
+                return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+        if not cfg.get("model_dir") or not same(Path(cfg["model_dir"]), folder):
+            return None
+    except OSError:
+        return None
+    return cfg
+
+
+def _serve_argv(model: dict, cfg: dict) -> list[str]:
+    """`coli start`'s command, as a plain API server on Vesper's port with Vesper's model id."""
+    launcher = str(cfg["launcher"])
+    if _win():  # the launcher is a Python script; coli.cmd beside it finds Python on Windows
+        cmd = Path(launcher).with_name("coli.cmd")
+        launcher = str(cmd) if cmd.is_file() else launcher
+    args = [str(a) for a in cfg["args"]]
+    if args and args[0] == "web":  # web = serve + chat UI; Vesper is the UI
+        args[0] = "serve"
+    for flag, value in (("--host", "127.0.0.1"), ("--port", "8000"), ("--model-id", model["id"])):
+        if flag in args and args.index(flag) + 1 < len(args):
+            args[args.index(flag) + 1] = value
+        else:
+            args += [flag, value]
+    return [launcher, *args]
+
+
+def _write_start_script(model: dict, argv: list[str], env: dict) -> Path:
     """Write the per-model start script localserver runs (shell=True). .cmd on Windows, .sh elsewhere."""
+    import shlex
+
     mid = model["id"]
-    serve = f'"{coli}" serve --model "{served}" --model-id {mid} --port 8000 --ctx {model["ctx"]}'
+    note = f'Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}'
     if _win():
+        lines = ["@echo off", f"rem {note}"] + [f'set "{k}={v}"' for k, v in env.items()]
+        lines.append(subprocess.list2cmdline(argv))
         script = MODELS_DIR / f"start-{mid}.cmd"
-        script.write_text(f'@rem Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}\r\n{serve}\r\n')
+        script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
         return script
+    exports = [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
     script = MODELS_DIR / f"start-{mid}.sh"
-    script.write_text(f'#!/bin/sh\n# Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}\nexec {serve}\n')
+    script.write_text("\n".join(["#!/bin/sh", f"# {note}", *exports, "exec " + shlex.join(argv)]) + "\n",
+                      encoding="utf-8")
     script.chmod(0o755)
     return script
 
@@ -287,12 +368,15 @@ def install(model_id: str):
 
     # Build or fetch the engine for THIS model's family (--backend auto: CUDA, then Vulkan, then CPU).
     yield _ev("phase", "Setting up the engine for this model (coli setup; builds or fetches, with a CPU fallback)")
+    # Our own COLI_SETUP_HOME: the user's `coli start` choice stays theirs, and a prebuilt engine
+    # fetched for one model is shared by the next.
+    setup_env = {"COLI_SETUP_HOME": str(SETUP_HOME)}
     try:
         r = subprocess.run([coli, "setup", "--model-dir", str(folder), "--backend", "auto",
-                            "--no-start", "--no-browser", "--yes"],
-                           capture_output=True, text=True, timeout=5400)
+                            "--host", "127.0.0.1", "--port", "8000", "--no-start", "--no-browser", "--yes"],
+                           capture_output=True, text=True, timeout=5400, env={**os.environ, **setup_env})
         if r.returncode != 0:
-            yield _ev("error", f"Engine setup failed: {(r.stderr or r.stdout or '').strip()[-200:]}")
+            yield _ev("error", f"Engine setup failed: {(r.stderr or r.stdout or '').strip()[-300:]}")
             return
     except subprocess.TimeoutExpired:
         yield _ev("error", "Engine setup timed out (90 min). Build it by hand: see github.com/JustVugg/colibri.")
@@ -300,12 +384,14 @@ def install(model_id: str):
     except (OSError, subprocess.SubprocessError) as exc:
         yield _ev("error", f"Engine setup failed: {str(exc)[:160]}")
         return
-    yield _ev("step", "Engine ready")
+    cfg = _setup_config(folder)
+    if cfg is None:
+        yield _ev("error", f"Engine setup finished but recorded no configuration in {SETUP_HOME}.")
+        return
+    yield _ev("step", f"Engine ready ({cfg.get('backend') or 'cpu'}, {cfg.get('engine_source') or 'local'})")
 
-    # import --out <folder> makes <folder> itself the colibri model dir (config.json + pointer inside);
-    # coli serve takes that directory.
-    served = folder
-    script = _write_start_script(model, coli, served)
+    env = {**{str(k): str(v) for k, v in (cfg.get("env") or {}).items()}, **setup_env}
+    script = _write_start_script(model, _serve_argv(model, cfg), env)
     _register(model, script)
     yield _ev("done", f"{model['name']} is installed. Pick colibri/{model_id} in the model picker to use it.",
               model_id=model_id)
@@ -364,7 +450,8 @@ def command(argv: list[str]) -> int:
                       + ("" if mach["has_engine"] else "  (Colibri not installed)") + "[/dim]")
         for m in catalog():
             tag = "installed" if m["installed"] else m["compat"]["status"]
-            console.print(f"[bold]{m['id']}[/bold] — {m['name']}  ({tag}) — {m['compat']['reason']}")
+            best = "  [green]best fit[/green]" if m.get("recommended") else ""
+            console.print(f"[bold]{m['id']}[/bold] — {m['name']}  ({tag}){best} — {m['compat']['reason']}")
         return 0
 
     if sub == "install":

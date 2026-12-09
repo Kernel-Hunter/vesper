@@ -54,10 +54,19 @@ _CONTEXT = re.compile(r"context[_ ]length|maximum context|too many tokens in|pro
 
 def _status(exc: BaseException) -> int | None:
     for obj in (exc, getattr(exc, "response", None), getattr(exc, "__cause__", None)):
-        code = getattr(obj, "status_code", None) or getattr(obj, "status", None) or getattr(obj, "code", None)
-        if isinstance(code, int) and 100 <= code < 600:
-            return code
+        for attr in ("status_code", "status", "code"):
+            code = getattr(obj, attr, None)
+            if isinstance(code, str) and code.isdigit():  # openai's mid-stream APIError: code="429"
+                code = int(code)
+            if isinstance(code, int) and not isinstance(code, bool) and 100 <= code < 600:
+                return code
     return None
+
+
+def _text(exc: BaseException) -> str:
+    """The error as text, with the response body: some providers (Gemini) put the reason only there."""
+    body = getattr(exc, "body", None)
+    return f"{type(exc).__name__}: {exc} {body if body else ''}"
 
 
 def too_long(exc: BaseException) -> bool:
@@ -76,7 +85,7 @@ def classify(exc: BaseException) -> str | None:
     None for everything else (a bad request, a too-long prompt, a network error, a bug), which the
     caller handles as before.
     """
-    text = f"{type(exc).__name__}: {exc}"
+    text = _text(exc)
     if _CONTEXT.search(text):
         return None  # the next model would fail the same way; trimming handles it
     status = _status(exc)
@@ -111,16 +120,20 @@ def settings() -> dict:
                  if isinstance(c, dict) and c.get("provider") and c.get("model")][:MAX_CHAIN]
     else:
         chain = None
-    return {"enabled": bool(raw.get("enabled")), "chain": chain}
+    # Switching is on unless the user turned it off: the point is that work never stops on a
+    # limit. Routing (a model picked per request, router.py) is opt-in: it can choose a paid model.
+    return {"enabled": bool(raw.get("enabled", True)), "chain": chain, "routing": bool(raw.get("routing", False))}
 
 
-def save(enabled: bool | None = None, chain: list[dict] | None | bool = False) -> dict:
+def save(enabled: bool | None = None, chain: list[dict] | None | bool = False, routing: bool | None = None) -> dict:
     """Change the setting. `chain=None` goes back to the automatic order; False leaves it as it is."""
     from vesper import providers as prov
 
     now = settings()
     if enabled is not None:
         now["enabled"] = bool(enabled)
+    if routing is not None:
+        now["routing"] = bool(routing)
     if chain is not False:
         if chain is not None:
             if not isinstance(chain, list):
@@ -234,19 +247,42 @@ def chain_for(main_provider: str, main_model: str) -> list[dict]:
 
     saved = settings()["chain"]
     if saved:
-        return [{**c, "label": prov.PROVIDERS[c["provider"]].label, "free": None, "why": "your order"}
-                for c in saved if c["provider"] in prov.PROVIDERS and not _skip(c["model"])]
+        chain = [{**c, "label": prov.PROVIDERS[c["provider"]].label, "free": None, "why": "your order"}
+                 for c in saved if c["provider"] in prov.PROVIDERS and not _skip(c["model"])]
+        # The model you picked always comes first, even when the saved order predates it, so
+        # Vesper goes back to it once its limit clears.
+        if main_provider in prov.PROVIDERS and main_model and not _skip(main_model) and not any(
+                (c["provider"], c["model"]) == (main_provider, main_model) for c in chain):
+            chain.insert(0, {"provider": main_provider, "model": main_model,
+                             "label": prov.PROVIDERS[main_provider].label, "free": None, "why": "your model"})
+        return chain
     return auto_chain(main_provider, main_model)
 
 
 class Switcher:
     """The fallback order for one conversation, with the models that failed and until when."""
 
-    def __init__(self, chain: list[dict] | Callable[[], list[dict]]):
+    def __init__(self, chain: list[dict] | Callable[[], list[dict]], switching: bool = True, routing: bool = False):
         # The order can be a function: reading every provider's model list takes a few seconds,
         # so it happens only when a model first fails, not before every answer.
         self._chain = chain
+        self.switching = switching  # move to another model after a limit
+        self.routing = routing      # pick the model per request (router.py)
         self.failed: dict[tuple[str, str], float] = {}
+
+    @staticmethod
+    def _key_id(key: str) -> str:
+        import hashlib
+
+        return "#key" + hashlib.sha256(key.encode()).hexdigest()[:12]  # never the key itself
+
+    def mark_key(self, provider: str, key: str, reason: str) -> None:
+        """One of several keys for a provider hit a limit (key rotation)."""
+        wait = RATE_COOLDOWN_S if reason == "rate" else CREDIT_COOLDOWN_S
+        self.failed[(provider, self._key_id(key))] = time.time() + wait
+
+    def key_usable(self, provider: str, key: str) -> bool:
+        return self.failed.get((provider, self._key_id(key)), 0) <= time.time()
 
     @property
     def chain(self) -> list[dict]:
@@ -257,9 +293,13 @@ class Switcher:
     def mark(self, provider: str, model: str, reason: str) -> None:
         wait = RATE_COOLDOWN_S if reason in ("rate", "broken") else CREDIT_COOLDOWN_S
         self.failed[(provider, model)] = time.time() + wait
+        if reason in ("credits", "auth"):  # the key is out or refused: every model on it fails alike
+            self.failed[(provider, "*")] = time.time() + wait
 
     def usable(self, entry: dict) -> bool:
-        return self.failed.get((entry["provider"], entry["model"]), 0) <= time.time()
+        now = time.time()
+        return (self.failed.get((entry["provider"], entry["model"]), 0) <= now
+                and self.failed.get((entry["provider"], "*"), 0) <= now)
 
     def next_after(self, provider: str, model: str) -> dict | None:
         """The first usable model after (provider, model) in the order, wrapping around."""

@@ -53,7 +53,9 @@
 .local-models-head { display: flex; flex-direction: column; gap: 2px; }
 .local-model { display: flex; flex-direction: column; gap: 2px; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .local-model-row { display: flex; align-items: center; gap: 8px; }
-.local-model-row .pm-id { flex: 1; font-weight: 600; }
+.local-model-row .pm-id { flex: 1; min-width: 0; font-weight: 600; }
+.local-model-row > small, .local-model-row > button { flex: none; white-space: nowrap; }
+.lm-badge.s-best { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .lm-badge { padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--line); white-space: nowrap; }
 .lm-badge.s-good { color: #2faa6a; border-color: #2faa6a55; }
 .lm-badge.s-tight { color: #c9972b; border-color: #c9972b55; }

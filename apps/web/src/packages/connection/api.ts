@@ -8,6 +8,8 @@ export interface Provider {
   key_url: string
   needs_key: boolean
   has_key: boolean
+  /** How many keys are set (the main one plus extras used in rotation). */
+  key_count?: number
   chat_model: string
   suggestions: string[]
 }
@@ -34,6 +36,8 @@ export interface FallbackEntry {
 
 export interface FallbackState {
   enabled: boolean
+  /** Pick the model per request (strongest for hard work, fast for quick asks). */
+  routing?: boolean
   /** Your saved order, or null for the automatic one. */
   chain: FallbackEntry[] | null
   /** The order in use, when asked for (reading every model list takes a few seconds). */
@@ -213,6 +217,7 @@ export type StreamEvent =
   | { event: 'steer'; data: { id: string; texts: string[] } }
   | { event: 'unsteered'; data: { texts: string[] } }
   | { event: 'title'; data: { title: string } }
+  | { event: 'model'; data: { provider: string; model: string; why?: 'limit' | 'route' } }
   | { event: 'done'; data: Record<string, never> }
 
 /** Token from the URL hash (#token=...), kept for the session and removed from the address bar. */
@@ -276,6 +281,7 @@ export interface LabInfo {
 export interface LocalMachine { ram_gb: number; vram_gb: number; os: string; arch: string; has_engine: boolean }
 export interface LocalModelInfo {
   id: string; name: string; summary?: string; download_gb: number; ctx: number; installed: boolean
+  recommended?: boolean
   compat: { status: 'good' | 'tight' | 'no' | 'unknown'; fits: boolean | null; reason: string }
 }
 
@@ -409,7 +415,7 @@ export const api = {
   mcpAction: async (action: 'approve' | 'restart' | 'config', body: { name?: string; text?: string } = {}): Promise<McpState> =>
     (await request(`/api/mcp/${action}`, { method: 'POST', json: body })).json(),
   fallback: async (withOrder = false): Promise<FallbackState> => (await request(`/api/fallback${withOrder ? '?order=1' : ''}`)).json(),
-  saveFallback: async (body: { enabled?: boolean; chain?: FallbackEntry[] | null }): Promise<FallbackState> =>
+  saveFallback: async (body: { enabled?: boolean; chain?: FallbackEntry[] | null; routing?: boolean }): Promise<FallbackState> =>
     (await request('/api/fallback', { method: 'POST', json: body })).json(),
   update: async (check = false): Promise<UpdateInfo> => (await request(`/api/update${check ? '?check=1' : ''}`)).json(),
   saveUpdate: async (auto: boolean): Promise<{ auto: boolean }> => (await request('/api/update', { method: 'POST', json: { auto } })).json(),

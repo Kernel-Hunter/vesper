@@ -65,6 +65,8 @@ export function Composer() {
 
   const provider = providers?.find(p => p.id === settings?.provider)
   const model = settings?.model || provider?.chat_model || ''
+  const live = useStore(s => currentChat(s)?.liveModel)
+  const switched = live && (live.provider !== settings?.provider || live.model !== model) ? live : null
   const mode = settings?.agent_mode ?? 'ask'
   const effort = effortSupport(settings?.provider ?? '', model)
 
@@ -210,8 +212,11 @@ export function Composer() {
               <Icon name="plus" size={17} />
             </button>
             <button type="button" className="chip-btn" onClick={() => setPicker(p => !p)} aria-haspopup="dialog" aria-expanded={picker}
-              title={provider ? `${provider.label} · ${model}. Click to change.` : 'Choose a model'}>
-              <span className="chip-label">{provider ? model.split('/').pop() : 'Choose model'}</span>
+              title={switched ? (switched.why === 'route'
+                ? `Routing picked ${switched.provider} · ${switched.model} for this request. Click to change.`
+                : `Switched automatically to ${switched.provider} · ${switched.model} after ${model} hit a limit. Click to change.`)
+                : provider ? `${provider.label} · ${model}. Click to change.` : 'Choose a model'}>
+              <span className="chip-label">{switched ? `↻ ${switched.model.split('/').pop()}` : provider ? model.split('/').pop() : 'Choose model'}</span>
               <Icon name="chevron" size={12} />
             </button>
             {effort !== 'unavailable' && <label className="effort-control" title={`${effortLabel[effort]}. ${effort === 'unknown' ? 'You can try a level, but the provider may reject or ignore it.' : 'Changes the global setting for future requests.'}`}>

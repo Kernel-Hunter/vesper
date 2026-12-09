@@ -317,7 +317,18 @@ def command(argv: list[str]) -> int:
         if st is None:
             err_console.print(f"No lab named {args[1]!r}.")
             return 2
-        console.print(json.dumps(st, indent=2))
+        if "--json" in args:
+            console.print(json.dumps(st, indent=2))
+            return 0
+        missing = [t for t, ok in st["tools"].items() if not ok]
+        console.print(f"[bold]{st['name']}[/bold]: {'installed' if st['installed'] else 'not installed'} ({st['os']})")
+        console.print(f"  Tools      {st['tools_ok']}/{st['tools_total']}"
+                      + (f"  missing: {', '.join(missing)}" if missing else ""))
+        console.print(f"  Wordlists  {st['wordlists_ok']}/{st['wordlists_total']}")
+        console.print(f"  Skill      {'on' if st['skill'] else 'missing'}")
+        if st["docker_image"] is not None:
+            console.print("  Kali image " + ("ready" if st["docker_image"]
+                                             else f"not pulled (vesper lab install {st['id']} --docker)"))
         return 0
 
     if sub == "uninstall":

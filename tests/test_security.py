@@ -131,6 +131,8 @@ def test_bad_json_is_400(client):
     {"keys": {"groq": "abc\rX=1"}},
     {"keys": {"groq": 12}},
     {"keys": ["groq"]},
+    {"extra_keys": {"groq": ["abc\nOPENAI_API_KEY=stolen"]}},
+    {"extra_keys": ["groq"]},
     [1, 2],
 ])
 def test_settings_rejects_bad_values(client, body):
@@ -214,3 +216,13 @@ def test_json_body_size_limit(client):
     big = {"question": "x", "images": [{"data": "x" * (49 * 1024 * 1024)}]}
     assert client.post("/api/chat", json=big).status_code == 413
     assert client.post("/api/settings", json={"model": "m" * (300 * 1024)}).status_code == 413
+
+
+def test_extra_keys_are_saved_for_rotation_and_never_shown(client):
+    res = client.post("/api/settings", json={"keys": {"groq": "first"}, "extra_keys": {"groq": ["second", "third"]}})
+    assert res.status_code == 200
+    groq = next(p for p in client.get("/api/state").json()["providers"] if p["id"] == "groq")
+    assert groq["key_count"] == 3 and "second" not in str(client.get("/api/state").json())
+    client.post("/api/settings", json={"extra_keys": {"groq": []}})
+    groq = next(p for p in client.get("/api/state").json()["providers"] if p["id"] == "groq")
+    assert groq["key_count"] == 1
