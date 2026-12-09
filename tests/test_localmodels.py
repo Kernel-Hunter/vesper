@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from vesper import localmodels as lm
@@ -94,7 +95,7 @@ def test_install_runs_what_setup_configured(monkeypatch, tmp_path):
     assert (folder / "Qwen3-14B-abliterated.Q4_K_M.gguf").is_file()
     script = (lm.MODELS_DIR / "start-qwen3-14b-abliterated.sh").read_text()
     # The prebuilt engine's launcher, as a plain API server, on Vesper's port and model id, with setup's env.
-    assert f"exec {runtime} serve --model {folder}" in script
+    assert f"exec {shlex.join([str(runtime), 'serve', '--model', str(folder)])}" in script  # quoted on Windows paths
     assert "--port 8000" in script and "--model-id qwen3-14b-abliterated" in script and "--auto-tier" in script
     assert "export COLI_VULKAN=1" in script and "COLI_SETUP_HOME=" in script
     assert " web " not in script
