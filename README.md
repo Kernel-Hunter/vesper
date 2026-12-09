@@ -1,3 +1,5 @@
+**English** | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Español](README.es.md) | [Português (Brasil)](README.pt-BR.md) | [Русский](README.ru.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [العربية](README.ar.md)
+
 <div align="center">
 
 <img src="packaging/icon.png" alt="Vesper" width="112">
@@ -819,6 +821,8 @@ What comes next, ranked, is in [docs/ROADMAP.md](docs/ROADMAP.md).
 Bug reports, ideas and pull requests are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md);
 issues labeled `good first issue` are a good way in. If you use a coding agent,
 [AGENTS.md](AGENTS.md) tells it how the project is laid out.
+
+Translations are welcome. Corrections from native speakers are welcome as pull requests; the English README is the source.
 
 ## License
 
