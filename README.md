@@ -11,7 +11,7 @@
 Vesper reads, searches and edits files, runs commands when you allow it, and moves between
 folders and projects when you ask. It can plan before it acts, keeps a task list for longer
 jobs, and can undo its own edits. Every conversation is saved, so you can resume it later
-and see exactly what the agent did. Use it with 17 model providers, or offline with Ollama.
+and see exactly what the agent did. Use it with 17 model providers, or local models through Ollama.
 
 [![tests](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml/badge.svg)](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/Kernel-Hunter/vesper?color=8b7cff)](https://github.com/Kernel-Hunter/vesper/releases/latest)
@@ -373,10 +373,12 @@ main model writes the summary and the chat keeps its first words as the title.
 
 ### Switch models when credits run out
 
-Turn on automatic switching with `/fallback on` in the terminal, or Settings, Models,
-Automatic switching in the app. When a model runs out of credits or quota, hits a rate
-limit, refuses its key or has been retired, Vesper moves to the next model and repeats the
-same step, so the task goes on without an error.
+Automatic switching is on by default since 0.48.0. When a model runs out of credits or
+quota, hits a rate limit, refuses its key or has been retired, Vesper moves to the next
+model and repeats the same step, so the task goes on without an error. It does not help
+with a dropped connection, a bad request or a prompt that is too long; those stop the turn
+with the error. Turn switching off with `/fallback off` in the terminal, or Settings,
+Models, "Switch models automatically" in the app. With it off, a rate limit stops the turn.
 
 The order is built from the keys you have. Your own model comes first, then the strongest
 paid model each of your other keys can use, then free models ranked from strongest to
@@ -384,7 +386,36 @@ weakest (OpenRouter `:free` models, and the free plans of Groq, Cerebras, Google
 and Mistral), and last a model on Ollama if it is running. `/fallback list` shows the
 order. In the app you can move models up or down and remove them; "Reset to automatic
 order" goes back. A model that failed waits ten minutes after a rate limit and six hours
-after running out of credits before Vesper tries it again.
+after running out of credits before Vesper tries it again. These timers are kept in memory,
+so restarting Vesper clears them.
+
+### Several keys per provider (beta)
+
+You can set up to 9 keys for one provider. For Groq they are `GROQ_API_KEY`,
+`GROQ_API_KEY_2` up to `GROQ_API_KEY_9`; a key named `_10` is ignored. Put them in the
+environment or in `~/.vesper/.env`, or in the desktop app under Settings, on a provider that
+already has a key. The terminal has no command for extra keys, and `/key` sets only the
+main one.
+
+When a call fails because of a rate limit, no credits or a refused key, Vesper marks that
+key, tries the next key with the same model and repeats the step. Only after every key of
+that provider has failed does it change model, following the order above. Rotation happens
+only after a failure. It is not load balancing, and Vesper does not go back to the first
+key on its own while the second one keeps working.
+
+### Pick the model for each request (beta)
+
+This is optional and off by default. Turn it on with `/route on` in the terminal, or
+Settings, Models, "Pick the model for each request" in the app. Vesper then reads each
+request with plain rules and no extra model call. A long request, one with a code block, or
+one with words such as refactor, debug, failing, security or migrate goes to the strongest
+model your keys can reach. A short, quick request such as a greeting or "what is a mutex?"
+goes to your `/small` model if you set one, otherwise to a fast free or local model.
+Everything else stays on the model you chose. A local model you chose is never swapped out.
+
+The "strongest" ranking is a list of model names that I keep by hand. It is a guess, not a
+benchmark, and the keyword rules will sometimes guess wrong. A hard request can be sent to a
+paid model, so routing can use credits. If you see it pick badly, please open an issue.
 
 ### Themes
 
