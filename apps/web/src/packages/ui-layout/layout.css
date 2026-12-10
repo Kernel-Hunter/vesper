@@ -176,3 +176,21 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .update-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .update-actions .btn { font-size: 12.5px; padding: 5px 11px; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .update-card { animation: none; } }
+
+/* The one-time GitHub star card (StarPrompt). Bottom left, over the sidebar's empty space like the update card, which it waits for. */
+.star-card {
+  position: fixed; left: 14px; bottom: 14px; z-index: 80; width: min(256px, calc(100vw - 28px)); box-sizing: border-box;
+  display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px 12px;
+  background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow);
+  padding: 12px 14px; font-size: 13px; animation: rise var(--t-mid) var(--ease);
+}
+.star-card.leaving { opacity: 0; transform: translateY(6px); transition: opacity .16s ease-in, transform .16s ease-in; pointer-events: none; }
+.star-badge { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.star-badge svg { fill: currentColor; }
+.star-body strong { display: block; font-weight: 600; }
+.star-body span { display: block; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
+.star-actions { grid-column: 1 / -1; margin-top: 0; align-items: center; gap: 6px; }
+.star-actions .btn { white-space: nowrap; }
+.star-actions .btn.primary { flex: 1 0 100%; }
+@media (prefers-reduced-motion: reduce) { .star-card { animation: none; } .star-card.leaving { transition: none; } }

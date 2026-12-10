@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { STAR_TEXT, openRepo } from '../ui-layout/starPrompt'
 import { api, type UpdateInfo, type AgentMode, type FallbackEntry, type FallbackState, type McpState, type Permissions, type Provider, type Thinking } from '../connection/api'
 import {
   canPickFolder, closeSettings, desktopUpdates, getState, openFolder, pickFolder, saveSettings, setAgentMode, setAppearance, setSettingsTab,
@@ -295,6 +296,7 @@ function ModelsTab() {
       </Section>
       <FallbackSection />
       <UpdatesSection />
+      <StarSection />
     </>
   )
 }
@@ -362,6 +364,17 @@ function FallbackSection() {
           <button type="button" className="btn ghost fallback-reset" onClick={() => save({ chain: null })}>Reset to automatic order</button>
         </>
       )}
+    </Section>
+  )
+}
+
+/** The permanent, quiet way to find the project page for anyone who dismissed the card. */
+function StarSection() {
+  return (
+    <Section title="Star Vesper" desc={STAR_TEXT.settingsDesc}>
+      <div className="update-actions">
+        <button type="button" className="btn ghost" onClick={openRepo}>{STAR_TEXT.star}</button>
+      </div>
     </Section>
   )
 }

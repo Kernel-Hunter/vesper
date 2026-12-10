@@ -14,6 +14,7 @@ import { LabsModal } from './packages/ui-settings/Labs'
 import { Icon } from './packages/ui-primitives/Icon'
 import { Toasts } from './packages/ui-primitives/Toasts'
 import { UpdateCard } from './packages/ui-layout/UpdateCard'
+import { StarPrompt } from './packages/ui-layout/StarCard'
 
 import './packages/ui-layout/layout.css'
 import './packages/ui-layout/review.css'
@@ -121,6 +122,7 @@ export function App() {
       )}
       <Toasts />
       <UpdateCard />
+      <StarPrompt />
     </>
   )
 }
