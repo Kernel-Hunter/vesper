@@ -256,6 +256,8 @@ function installMenu(): void {
       ],
     },
     { role: 'windowMenu' },
+    // A permanent, quiet way to find the project page, for people who dismissed the in-app card.
+    { role: 'help', submenu: [{ label: 'Star on GitHub', click: () => openExternally('https://github.com/Kernel-Hunter/vesper') }] },
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }

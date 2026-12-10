@@ -1675,6 +1675,11 @@ class App:
             self._loop(prompt)
         finally:
             self.mirror.close()
+            from vesper import star
+
+            hint = star.after_session()
+            if hint:
+                note(hint)
 
     def _loop(self, prompt) -> None:
         last_interrupt = 0.0

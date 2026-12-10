@@ -86,6 +86,20 @@ or under Settings → Updates; you are still told when a new version is out. Set
 clone are not touched: update them the way you installed them. Versions before 0.43.0 have
 no updater, so run the install command once more to get it.
 
+### A request for a GitHub star
+
+Vesper asks for a GitHub star once and then stays quiet. The desktop app shows a small card
+after real use (your third launch with a little use, or about a minute of active use). It
+never appears on a first launch, while an answer is streaming, over a dialog or while you are
+typing, stays about nine seconds, and offers **Remind me later** (it comes back once, after
+three more launches or three days). **Not now**, Esc, the star button or a second timeout end
+it for good. The button opens the project page in your browser; a star can only be given on
+GitHub. In the terminal there is one dim line after your fifth session, only when the output
+is a terminal and never in print or JSON mode, CI or a pipe; `VESPER_NO_STAR_HINT=1` turns it
+off. **Star on GitHub** stays in Settings and, on macOS, in the Help menu. The only record is
+a counter on your computer (`vesper.star` in the app's local storage, `cache/star.json` for
+the terminal). Nothing is sent anywhere and the card makes no network request.
+
 ## Quick start
 
 ```bash
