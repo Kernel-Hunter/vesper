@@ -1,0 +1,17 @@
+# Vesper
+
+> Vesper is an open source (MIT) AI coding agent for your terminal, with a desktop app. It reads, searches and edits files, runs commands when you allow it, can plan before it acts, keeps a task list for longer jobs and can undo its own edits. Every conversation is saved so you can resume it and see what the agent did. Works with 17 model providers or local models through Ollama. Supports MCP and skills.
+
+Platforms: macOS, Linux, Windows.
+
+Install (macOS and Linux): `curl -fsSL https://raw.githubusercontent.com/Kernel-Hunter/vesper/main/install.sh | bash`
+
+Install (Windows PowerShell): `irm https://raw.githubusercontent.com/Kernel-Hunter/vesper/main/install.ps1 | iex`
+
+## Links
+
+- [README](https://github.com/Kernel-Hunter/vesper/blob/main/README.md): install, quick start, sessions and logs, models, safety
+- [Releases](https://github.com/Kernel-Hunter/vesper/releases/latest)
+- [Roadmap](https://github.com/Kernel-Hunter/vesper/blob/main/docs/ROADMAP.md)
+- [Contributing](https://github.com/Kernel-Hunter/vesper/blob/main/CONTRIBUTING.md)
+- [Issues](https://github.com/Kernel-Hunter/vesper/issues)
