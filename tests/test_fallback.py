@@ -278,3 +278,34 @@ def test_switching_off_keeps_the_error(tmp_path):
         raised = True
     assert raised
     store.close()
+
+
+class OpenAIAPIError(Exception):
+    """What a stream error looks like when the provider sends no usable status field."""
+
+
+def test_a_status_that_only_appears_in_the_message_still_switches():
+    assert fallback.classify(OpenAIAPIError("Error code: 503")) == "rate"
+    assert fallback.classify(OpenAIAPIError("Error code: 429 - {'error': 'Too many requests'}")) == "rate"
+    assert fallback.classify(OpenAIAPIError("Error code: 402")) == "credits"
+    assert fallback.classify(OpenAIAPIError("Error code: 401")) == "auth"
+    assert fallback.classify(OpenAIAPIError("Error code: 400 - messages: field required")) is None
+
+
+def test_one_shot_mode_gets_the_fallback_order(tmp_path, monkeypatch):
+    """`vesper "question"`, scheduled recipes and CI run through print_mode: a limit must not stop them."""
+    from vesper import tui
+
+    monkeypatch.setenv("VESPER_FAKE_LLM", "1")
+    seen = []
+    real_ask = Session.ask
+
+    def spy(self, *a, **kw):
+        seen.append(self.switcher)
+        return real_ask(self, *a, **kw)
+
+    monkeypatch.setattr(Session, "ask", spy)
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    tui.print_mode(proj, "say hi", {"provider": "groq", "model": "m"}, "yolo")
+    assert seen and isinstance(seen[0], fallback.Switcher)
