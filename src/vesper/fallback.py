@@ -60,7 +60,9 @@ def _status(exc: BaseException) -> int | None:
                 code = int(code)
             if isinstance(code, int) and not isinstance(code, bool) and 100 <= code < 600:
                 return code
-    return None
+    # A stream error can carry the status only in its message ("Error code: 503").
+    found = re.search(r"error code:?\s*(\d{3})\b", f"{exc}", re.I)
+    return int(found.group(1)) if found else None
 
 
 def _text(exc: BaseException) -> str:
