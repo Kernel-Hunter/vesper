@@ -143,7 +143,9 @@ def test_openai_response_stream_is_not_repeated(proj):
 
     from langchain_openai import ChatOpenAI
 
-    llm = ChatOpenAI(model="offline-test", api_key="offline-test", use_responses_api=True)
+    # Newer langchain-openai raises when a stream ends without a finish signal; this fake one has none.
+    extra = {"require_finish_signal": False} if "require_finish_signal" in ChatOpenAI.model_fields else {}
+    llm = ChatOpenAI(model="offline-test", api_key="offline-test", use_responses_api=True, **extra)
     response = [
         SimpleNamespace(type="response.created", response=SimpleNamespace(id="resp_test")),
         SimpleNamespace(type="response.output_text.delta", output_index=0, content_index=0, delta="Hey! "),
