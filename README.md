@@ -17,6 +17,7 @@ and see exactly what the agent did. Use it with 17 model providers, or local mod
 [![release](https://img.shields.io/github/v/release/Kernel-Hunter/vesper?color=8b7cff)](https://github.com/Kernel-Hunter/vesper/releases/latest)
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
+[![Emerging in Awesome AI Agents](https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da)](https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Vesper)
 
 [Install](#install) · [Quick start](#quick-start) · [Sessions and logs](#sessions-and-logs) · [Desktop app](#desktop-app) · [Models](#models) · [Safety](#safety) · [Contributing](#contributing)
 
