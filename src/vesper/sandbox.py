@@ -27,12 +27,43 @@ DENIED_HINTS = ("operation not permitted", "read-only file system", "permission 
                 "network is unreachable", "couldn't connect to server", "nodename nor servname", "getaddrinfo", "enotfound", "eai_again")
 
 
-def enabled() -> bool:
+BWRAP = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--die-with-parent"]
+UBUNTU_FIX = """Allow bubblewrap to make its own namespace, then start Vesper again:
+printf 'abi <abi/4.0>,\\ninclude <tunables/global>\\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\\n  userns,\\n}\\n' | sudo tee /etc/apparmor.d/bwrap
+sudo apparmor_parser -r /etc/apparmor.d/bwrap"""
+
+
+def wanted() -> bool:
     from vesper.onboarding import load_config
 
     if os.environ.get("VESPER_SANDBOX", "").lower() in ("0", "off", "false", "no"):
         return False
-    return load_config().get("sandbox", True) is not False and kind() is not None
+    return load_config().get("sandbox", True) is not False
+
+
+def enabled() -> bool:
+    return wanted() and kind() is not None
+
+
+def _userns_restricted() -> bool:
+    try:
+        return Path("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").read_text().strip() == "1"
+    except OSError:
+        return False
+
+
+def problem() -> tuple[str, str] | None:
+    """(why commands are not sandboxed on this computer, what to do), or None when they can be."""
+    if not wanted() or kind() is not None:
+        return None
+    asks = "In auto-edit mode Vesper asks before each command instead."
+    if not sys.platform.startswith("linux"):
+        return f"There is no command sandbox on this system. {asks}", ""
+    if not shutil.which("bwrap"):
+        return f"The command sandbox needs bubblewrap, which is not installed. {asks}", "Install the package bubblewrap, for example: sudo apt install bubblewrap"
+    if _userns_restricted():
+        return f"This system's AppArmor settings block bubblewrap, the command sandbox. {asks}", UBUNTU_FIX
+    return f"bubblewrap is installed but blocked here, as in many containers. {asks}", "Allow user namespaces, or run Vesper outside the container."
 
 
 @functools.lru_cache(maxsize=1)
@@ -42,7 +73,7 @@ def kind() -> str | None:
         return "seatbelt"
     if sys.platform.startswith("linux") and shutil.which("bwrap"):
         try:  # bwrap can be installed but blocked (no user namespaces in some containers)
-            ok = subprocess.run(["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--unshare-net", "true"],
+            ok = subprocess.run([*BWRAP, "true"],
                                 capture_output=True, timeout=10, check=False).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             ok = False
@@ -94,7 +125,7 @@ def wrap(command: str, root: Path) -> list[str]:
     if which == "seatbelt":
         return [SEATBELT, "-p", seatbelt_profile(root), "/bin/sh", "-c", command]
     if which == "bubblewrap":
-        args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--die-with-parent"]
+        args = list(BWRAP)
         for folder in writable(root):
             args += ["--bind", folder, folder]
         if os.path.exists(_key_file()):  # after the binds: one of them may hold it

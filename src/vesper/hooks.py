@@ -205,6 +205,20 @@ def configured(root: Path) -> tuple[list[Hook], Path | None]:
     return hooks + _plugin_hooks(), waiting
 
 
+def problems(root: Path) -> list[str]:
+    """Hook files that cannot be read. Their hooks do not run, so whoever counts on them must know."""
+    out = []
+    for path in (user_file(), project_file(root)):
+        try:
+            if path is not None and not isinstance(json.loads(path.read_text(encoding="utf-8-sig")), dict):
+                out.append(f"{path} is not a JSON object")
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            out.append(f"{path} cannot be read: {exc}")
+    return out
+
+
 def all_hooks(root: Path) -> list[Hook]:
     """Every hook in both files, approved or not, and the plugins', for /hooks to show."""
     hooks, _ = _parse(user_file(), "user")
@@ -328,6 +342,10 @@ class Runner:
             hooks, waiting = configured(root)
         except Exception:  # noqa: BLE001
             return []
+        for problem in problems(root):
+            if problem not in self._told_waiting:
+                self._told_waiting.add(problem)
+                self.notice(f"{problem}. Its hooks do not run until the file is corrected.")
         if waiting is not None and str(waiting) not in self._told_waiting:
             self._told_waiting.add(str(waiting))
             self.notice(f"This project has hooks in {waiting} that are not approved yet, so they do not run. "

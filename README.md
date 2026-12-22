@@ -146,6 +146,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/transcript` | print the whole conversation in detail: thinking, commands, edits, output |
 | `/export` | save the conversation as a Markdown file here (`/export html [path]` for a web page) |
 | `/status` | model, folder, session id, tokens used and how full the context is |
+| `/doctor` | checks the model, keys, sandbox, MCP servers, hooks and plugins, and says how to fix what is wrong |
 | `/plan` | plan mode on or off: Vesper reads and proposes a plan, and works after you approve it |
 | `/undo` | put files back to how they were before Vesper's last changes |
 | `/git` | the git safety net: `/git auto on` commits each turn's changes; `/git worktree` gives this chat its own copy |
@@ -609,6 +610,21 @@ when it wakes, without catching up on every missed run. On macOS and Linux one l
 (launchd, or a systemd user timer) checks every minute; it is added with the first recipe
 and removed with the last. Elsewhere, run `vesper schedule tick` every minute from the
 system's task scheduler.
+
+## When something does not work
+
+```bash
+vesper doctor          # or /doctor in a conversation
+vesper doctor --json   # for scripts; exits with 1 when something is broken
+```
+
+It looks at the version, settings files, model and key, command sandbox, git, browser, language
+servers, MCP servers, hooks, plugins and key bindings. Each problem comes with the command or file
+that fixes it. It changes nothing and never prints a key.
+
+**Ubuntu 23.10 and newer** block bubblewrap by default, so Vesper asks before each command in
+auto-edit mode instead of running it in the sandbox. `vesper doctor` prints the two commands that
+allow it.
 
 ## Sessions and logs
 

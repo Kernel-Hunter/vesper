@@ -114,6 +114,7 @@ SLASH = {
     "/verbose": "transcript view: show thinking and full tool output while working (ctrl+o)",
     "/transcript": "print this whole conversation in detail: thinking, commands, edits, output",
     "/status": "model, folder, session and token use",
+    "/doctor": "check the model, keys, sandbox, MCP servers, hooks and plugins, and how to fix what is wrong",
     "/plan": "plan mode on or off: Vesper reads and proposes a plan, you approve it, then it works",
     "/undo": "put files back to how they were before Vesper's last changes",
     "/git": "git safety net: /git auto on commits each turn; /git worktree gives this chat its own copy (merge, discard)",
@@ -150,7 +151,7 @@ ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sess
 HELP_GROUPS = [
     ("Conversation", ["/new", "/resume", "/sessions", "/rewind", "/undo", "/checkpoints", "/compact", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
-    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status"]),
+    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
     ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
 ]
@@ -1567,6 +1568,12 @@ class App:
                 note("Nothing has happened in this conversation yet.")
         elif cmd == "/status":
             self.show_status()
+        elif cmd == "/doctor":
+            from vesper import doctor
+
+            with console.status("Checking…"):
+                found = doctor.examine(self.root)
+            doctor.show(found)
         elif cmd == "/mode":
             if arg in MODES:
                 self.set_mode(arg)
@@ -2186,6 +2193,10 @@ def _dispatch(argv: list[str]) -> int:
         from vesper.plugins import command as plugin_command
 
         return plugin_command(argv[1:])
+    if argv and argv[0] == "doctor":
+        from vesper.doctor import command as doctor_command
+
+        return doctor_command(argv[1:])
     if argv and argv[0] == "lab":
         from vesper.labs import command as lab_command
 
@@ -2197,7 +2208,7 @@ def _dispatch(argv: list[str]) -> int:
     if len(argv) == 1 and not argv[0].startswith("-"):
         import difflib
 
-        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab", "model", "plugin"], n=1, cutoff=0.75)
+        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab", "model", "plugin", "doctor"], n=1, cutoff=0.75)
         if close and close[0] != argv[0]:
             err_console.print(f"Did you mean `vesper {close[0]}`? To ask the agent a one-word question, "
                               f"add a question mark: vesper \"{argv[0]}?\"", style=WARN)
@@ -2205,7 +2216,7 @@ def _dispatch(argv: list[str]) -> int:
 
     ap = argparse.ArgumentParser(
         prog="vesper", description="Vesper: an AI coding agent for your terminal.",
-        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule · vesper plugin · vesper lab · vesper update",
+        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule · vesper plugin · vesper doctor · vesper lab · vesper update",
     )
     ap.add_argument("prompt", nargs="*", help="ask once and print the answer instead of starting a session")
     ap.add_argument("-C", "--dir", default=".", help="folder to start in (default: the current folder)")
