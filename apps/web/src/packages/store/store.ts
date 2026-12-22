@@ -667,13 +667,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
       streaming: false,
       draft: undefined,
       text: stopped && m.text ? `${m.text}\n\n_Stopped._` : m.text || (m.error || m.tools.length ? '' : '_Stopped._'),
-      tools: m.tools.map(t => ({
-        ...t,
-        live: undefined,
-        output: t.output ?? (t.live ? `${t.live}\n(stopped)` : t.output),
-        // Anything still waiting was refused by the engine when the stream closed.
-        approval: t.approval && !t.approval.answer ? { ...t.approval, answer: 'no' as const } : t.approval,
-      })),
+      tools: settleTools(m.tools),
     }))
     if (aborts.get(cid) === controller) aborts.delete(cid)
     set(st => ({ streamingIds: st.streamingIds.filter(id => id !== cid) }))
@@ -688,6 +682,17 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
       notify(stopped ? 'Vesper stopped' : 'Vesper is done', finished.title || 'Your answer is ready.')
     }
   }
+}
+
+/** Closes the steps a finished stream left open: without an output a row says "working" for good. */
+export function settleTools(tools: ToolStep[]): ToolStep[] {
+  return tools.map(t => ({
+    ...t,
+    live: undefined,
+    ...(t.output === undefined ? { output: t.live ? `${t.live}\n(stopped)` : '(stopped)', ok: false } : {}),
+    // Anything still waiting was refused by the engine when the stream closed.
+    approval: t.approval && !t.approval.answer ? { ...t.approval, answer: 'no' as const } : t.approval,
+  }))
 }
 
 /** Asks the last question again. The engine forgets the old answer first. */
