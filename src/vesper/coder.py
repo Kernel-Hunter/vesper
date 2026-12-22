@@ -42,7 +42,7 @@ from langchain_core.messages import (
 )
 
 from vesper.attachments import human_content, without_images
-from vesper.prompts import COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
+from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id
 from vesper.workspace import Workspace
 from vesper.providers import hide_keys
@@ -855,11 +855,12 @@ class Session:
                 break
         return len(self._cleared) > before
 
-    def compact(self, keep_turns: int = KEEP_TURNS) -> bool:
+    def compact(self, keep_turns: int = KEEP_TURNS, note: str = "") -> bool:
         """Replace older turns with a summary written by the model. Returns whether it did.
 
         Unlike dropping turns, the model keeps what was decided, which files were touched and
-        what is still open. The latest `keep_turns` turns stay word for word.
+        what is still open. The latest `keep_turns` turns stay word for word. `note` says what
+        the user wants kept.
         """
         starts = [i for i, m in enumerate(self.history) if isinstance(m, HumanMessage)]
         keep_turns = min(keep_turns, len(starts) - 1) if len(starts) > 1 else 0
@@ -867,7 +868,8 @@ class Session:
         older = self.history[:cut]
         if not older or (len(older) == 2 and text_of(older[0].content).startswith(SUMMARY_OPEN)):
             return False
-        prompt = [SystemMessage(COMPACT_PROMPT), HumanMessage(_render(older))]
+        asked = f"\nThe user wants this kept above all: {note}" if note else ""
+        prompt = [SystemMessage(COMPACT_PROMPT + asked), HumanMessage(_render(older))]
         reply = None
         for llm in [m for m in (self.small_llm, self._llm) if m is not None]:
             try:
@@ -894,6 +896,21 @@ class Session:
         self._start_source = "compact"  # what a SessionStart hook gave was summarized away
         self._save()
         return True
+
+    def aside(self, question: str) -> Iterator[str]:
+        """Answer a side question from the conversation, without adding to it: "" while the model
+        thinks, then the pieces of the answer."""
+        prompt = [SystemMessage(ASIDE_PROMPT),
+                  HumanMessage(f"<conversation>\n{_render(self.history)}\n</conversation>\n\nQuestion: {hide_keys(question)}")]
+        whole, sent = None, ""
+        for piece in self._llm.stream(prompt):
+            whole = piece if whole is None else whole + piece
+            answer = split_thinking(text_of(whole.content))[1].lstrip()
+            yield answer[len(sent):] if answer.startswith(sent) else ""
+            sent = answer if answer.startswith(sent) else sent
+        used = getattr(whole, "usage_metadata", None) or {}
+        self.tokens["input"] += used.get("input_tokens", 0)
+        self.tokens["output"] += used.get("output_tokens", 0)
 
     def _save(self) -> None:
         if self.store is not None and self._saved:

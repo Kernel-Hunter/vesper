@@ -113,6 +113,22 @@ COMPACT_PROMPT = (
     "most 300 words. Do not address the user and do not add anything that is not in the text."
 )
 
+ASIDE_PROMPT = (
+    "You are Vesper, a coding agent, in the middle of a conversation with a user. They ask a quick question "
+    "on the side. Answer it from the conversation below and what you know, in a few sentences. You have no "
+    "tools for this answer: when it needs a file or a command you have not seen, say so."
+)
+
+INIT_TASK = (
+    "Write an AGENTS.md file at the top of this project: the notes a coding agent needs to work here. "
+    "First look at the project: the README, the build and package files, the CI configuration, the folder "
+    "layout and a few source and test files. Then write only what you found, in at most 60 lines: what the "
+    "project is, how the code is organised, the exact commands to install, build, run, test (all tests and a "
+    "single one) and lint, conventions that differ from the usual, and traps. Leave out general advice and "
+    "anything you are not sure of. If there is already an AGENTS.md, improve it and keep what is still true. "
+    "If the project has a CLAUDE.md, VESPER.md or .cursorrules instead, use what is still true in it."
+)
+
 REVIEW_TASK = (
     "Review a change another agent just made. Read the files you need. The user asked:\n\n{request}\n\n"
     "The agent said when it finished:\n\n{answer}\n\nThe diff of the files it changed:\n\n{diff}\n\n"

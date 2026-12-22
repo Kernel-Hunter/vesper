@@ -6,7 +6,7 @@ import pytest
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from vesper import clipboard, keybindings, prompts, tui
-from vesper.store import SessionStore
+from vesper.store import Store
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(tui, "save_config", lambda patch: None)
     folder = tmp_path / "proj"
     folder.mkdir()
-    a = tui.App(folder, "yolo", {}, SessionStore(tmp_path / "v.db"))
+    a = tui.App(folder, "yolo", {}, Store(tmp_path / "v.db"))
     a.build()
     return a
 
@@ -43,12 +43,17 @@ def test_copy_takes_the_last_answer_or_its_last_code_block(app, copied, capsys):
 
 def test_the_clipboard_falls_back_to_the_terminal(monkeypatch, capsys):
     calls = []
+    monkeypatch.delenv("SSH_TTY", raising=False)
+    monkeypatch.delenv("SSH_CONNECTION", raising=False)
+    monkeypatch.setattr(clipboard, "_tools", lambda: [["copy-tool"]])
     monkeypatch.setattr(clipboard.shutil, "which", lambda name: None)
     assert clipboard.copy("hello", write=calls.append) and calls == ["\x1b]52;c;aGVsbG8=\x07"]
     monkeypatch.setattr(clipboard.shutil, "which", lambda name: f"/bin/{name}")
     monkeypatch.setattr(clipboard.subprocess, "run",
                         lambda args, **kw: calls.append(kw["input"]) or subprocess.CompletedProcess(args, 0))
     assert clipboard.copy("né", write=calls.append) and calls[-1] == "né".encode()
+    monkeypatch.setenv("SSH_TTY", "/dev/pts/1")  # the clipboard that counts is on the user's own computer
+    assert clipboard.copy("hello", write=calls.append) and calls[-1].startswith("\x1b]52")
 
 
 def test_diff_shows_what_this_conversation_changed(app, capsys):
@@ -127,7 +132,9 @@ def test_sound_rings_after_long_answers_and_questions_only_when_on(app, monkeypa
     monkeypatch.setattr(app, "bell", lambda: rung.append(1))
     app.ring(seconds=60)
     assert rung == []
-    app.command("/sound on")
+    app.command("/sound on")  # plays once, so the user hears what it is
+    assert rung == [1]
+    rung.clear()
     app.ring(seconds=1)
     assert rung == []
     app.ring(seconds=60)

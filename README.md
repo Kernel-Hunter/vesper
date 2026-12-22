@@ -145,6 +145,14 @@ command line and all tool output, where the normal view prints one summary line 
 | `/verbose` or `Ctrl+O` | transcript view: thinking and full tool output while it works |
 | `/transcript` | print the whole conversation in detail: thinking, commands, edits, output |
 | `/export` | save the conversation as a Markdown file here (`/export html [path]` for a web page) |
+| `/btw` | a quick question on the side, answered from the conversation and not added to it |
+| `/copy` | copy the last answer; `/copy code` its last code block, `/copy code 2` the second |
+| `/diff` | what this conversation changed in your files; `/diff NAME` for one file |
+| `/context` | what fills the model's context window |
+| `/fork` | continue in a copy of the conversation; the original stays as it is |
+| `/init` | look at the project and write an `AGENTS.md` for it |
+| `/sound` | a sound when a long answer ends or Vesper waits for you: `/sound on`, `/sound off` |
+| `Ctrl+G` | write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | `/status` | model, folder, session id, tokens used and how full the context is |
 | `/doctor` | checks the model, keys, sandbox, MCP servers, hooks and plugins, and says how to fix what is wrong |
 | `/plan` | plan mode on or off: Vesper reads and proposes a plan, and works after you approve it |
@@ -152,7 +160,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/git` | the git safety net: `/git auto on` commits each turn's changes; `/git worktree` gives this chat its own copy |
 | `/rewind` | go back to before one of your messages to change it; can also put files back |
 | `/checkpoints` | the files each of your messages changed; `/checkpoints N` puts them back as they were before it |
-| `/compact` | replace the older part of the conversation with a summary to free context |
+| `/compact` | replace the older part of the conversation with a summary to free context; `/compact WHAT TO KEEP` steers it |
 | `/plugin` | Claude Code plugins: `/plugin search`, `/plugin install NAME`, `/plugin list` |
 | `/mcp` | MCP servers, their status and tools; `/mcp approve`, `/mcp restart` |
 | `/permissions` | list the commands and web sites that run without asking; remove one |
