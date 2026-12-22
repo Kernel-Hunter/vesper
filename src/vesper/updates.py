@@ -164,7 +164,7 @@ def _windows_helper(command: list[str]) -> subprocess.Popen:
         f'echo Update finished. >> "{log}"',
         "exit /b 0",
         ":wait",
-        'tasklist /FI "PID eq %1" 2>nul | find "%1" >nul',
+        'tasklist /FI "PID eq %1" 2>nul | "%SystemRoot%\\System32\\find.exe" "%1" >nul',
         "if errorlevel 1 exit /b 0",
         "ping -n 2 127.0.0.1 >nul",
         "goto wait",

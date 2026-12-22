@@ -187,7 +187,7 @@ export class Updater {
         'echo [%date% %time%] waiting for Vesper (pid %PID%) to close > "%LOG%"',
         'set N=0',
         ':wait',
-        'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul',
+        'tasklist /FI "PID eq %PID%" 2>nul | "%SystemRoot%\\System32\\find.exe" "%PID%" >nul',
         'if errorlevel 1 goto closed',
         'set /a N+=1',
         'if %N% gtr 60 goto closed',
@@ -202,7 +202,8 @@ export class Updater {
         'rd /s /q "%DIR%" >nul 2>&1',
         'exit /b 0',
       ].join('\r\n') + '\r\n')
-      spawn('cmd.exe', ['/d', '/s', '/c', `"${script}"`],
+      // /s strips the outer quotes, so the path needs its own pair (user names with spaces)
+      spawn('cmd.exe', ['/d', '/s', '/c', `""${script}""`],
         { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref()
       return true
     }

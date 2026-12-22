@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import shlex
 import os
 import platform
 import queue
@@ -291,7 +292,24 @@ def _ev(kind: str, message: str, **extra) -> tuple[str, dict]:
     return kind, {"message": message, **extra}
 
 
+_DOWNLOADING: set[Path] = set()
+_DOWNLOADING_LOCK = threading.Lock()
+
+
 def _download(url: str, dest: Path, on_progress) -> None:
+    """One download per file at a time: two writers would interleave in the same `.part`."""
+    with _DOWNLOADING_LOCK:
+        if dest in _DOWNLOADING:
+            raise OSError(f"{dest.name} is already downloading. Wait for it to finish.")
+        _DOWNLOADING.add(dest)
+    try:
+        _fetch_file(url, dest, on_progress)
+    finally:
+        with _DOWNLOADING_LOCK:
+            _DOWNLOADING.discard(dest)
+
+
+def _fetch_file(url: str, dest: Path, on_progress) -> None:
     """Download `url` to `dest`, resuming a partial file and retrying when the connection drops
     (a 20 GB model on a home connection will drop at least once)."""
     from vesper.webtools import _tls  # certifi's list: the packaged app has no usable system one
@@ -299,12 +317,12 @@ def _download(url: str, dest: Path, on_progress) -> None:
     tmp = dest.with_suffix(dest.suffix + ".part")
     headers = {"User-Agent": "vesper"}
     token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
     last = None
     for attempt in range(1, 13):
         have = tmp.stat().st_size if tmp.is_file() else 0
         req = urllib.request.Request(url, headers={**headers, **({"Range": f"bytes={have}-"} if have else {})})
+        if token:  # not repeated to the CDN host Hugging Face redirects to
+            req.add_unredirected_header("Authorization", f"Bearer {token}")
         try:
             with urllib.request.urlopen(req, timeout=60, context=_tls()) as r:  # noqa: S310 (fixed huggingface https URL)
                 resumed = have > 0 and r.status == 206
@@ -324,9 +342,11 @@ def _download(url: str, dest: Path, on_progress) -> None:
             tmp.replace(dest)
             return
         except urllib.error.HTTPError as exc:
-            if exc.code == 416 and have:  # asked for bytes past the end: the file is already whole
-                tmp.replace(dest)
-                return
+            if exc.code == 416 and have:  # asked for bytes past the end
+                if (exc.headers or {}).get("Content-Range", f"bytes */{have}") == f"bytes */{have}":
+                    tmp.replace(dest)  # the file is already whole
+                    return
+                tmp.unlink()  # longer than the real file: start over
             if exc.code in (401, 403, 404):
                 raise OSError(f"Hugging Face answered {exc.code} for {url}") from exc
             last = exc
@@ -340,7 +360,9 @@ def _download(url: str, dest: Path, on_progress) -> None:
 def _register(model: dict, script: Path) -> None:
     from vesper import onboarding
     servers = _local_servers()
-    servers[f"colibri/{model['id']}"] = str(script)
+    # localserver runs this string through the shell
+    command = subprocess.list2cmdline([str(script)]) if _win() else shlex.quote(str(script))
+    servers[f"colibri/{model['id']}"] = command
     onboarding.save_config({"local_servers": servers})
 
 
@@ -412,8 +434,6 @@ def _serve_argv(model: dict, cfg: dict) -> list[str]:
 
 def _write_start_script(model: dict, argv: list[str], env: dict, base: Path | None = None) -> Path:
     """Write the per-model start script localserver runs (shell=True). .cmd on Windows, .sh elsewhere."""
-    import shlex
-
     base = base or MODELS_DIR
     base.mkdir(parents=True, exist_ok=True)
     mid = model["id"]
@@ -455,15 +475,15 @@ def _stream(cmd: list[str], timeout: int, env: dict | None = None):
     deadline = time.monotonic() + timeout
     last_shown = 0.0
     while True:
+        if time.monotonic() > deadline:  # checked every line, so constant output cannot outrun it
+            if _win():
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+            else:
+                proc.kill()
+            return None, "\n".join(tail)
         try:
             line = lines.get(timeout=1)
         except queue.Empty:
-            if time.monotonic() > deadline:
-                if _win():
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
-                else:
-                    proc.kill()
-                return None, "\n".join(tail)
             continue
         if line is None:
             break

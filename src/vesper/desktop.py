@@ -113,7 +113,10 @@ def _app_mode_browser(url: str) -> bool:
         except OSError:
             continue
         proc.wait()
-        if time.monotonic() - opened < 8:  # it handed the window to another process: keep serving it
+        quick = time.monotonic() - opened < 8
+        if quick and proc.returncode != 0:  # it failed to open: try the next browser
+            continue
+        if quick:  # it handed the window to another process: keep serving it
             try:
                 while True:
                     time.sleep(3600)

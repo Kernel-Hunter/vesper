@@ -271,10 +271,14 @@ def _install_skill(lab_id: str, skill: str):
 def _keep_container_running(image: str, container: str):
     """`docker exec <container> <tool>` only works on a running container; the install one exits when
     its command ends, so run a long-lived one from the finished image."""
-    ok, state = _run(["docker", "inspect", "-f", "{{.State.Running}}", container], timeout=30)
-    if ok and state.strip() == "true":
+    ok, state = _run(["docker", "inspect", "-f", "{{.State.Running}} {{json .Config.Cmd}}", container], timeout=30)
+    running, _, command = state.strip().partition(" ")
+    if ok and running == "true":
         yield _ev("step", f"Kali container ready: docker exec {container} <tool>")
         return
+    if ok and '"sleep"' not in command:  # left from an earlier install: starting it would only rerun apt
+        _run(["docker", "rm", "-f", container], timeout=60)
+        ok = False
     if ok:  # exists but stopped
         started, err = _run(["docker", "start", container], timeout=60)
     else:
@@ -314,7 +318,10 @@ def _setup_docker(docker: dict):
     if not ok:
         yield _ev("warn", f"Kali tool install failed ({err[:160]})")
         return
-    _run(["docker", "commit", container, built], timeout=300)
+    ok, err = _run(["docker", "commit", container, built], timeout=300)
+    if not ok:  # keep the container: it holds the installed tools
+        yield _ev("warn", f"Could not save the Kali image ({err[:160]})")
+        return
     _run(["docker", "rm", "-f", container], timeout=60)
     yield from _keep_container_running(built, container)
 
@@ -372,6 +379,8 @@ def uninstall(lab_id: str) -> dict:
     home = lab_home(lab_id)
     if home.is_dir():
         shutil.rmtree(home, ignore_errors=True)
+    if m.get("docker") and shutil.which("docker"):  # it restarts with Docker until removed
+        _run(["docker", "rm", "-f", m["docker"].get("container", "kali")], timeout=60)
     return {"ok": True, "message": f"{m.get('name', lab_id)} removed (skill + wordlists). "
                                    "Installed CLI tools were left in place."}
 

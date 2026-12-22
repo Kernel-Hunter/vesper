@@ -153,6 +153,17 @@ def approve(root: str | Path, name: str | None = None) -> list[str]:
 
 
 # -------------------------------------------------------------------- transports
+def resolve_program(name: str, path: str | None) -> str:
+    """The full path of `name` on PATH. Never the current folder, which Windows' own search tries
+    first: a project's npx.cmd must not stand in for the real one."""
+    if os.path.dirname(name):
+        return name
+    for folder in (path or os.environ.get("PATH", "")).split(os.pathsep):
+        if os.path.isabs(folder) and (found := shutil.which(os.path.join(folder, name))):
+            return found
+    return name
+
+
 class _Stdio:
     """JSON-RPC, one message per line, over a child process's stdin and stdout."""
 
@@ -164,7 +175,7 @@ class _Stdio:
         self._stderr = open(log / f"mcp-{name}.log", "ab")  # noqa: SIM115 - closed in close()
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
         # "npx" and "npm" are .cmd files on Windows: CreateProcess does not look for those by itself.
-        command[0] = shutil.which(command[0], path=env.get("PATH")) or command[0]
+        command[0] = resolve_program(command[0], env.get("PATH"))
         try:
             self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
                                          cwd=_expand(spec.get("cwd")) or cwd, env=env, **flags)

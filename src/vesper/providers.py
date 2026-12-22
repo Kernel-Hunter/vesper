@@ -265,7 +265,8 @@ def start_ollama(wait: float = 25) -> bool:
     group = ({"creationflags": getattr(subprocess, "DETACHED_PROCESS", 8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
               | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {"start_new_session": True})
     try:
-        subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        host = base.split("://", 1)[1].split("/", 1)[0]  # serve on the port Vesper will ask
+        subprocess.Popen([exe, "serve"], env={**os.environ, "OLLAMA_HOST": host}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, **group)
     except OSError:
         return False
