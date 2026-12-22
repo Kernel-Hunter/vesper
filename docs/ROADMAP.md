@@ -76,9 +76,35 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Next, in order
 
-Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and DeepSeek-TUI
-(December 2026), ranked by what moves coding quality and adoption most.
+From a study in December 2026 of the docs, changelogs and issue trackers of about 40 agents:
+Claude Code, Codex, Gemini CLI, Copilot, Qwen Code, Kimi, Vibe, OpenCode, Crush, Goose, Aider,
+Pi, Amp, Droid, Cline, Kilo Code, Cursor, Zed, Antigravity, Kiro, Warp, Junie, Augment, Devin,
+OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the work it takes.
 
-1. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-2. **Status line.** Your own line of text or command output under the prompt.
-3. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
+**1. Everyday commands in the terminal.** `/copy`, `/diff`, `/context`, `/init`, `/fork`, a side
+question that stays out of the conversation (`/btw`), the message box in your own editor, a sound
+when an answer ends or waits, and `/compact` with a note on what to keep.
+
+**2. Rules you can trust.** Commands, files and sites that are never allowed or always ask, in
+every mode. Each part of `cd x && npm test` is checked, so it stops asking for what is allowed.
+A global instruction file, nested ones, and imports. `.gitignore` respected in searches.
+
+**3. Work that runs without you.** Limits on turns, cost and time; an agent that goes in circles is
+stopped; dropped connections are retried; `/goal` works on until a second model says it is done;
+answers that match a JSON schema. Then the **GitHub Action** on pull requests and `@vesper`
+comments, and waiting for a limit to reset.
+
+**4. The agent asks.** A question with options you click or pick, in the terminal, the app, Telegram
+and editors, instead of a guess.
+
+**5. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;
+review of a branch or pull request on request; commit, push and open a pull request from the app.
+
+**6. The desktop app.** The `@` picker, a live preview where you click an element and say what to
+change, a terminal, notifications that open the right conversation, schedules, setup scripts for
+worktrees, the same request on several models with the best one kept.
+
+**7. Reach.** Signing in to hosted MCP servers, your own agents from files (and the ones in
+plugins), definitions and references from the language server, registries the sandbox may reach,
+helpers that edit in their own worktree, a status line of your own, typing while it works in the
+terminal.
