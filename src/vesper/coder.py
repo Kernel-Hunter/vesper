@@ -497,6 +497,7 @@ class Session:
         self._review_due = False                    # files changed this turn and no review ran yet
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self._nudged = False                        # sent back once this turn for announcing a step without taking it
+        self._start_source: str | None = "startup"  # SessionStart hooks still to run, and why
         self._injected: set[str] = set()            # skills pulled into a turn already, so each lands only once
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
@@ -520,6 +521,7 @@ class Session:
     def clear(self) -> None:
         """Start a new conversation (a new session id); the old one stays in the store."""
         self.history, self.title, self._saved = [], "", False
+        self._start_source = "startup"
         self.id = new_id()
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._copies, self._undone, self.workspace.tasks = [], [], []
@@ -794,7 +796,7 @@ class Session:
         ws = self.workspace
         if ws.hooks is None or ws.stopped or self._stop_rounds >= hooks.MAX_STOP_ROUNDS:
             return None
-        feedback = ws.hooks.stop(ws.root, text_of(last.content))
+        feedback = ws.hooks.stop(ws.root, text_of(last.content), self._stop_rounds > 0)
         if not feedback:
             return None
         self._stop_rounds += 1
@@ -888,6 +890,7 @@ class Session:
         self.tokens["output"] += used.get("output_tokens", 0)
         self.tokens["context"] = int(sum(map(_size, self.history)) / CHARS_PER_TOKEN)
         self._log("compact", detail={"before": int(before / CHARS_PER_TOKEN), "after": self.tokens["context"]})
+        self._start_source = "compact"  # what a SessionStart hook gave was summarized away
         self._save()
         return True
 
@@ -1352,6 +1355,12 @@ class Session:
                 yield "notice", {"text": f"A hook blocked this message: {blocked}"}
                 yield "done", {}
                 return
+            source, self._start_source = self._start_source, None
+            if source:  # the first message, and the first one after a summary
+                started_with = self.workspace.hooks.session_start(
+                    self.workspace.root, "resume" if source == "startup" and self._saved else source)
+                yield from self._drain()
+                context = "\n\n".join(filter(None, (started_with, context)))
             if context:
                 text += f"\n\n<note>Context from a hook:\n{context}</note>"
         new_chat = not self._saved

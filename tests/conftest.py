@@ -9,6 +9,7 @@ import tempfile
 os.environ["VESPER_HOME"] = tempfile.mkdtemp(prefix="vesper-tests-")
 os.environ["VESPER_NO_BG_QUERY"] = "1"
 os.environ["VESPER_NO_OLLAMA_START"] = "1"  # no test may start a real server
+os.environ["OLLAMA_BASE_URL"] = "http://127.0.0.1:9/v1"  # nor talk to one that runs on this computer
 os.environ["VESPER_SANDBOX"] = "off"  # tests that want the sandbox turn it on per workspace  # never write escape codes to the terminal running the tests
 # The agent's tools expand `~`. Point it at a throwaway folder so no test can touch the real home.
 os.environ["HOME"] = os.environ["USERPROFILE"] = tempfile.mkdtemp(prefix="vesper-tests-home-")

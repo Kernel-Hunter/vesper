@@ -148,6 +148,7 @@ def test_without_a_key_the_suggestions_come_with_the_reason(monkeypatch):
 
 
 def test_local_models_are_free(monkeypatch):
+    monkeypatch.delenv("OLLAMA_BASE_URL")
     serve(monkeypatch, {"http://localhost:11434/v1/models": {"data": [{"id": "qwen2.5:7b-instruct"}]}})
     (m,) = prov.model_catalog("ollama")["models"]
     assert m["free"] is True and m["price_source"] == "local"

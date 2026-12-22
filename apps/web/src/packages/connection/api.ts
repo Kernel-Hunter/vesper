@@ -79,7 +79,7 @@ export type ApprovalAnswer = 'yes' | 'always' | 'no'
 
 export interface McpServer {
   name: string
-  scope: 'user' | 'project'
+  scope: 'user' | 'project' | 'plugin' | 'plugin'
   file: string
   status: 'ready' | 'starting' | 'failed' | 'stopped' | 'needs approval' | 'not started'
   error: string | null
@@ -285,7 +285,22 @@ export interface LocalModelInfo {
   compat: { status: 'good' | 'tight' | 'no' | 'unknown'; fits: boolean | null; reason: string }
 }
 
+export interface PluginInfo {
+  name: string; version: string; enabled: boolean; origin: string; description: string
+  commands: string[]; skills: string[]; runs: string[]
+}
+export interface PluginOffer { id: string; name: string; description: string; installed: boolean }
+export interface PluginInstall { installed: boolean; name: string; version: string; runs: string[]; skipped: string[]; digest: string }
+
 export const api = {
+  plugins: async (): Promise<PluginInfo[]> => ((await (await request('/api/plugins')).json()) as { plugins: PluginInfo[] }).plugins,
+  searchPlugins: async (q: string): Promise<{ total: number; plugins: PluginOffer[] }> =>
+    (await request(`/api/plugins/search?q=${encodeURIComponent(q)}`)).json(),
+  /** Without the digest of what the user saw, a plugin that runs programs is only described. */
+  installPlugin: async (name: string, digest?: string): Promise<PluginInstall> =>
+    (await request('/api/plugins', { method: 'POST', body: JSON.stringify({ action: 'install', name, digest }), headers: { 'Content-Type': 'application/json' } })).json(),
+  changePlugin: async (action: 'enable' | 'disable' | 'remove', name: string): Promise<PluginInfo[]> =>
+    ((await (await request('/api/plugins', { method: 'POST', body: JSON.stringify({ action, name }), headers: { 'Content-Type': 'application/json' } })).json()) as { plugins: PluginInfo[] }).plugins,
   dictationProgress: async (): Promise<DictationProgress> => (await request('/api/dictation/progress')).json(),
   labs: async (): Promise<LabInfo[]> => ((await (await request('/api/labs')).json()) as { labs: LabInfo[] }).labs,
   localModels: async (): Promise<{ machine: LocalMachine; models: LocalModelInfo[] }> =>

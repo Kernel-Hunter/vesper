@@ -152,6 +152,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/rewind` | go back to before one of your messages to change it; can also put files back |
 | `/checkpoints` | the files each of your messages changed; `/checkpoints N` puts them back as they were before it |
 | `/compact` | replace the older part of the conversation with a summary to free context |
+| `/plugin` | Claude Code plugins: `/plugin search`, `/plugin install NAME`, `/plugin list` |
 | `/mcp` | MCP servers, their status and tools; `/mcp approve`, `/mcp restart` |
 | `/permissions` | list the commands and web sites that run without asking; remove one |
 | `/think` | how hard reasoning models think: `off`, `low`, `medium`, `high` |
@@ -326,6 +327,24 @@ A skill is a folder with a `SKILL.md` whose front matter has a `name` and a `des
 in `.vesper/skills/`, `.claude/skills/` or `.agents/skills/` of a project, or in
 `~/.vesper/skills/` and `~/.agents/skills/`. The model sees only each skill's name and
 description, and reads the file when a task calls for it, so many skills cost few tokens.
+
+### Plugins
+
+Vesper installs plugins made for Claude Code and uses them with any model, a local one included.
+The official marketplace has more than 300:
+
+```bash
+vesper plugin search database
+vesper plugin install superpowers
+vesper plugin marketplace add owner/repo     # any other marketplace, or a folder
+vesper plugin list                           # also: update, disable, enable, remove
+```
+
+The same commands work as `/plugin ...` in a conversation, and the desktop app has them in
+Settings, Plugins. A plugin's commands and skills run as `/plugin:name`, its hooks and MCP servers
+join yours. Hooks and MCP servers are programs, so Vesper lists them and asks before it installs a
+plugin that has any. Agents, language servers and output styles in a plugin are not used yet;
+install tells you when a plugin has some.
 
 ### MCP servers
 

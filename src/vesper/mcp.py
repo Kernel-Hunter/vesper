@@ -81,6 +81,10 @@ def _read_servers(path: Path) -> tuple[dict, str | None]:
     servers = data.get("mcpServers", data.get("servers")) if isinstance(data, dict) else None
     if not isinstance(servers, dict):
         return {}, f'{path}: expected an object with "mcpServers"'
+    return _usable(servers, path)
+
+
+def _usable(servers: dict, path) -> tuple[dict, str | None]:
     good, bad = {}, []
     for name, spec in servers.items():
         if not isinstance(name, str) or not NAME.match(name) or not isinstance(spec, dict):
@@ -112,23 +116,24 @@ def find_project_config(root: str | Path) -> Path | None:
 
 
 def configured(root: str | Path) -> list[dict]:
-    """Every server for this folder: name, scope (user/project), spec, file, fingerprint, trusted."""
-    from vesper import permissions
+    """Every server for this folder: name, scope (user/project/plugin), spec, file, fingerprint, trusted."""
+    from vesper import permissions, plugins
 
     trusted = set(permissions.load_rules("mcp_trusted"))
     out, seen = [], set()
     project = find_project_config(root)
     sources = [(project, "project")] if project else []
     sources.append((user_config_path(), "user"))
-    for path, scope in sources:
-        servers, _problem = _read_servers(path)
+    found = [(path, scope, _read_servers(path)[0]) for path, scope in sources]
+    found += [(Path(p["root"]), "plugin", _usable(plugins.mcp_servers(p), p["root"])[0]) for p in plugins.active()]
+    for path, scope, servers in found:
         for name, spec in servers.items():
             if name in seen:  # the project's definition wins over the user's
                 continue
             seen.add(name)
             fp = fingerprint(path, name, spec)
             out.append({"name": name, "scope": scope, "spec": spec, "file": str(path), "fingerprint": fp,
-                        "trusted": scope == "user" or fp in trusted})
+                        "trusted": scope != "project" or fp in trusted})
     return out
 
 

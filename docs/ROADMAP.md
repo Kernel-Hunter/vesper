@@ -35,6 +35,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Subagents** (0.28.0): a `subagent` tool hands a self-contained question to a helper with a fresh context and read-only tools (files and the web); only its findings come back. Up to four run at once, their steps show live, their tokens count toward the answer, and stopping the answer stops them.
 - **Repo map** (0.43.0): the first message carries a ranked outline of the project (about 1,500 tokens): the files most other files use, with their top-level classes and functions, so the agent knows where things are before it searches. Built in milliseconds without a parser; `"repo_map": false` in config.json turns it off.
 - **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
+- **Claude Code plugins** (0.49.0): `vesper plugin`, `/plugin` and Settings, Plugins install plugins from the official marketplace, any other, a repository or a folder. Commands, skills, hooks (with `SessionStart`, `if` filters and JSON answers) and MCP servers work; what a plugin runs is shown and approved first.
 - **A general agent again** (0.42.0): the class-project limits from 0.40 to 0.41.1 are gone: no software-only refusals, no `/search`-only web. The agent has `web_search` and `web_fetch` again and the browser opens any site (it asks per site). LangSearch stays as a search backend when `LANGSEARCH_API_KEY` is set.
 - **Sandboxed commands** (0.39.0): in `auto-edit` mode a command no rule covers runs without asking inside Seatbelt (macOS) or bubblewrap (Linux): writes only in the project and temp folders, no internet, servers on localhost still reachable. A command that fails there can be run outside after a yes.
 - **Scheduled recipes** (0.38.0): `vesper schedule add NAME --at "weekdays 09:00"` (or `--every 2h`) runs a saved prompt in a folder on a schedule through one login job (launchd or a systemd user timer). Each run is saved as a conversation; a missed run happens once on waking; runs default to `ask` mode, where nothing is changed without an allow rule.
@@ -76,7 +77,6 @@ Amp, Warp, GitHub Copilot and Continue.
 Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and DeepSeek-TUI
 (December 2026), ranked by what moves coding quality and adoption most.
 
-1. **Claude Code plugins.** Install plugins in Claude Code's format (commands, agents, skills, hooks and MCP servers in one folder or marketplace).
-2. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-3. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
-4. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
+1. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
+2. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
+3. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.

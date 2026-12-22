@@ -8,10 +8,12 @@ import {
 import { ACCENTS, EFFECTS, contrastRatio, withThemeColor, type ColorField, type EffectChoice, type Phosphor, type ThemeChoice, type ThemeColors, type ThemeStyle } from '../ui-theme/appearance'
 import { THEME_PALETTES, paletteFromColor, samePalette } from '../ui-theme/palettes'
 import { Icon, type IconName } from '../ui-primitives/Icon'
+import { PluginsTab } from './Plugins'
 
 const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
   { id: 'models', label: 'Models and keys', icon: 'key' },
   { id: 'agent', label: 'Agent', icon: 'shield' },
+  { id: 'plugins', label: 'Plugins', icon: 'bolt' },
   { id: 'tools', label: 'Tools (MCP)', icon: 'plug' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
 ]
@@ -106,7 +108,7 @@ function ToolsTab() {
                 <button type="button" className="mcp-main" onClick={() => setOpen(open === s.name ? null : s.name)} aria-expanded={open === s.name}>
                   <span className={`dot ${s.status === 'ready' ? 'ok' : s.status === 'failed' ? 'bad' : 'off'}`} />
                   <strong>{s.name}</strong>
-                  <span className="dim">{s.scope === 'project' ? 'this project' : 'all projects'} · {s.transport}</span>
+                  <span className="dim">{s.scope === 'project' ? 'this project' : s.scope === 'plugin' ? 'from a plugin' : 'all projects'} · {s.transport}</span>
                   <span className="mcp-status">{STATUS_LABEL[s.status] ?? s.status}{s.status === 'ready' ? ` · ${s.tools.length} tools` : ''}</span>
                 </button>
                 {s.status === 'needs approval' && <button type="button" className="btn primary sm" disabled={busy} onClick={() => void run('approve', { name: s.name })}>Approve</button>}
@@ -729,6 +731,7 @@ export function Settings() {
           <div className="set-scroll">
             {tab === 'agent' && <AgentTab />}
             {tab === 'models' && <ModelsTab />}
+            {tab === 'plugins' && <PluginsTab />}
             {tab === 'tools' && <ToolsTab />}
             {tab === 'appearance' && <AppearanceTab />}
           </div>

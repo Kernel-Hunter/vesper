@@ -1293,6 +1293,47 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         onboarding.save_config({"auto_update": body["auto"]})
         return {"auto": body["auto"]}
 
+    def plugin_call(fn, *args):
+        from vesper import plugins
+
+        try:
+            return fn(*args)
+        except plugins.PluginError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/plugins", dependencies=[Depends(auth)])
+    def plugins_list():
+        from vesper import plugins
+
+        return {"plugins": plugins.overview()}
+
+    @app.get("/api/plugins/search", dependencies=[Depends(auth)])
+    def plugins_search(q: str = ""):
+        from vesper import plugins
+
+        return plugin_call(plugins.offers, q[:200])
+
+    @app.post("/api/plugins", dependencies=[Depends(auth)])
+    async def plugins_change(request: Request):
+        """{"action": "install", "name", "digest"?} | {"action": "enable" | "disable" | "remove", "name"}"""
+        from vesper import plugins
+
+        body = await json_body(request)
+        name, action = (body.get("name"), body.get("action")) if isinstance(body, dict) else (None, None)
+        if not isinstance(name, str) or not name.strip() or len(name) > 500:
+            raise HTTPException(400, "Name a plugin.")
+        if action == "install":
+            digest = body.get("digest")
+            return await run_in_threadpool(plugin_call, plugins.install_reviewed, name.strip(),
+                                           digest if isinstance(digest, str) else None)
+        if action in ("enable", "disable"):
+            plugin_call(plugins.set_enabled, name, action == "enable")
+        elif action == "remove":
+            plugin_call(plugins.remove, name)
+        else:
+            raise HTTPException(400, "Unknown action.")
+        return {"plugins": plugins.overview()}
+
     @app.get("/api/labs", dependencies=[Depends(auth)])
     def labs_list():
         from vesper import labs

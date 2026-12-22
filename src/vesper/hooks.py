@@ -27,20 +27,24 @@ file needs a new approval. The agent's writes to either hooks file always ask fi
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop")
+EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart")
 TIMEOUT = 60          # seconds, unless a hook sets its own
 MAX_TIMEOUT = 600
 MAX_OUTPUT = 4000     # characters of a hook's stdout or stderr that are kept
+MAX_JSON = 64_000     # the same for a JSON answer, which is useless when cut
+MAX_START = 16_000    # characters a SessionStart hook may add to a conversation
 MAX_STOP_ROUNDS = 3
 TRUST_KEY = "hooks_trusted"
 
@@ -58,8 +62,10 @@ class Hook:
     matcher: str
     command: str
     timeout: int
-    scope: str   # "user" or "project"
+    scope: str   # "user", "project" or "plugin"
     file: str
+    root: str = ""  # a plugin's folder
+    condition: str = ""  # Claude Code's "if": a tool and what its command or path looks like
 
 
 def user_file() -> Path:
@@ -83,7 +89,11 @@ def project_file(root: Path) -> Path | None:
 
 def is_hooks_file(p: Path) -> bool:
     """Writing one of these would make Vesper run new commands: the agent always asks."""
+    from vesper import plugins
+
     try:
+        if plugins.folder().resolve() in p.resolve().parents:
+            return True
         return p.resolve() == user_file().resolve() or (p.name == "hooks.json" and p.parent.name == ".vesper")
     except OSError:
         return False
@@ -112,8 +122,15 @@ def _parse(path: Path, scope: str) -> tuple[list[Hook], str]:
         data = json.loads(text)
     except (OSError, ValueError):
         return [], ""
+    hooks = parse_table(data.get("hooks") if isinstance(data, dict) else None, scope, str(path))
+    with _cache_lock:
+        _cache[key] = (mtime, hooks, text)
+    return hooks, text
+
+
+def parse_table(table, scope: str, file: str, root: str = "") -> list[Hook]:
+    """The hooks in a `{event: [{"matcher", "hooks": [...]}]}` object."""
     hooks = []
-    table = data.get("hooks") if isinstance(data, dict) else None
     for event, groups in (table if isinstance(table, dict) else {}).items():
         if event not in EVENTS or not isinstance(groups, list):
             continue
@@ -127,10 +144,36 @@ def _parse(path: Path, scope: str) -> tuple[list[Hook], str]:
                         timeout = max(1, min(int(h.get("timeout", TIMEOUT)), MAX_TIMEOUT))
                     except (TypeError, ValueError):
                         timeout = TIMEOUT
-                    hooks.append(Hook(event, matcher, str(h["command"]), timeout, scope, str(path)))
-    with _cache_lock:
-        _cache[key] = (mtime, hooks, text)
-    return hooks, text
+                    args = h.get("args") if isinstance(h.get("args"), list) else []
+                    command = " ".join([str(h["command"]), *(shlex.quote(str(a)) for a in args)])
+                    hooks.append(Hook(event, matcher, command, timeout, scope, file, root, str(h.get("if") or "")))
+    return hooks
+
+
+def applies(hook: Hook, tool: str, args: dict) -> bool:
+    """Whether the step is one the hook's "if" asks for, e.g. `Bash(git push *)`.
+
+    A condition that cannot be read counts as true: the hook may be a guard.
+    """
+    m = re.fullmatch(r"([A-Za-z_|]+)\((.*)\)", hook.condition, re.DOTALL)
+    if not m:
+        return True
+    if not matches(m[1], tool):
+        return False
+    if tool == "run_command":
+        whole = str(args.get("command", ""))
+        values = [whole, *(part.strip() for part in re.split(r"&&|\|\||[;|&\n]", whole))]
+    else:
+        values = [str(args.get("path", args.get("url", "")))]
+    pattern = m[2].replace(":*", "*")
+    return any(fnmatch.fnmatchcase(v + end, pattern) for v in values for end in ("", " "))
+
+
+def _plugin_hooks() -> list[Hook]:
+    from vesper import plugins
+
+    return [h for p in plugins.active() for table in plugins.hook_tables(p)
+            for h in parse_table(table, "plugin", p["name"], p["root"])]
 
 
 def configured(root: Path) -> tuple[list[Hook], Path | None]:
@@ -147,14 +190,14 @@ def configured(root: Path) -> tuple[list[Hook], Path | None]:
                 hooks = hooks + found
             else:
                 waiting = project
-    return hooks, waiting
+    return hooks + _plugin_hooks(), waiting
 
 
 def all_hooks(root: Path) -> list[Hook]:
-    """Every hook in both files, approved or not, for /hooks to show."""
+    """Every hook in both files, approved or not, and the plugins', for /hooks to show."""
     hooks, _ = _parse(user_file(), "user")
     project = project_file(root)
-    return hooks + (_parse(project, "project")[0] if project else [])
+    return hooks + (_parse(project, "project")[0] if project else []) + _plugin_hooks()
 
 
 def approve(root: Path) -> Path | None:
@@ -184,8 +227,14 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     posix = os.name == "posix"
     env = {**os.environ, "VESPER_PROJECT_DIR": str(cwd), "CLAUDE_PROJECT_DIR": str(cwd),
            "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    command = hook.command
+    if hook.root:
+        from vesper.plugins import fill
+
+        env["CLAUDE_PLUGIN_ROOT"] = hook.root
+        command = command if posix else fill(command, hook.root)  # cmd.exe does not know ${NAME}
     try:
-        proc = subprocess.Popen(hook.command, shell=True, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env, start_new_session=posix,
                                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}))
     except OSError as exc:
@@ -213,9 +262,42 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
         from vesper.workspace import decode_output
 
         s = decode_output(b or b"").strip()
-        return s if len(s) <= MAX_OUTPUT else s[:MAX_OUTPUT] + "\n... (cut)"
+        limit = MAX_JSON if s.startswith("{") else MAX_OUTPUT
+        return s if len(s) <= limit else s[:limit] + "\n... (cut)"
 
     return proc.returncode, text(out), text(err)
+
+
+def answer(code: int | None, out: str, err: str) -> tuple[str | None, str]:
+    """(why the hook says no or None, context it gives), from its exit code or its JSON.
+
+    A hook that says "allow" only has no objection: Vesper's own approval still applies.
+    """
+    if code == 2:
+        return err or out or "no reason given", ""
+    if code != 0:
+        return None, ""
+    try:
+        data = json.loads(out) if out.startswith("{") else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        return None, out
+    own = data.get("hookSpecificOutput") if isinstance(data.get("hookSpecificOutput"), dict) else {}
+    context = str(own.get("additionalContext") or data.get("additionalContext") or "")
+    if own.get("permissionDecision") == "deny" or data.get("decision") in ("block", "deny"):
+        return str(own.get("permissionDecisionReason") or data.get("reason") or "no reason given"), context
+    return None, context
+
+
+def _as_claude(payload: dict) -> dict:
+    """A plugin's hook was written for Claude Code: give it that program's tool and argument names."""
+    if "tool_name" not in payload:
+        return payload
+    tool, args = payload["tool_name"], payload["tool_input"]
+    if tool in ("read_file", "write_file", "edit_file") and "path" in args:
+        args = {**args, "file_path": args["path"]}
+    return {**payload, "tool_name": CLAUDE_NAMES.get(tool, tool), "tool_input": args}
 
 
 class Runner:
@@ -239,9 +321,12 @@ class Runner:
 
     def _run(self, event: str, root: Path, extra: dict, tool: str | None = None) -> list[tuple[Hook, int | None, str, str]]:
         results = []
-        for hook in self._hooks(event, root, tool):
+        asked = [h for h in self._hooks(event, root, tool)
+                 if not h.condition or "tool_input" not in extra or applies(h, tool or "", extra["tool_input"])]
+        once = {(h.command, h.root): h for h in reversed(asked)}  # the same command listed twice runs once
+        for hook in reversed(once.values()):
             payload = {"hook_event_name": event, "session_id": self.session_id(), "cwd": str(root), **extra}
-            code, out, err = run(hook, payload, root)
+            code, out, err = run(hook, _as_claude(payload) if hook.scope == "plugin" else payload, root)
             if code not in (0, 2):
                 why = f"exit code {code}" if code is not None else err
                 detail = (err or out).splitlines()[0][:200] if code is not None and (err or out) else ""
@@ -273,8 +358,9 @@ class Runner:
         """A reason to refuse the step, or None to run it."""
         try:
             for _hook, code, out, err in self._run("PreToolUse", root, {"tool_name": tool, "tool_input": args}, tool):
-                if code == 2:
-                    return f"Error: a hook blocked this step: {err or out or 'no reason given'}"
+                refused, _context = answer(code, out, err)
+                if refused:
+                    return f"Error: a hook blocked this step: {refused}"
         except Exception:  # noqa: BLE001
             return None
         return None
@@ -282,9 +368,14 @@ class Runner:
     def after_tool(self, root: Path, tool: str, args: dict, result: str) -> str:
         """Text to add to a successful step's result (feedback from exit-code-2 hooks)."""
         try:
-            notes = [err or out for _hook, code, out, err in self._run(
-                "PostToolUse", root, {"tool_name": tool, "tool_input": args, "tool_response": result[:20000]}, tool)
-                if code == 2 and (err or out)]
+            notes = []
+            for _hook, code, out, err in self._run(
+                    "PostToolUse", root, {"tool_name": tool, "tool_input": args, "tool_response": result[:20000]}, tool):
+                refused, context = answer(code, out, err)
+                if refused and (err or out):
+                    notes.append(refused[:MAX_OUTPUT])
+                if context and context != out:  # plain output of a hook that succeeded stays out, as before
+                    notes.append(context[:MAX_OUTPUT])
         except Exception:  # noqa: BLE001
             return ""
         return "".join(f"\nA hook says: {n}" for n in notes)
@@ -294,20 +385,32 @@ class Runner:
         context = []
         try:
             for _hook, code, out, err in self._run("UserPromptSubmit", root, {"prompt": text}):
-                if code == 2:
-                    return err or out or "a hook blocked this message", ""
-                if code == 0 and out:
-                    context.append(out)
+                refused, more = answer(code, out, err)
+                if refused:
+                    return refused, ""
+                if more:
+                    context.append(more[:MAX_OUTPUT])
         except Exception:  # noqa: BLE001
             return None, ""
         return None, "\n\n".join(context)
 
-    def stop(self, root: Path, last: str) -> str | None:
+    def session_start(self, root: Path, source: str) -> str:
+        """Context for a conversation that starts; `source` is startup, resume or compact."""
+        try:
+            given = [answer(code, out, err)[1] for _hook, code, out, err in
+                     self._run("SessionStart", root, {"source": source}, source)]
+        except Exception:  # noqa: BLE001
+            return ""
+        return "\n\n".join(g[:MAX_START] for g in given if g)
+
+    def stop(self, root: Path, last: str, again: bool = False) -> str | None:
         """Feedback that sends the agent back to work, or None to let it finish."""
         try:
-            for _hook, code, out, err in self._run("Stop", root, {"last_message": last[:20000]}):
-                if code == 2 and (err or out):
-                    return err or out
+            for _hook, code, out, err in self._run(
+                    "Stop", root, {"last_message": last[:20000], "stop_hook_active": again}):
+                refused, _context = answer(code, out, err)
+                if refused and (err or out):
+                    return refused
         except Exception:  # noqa: BLE001
             return None
         return None

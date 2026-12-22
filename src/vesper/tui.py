@@ -133,6 +133,7 @@ SLASH = {
     "/hooks": "your commands that run before or after the agent's steps (/hooks approve trusts this project's)",
     "/diagnostics": "type errors from the language server after each edit go back to Vesper (/diagnostics on|off)",
     "/permissions": "commands and sites that run without asking (/permissions remove N)",
+    "/plugin": "Claude Code plugins: /plugin search, /plugin install NAME, /plugin list",
     "/mcp": "MCP servers and their tools (/mcp approve [name], /mcp restart [name])",
     "/think": "how hard reasoning models think: off | low | medium | high",
     "/model": "switch provider and model",
@@ -148,7 +149,7 @@ ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sess
 HELP_GROUPS = [
     ("Conversation", ["/new", "/resume", "/sessions", "/rewind", "/undo", "/checkpoints", "/compact", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
-    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/mcp", "/status"]),
+    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status"]),
     ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
 ]
@@ -1253,6 +1254,22 @@ class App:
         else:
             note("Nothing to summarize yet." if len(self.session.history) < 3 else "The model could not write a summary; nothing changed.", WARN)
 
+    def plugin(self, arg: str) -> None:
+        """`/plugin ...` is `vesper plugin ...`; what it changes counts from the next message."""
+        import shlex
+
+        from vesper import mcp, plugins
+
+        try:
+            words = shlex.split(arg.replace("\\", "\\\\") if os.name == "nt" else arg) or ["list"]
+        except ValueError as exc:
+            console.print(f"  {exc}", style=ERR)
+            return
+        plugins.command(words)
+        if words[0] in ("update", "install"):  # a server that runs already still has the old files
+            for name in {n for p in plugins.active() for n in plugins.mcp_servers(p)}:
+                mcp.manager().restart(str(self.workspace.root), name)
+
     def mcp(self, arg: str) -> None:
         from vesper import mcp
 
@@ -1622,6 +1639,8 @@ class App:
             self.telegram(arg)
         elif cmd == "/permissions":
             self.permissions(arg)
+        elif cmd in ("/plugin", "/plugins"):
+            self.plugin(arg)
         elif cmd == "/mcp":
             self.mcp(arg)
         elif cmd == "/think":
@@ -1860,7 +1879,9 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                           provider=cfg.get("provider", ""), model=cfg.get("model", ""),
                           context_tokens=context_tokens(cfg))
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
-        message, images = attach_mentions(ws, question, err_console)
+        from vesper.commands import expand
+
+        message, images = attach_mentions(ws, expand(root, question) or question, err_console)
         shown = question if message != question else None
         usage: dict = {}
         for event, data in session.ask(message, shown=shown, images=images or None):
@@ -2160,6 +2181,10 @@ def _dispatch(argv: list[str]) -> int:
         from vesper.schedules import command as schedule_command
 
         return schedule_command(argv[1:])
+    if argv and argv[0] in ("plugin", "plugins"):
+        from vesper.plugins import command as plugin_command
+
+        return plugin_command(argv[1:])
     if argv and argv[0] == "lab":
         from vesper.labs import command as lab_command
 
@@ -2171,7 +2196,7 @@ def _dispatch(argv: list[str]) -> int:
     if len(argv) == 1 and not argv[0].startswith("-"):
         import difflib
 
-        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab", "model"], n=1, cutoff=0.75)
+        close = difflib.get_close_matches(argv[0].lower(), ["sessions", "logs", "app", "telegram", "acp", "schedule", "update", "lab", "model", "plugin"], n=1, cutoff=0.75)
         if close and close[0] != argv[0]:
             err_console.print(f"Did you mean `vesper {close[0]}`? To ask the agent a one-word question, "
                               f"add a question mark: vesper \"{argv[0]}?\"", style=WARN)
@@ -2179,7 +2204,7 @@ def _dispatch(argv: list[str]) -> int:
 
     ap = argparse.ArgumentParser(
         prog="vesper", description="Vesper: an AI coding agent for your terminal.",
-        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule · vesper lab · vesper update",
+        epilog="More: vesper sessions · vesper logs [ID] · vesper app · vesper telegram · vesper schedule · vesper plugin · vesper lab · vesper update",
     )
     ap.add_argument("prompt", nargs="*", help="ask once and print the answer instead of starting a session")
     ap.add_argument("-C", "--dir", default=".", help="folder to start in (default: the current folder)")
