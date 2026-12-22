@@ -308,13 +308,21 @@ def _digest(root: Path, manifest: dict) -> str:
     return out.hexdigest()
 
 
+MAX_DEPTH = 50
+
+
 def _json(path: Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise PluginError(f"{path.name} cannot be read: {exc}") from None
+    level = [data]
+    for _ in range(MAX_DEPTH):
+        level = [v for x in level if isinstance(x, (dict, list)) for v in (x.values() if isinstance(x, dict) else x)]
+    if level:  # parts of it go into plugins.json, which every Python must be able to read back
+        raise PluginError(f"{path.name} cannot be read: it is nested too deeply")
     return data if isinstance(data, dict) else {}
 
 

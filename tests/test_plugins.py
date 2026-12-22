@@ -288,10 +288,11 @@ def test_an_update_that_cannot_be_saved_leaves_the_old_plugin(home, tmp_path, mo
     (root / "locked").mkdir()
     put(root / "locked/f", "x")
     (root / "locked").chmod(0o500)
-    put(root / ".claude-plugin/plugin.json", '{"name": "p", "x": ' + "[" * 2000 + "]" * 2000 + "}")
-    with pytest.raises((plugins.PluginError, RecursionError)):
-        install(str(root))
-    assert [h.command for h in hooks.configured(tmp_path)[0]] == ["good"]
+    for depth in (60, 2000, 200_000):
+        put(root / ".claude-plugin/plugin.json", '{"name": "p", "x": ' + "[" * depth + "]" * depth + "}")
+        with pytest.raises(plugins.PluginError, match="plugin.json cannot be read"):
+            install(str(root))
+        assert [h.command for h in hooks.configured(tmp_path)[0]] == ["good"]
 
     put(root / ".claude-plugin/plugin.json", {"name": "p"})
     for error in (OSError("disk full"), KeyboardInterrupt()):
