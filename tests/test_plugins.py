@@ -317,6 +317,29 @@ def test_the_old_copy_is_whole_until_the_registry_switches(home, tmp_path, monke
     assert not list((plugins.folder() / "installed").iterdir())
 
 
+def test_changes_made_at_the_same_time_all_count(home, tmp_path):
+    names = [f"p{i}" for i in range(6)]
+    for n in names:
+        make_plugin(tmp_path / n, name=n)
+    install(str(tmp_path / "p0"))
+    code = ("import sys, time; from vesper import plugins; save = plugins._save\n"
+            "plugins._save = lambda data: (time.sleep(0.2), save(data))\n"  # so that they surely overlap
+            "sys.exit(plugins.command(sys.argv[1:]))")
+    jobs = [["install", str(tmp_path / n), "--yes"] for n in names] + [["disable", "p0"], ["add", str(make_market(tmp_path / "m"))]]
+    running = [subprocess.Popen([sys.executable, "-c", code, *j], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for j in jobs]
+    out = [p.communicate(timeout=60)[0] for p in running]
+    assert [p.returncode for p in running] == [0] * len(jobs), out
+    assert {p["name"]: p["enabled"] for p in plugins.installed()} == {n: n != "p0" for n in names}
+    assert all(Path(p["root"]).is_dir() for p in plugins.installed()) and plugins._load()["marketplaces"]
+
+
+def test_leftovers_of_a_killed_install_are_cleaned_up(home, tmp_path):
+    left = put(plugins.folder() / "installed/p-0123abcd/f", "x").parent
+    other = put(plugins.folder() / "installed/notes/f", "x")
+    install(str(make_plugin(tmp_path / "p", name="p")))
+    assert not left.exists() and other.exists() and Path(plugins.installed()[0]["root"]).is_dir()
+
+
 def test_a_plugin_that_uses_its_own_folder_installs(home, tmp_path, monkeypatch):
     monkeypatch.setenv("VESPER_HOME", str(tmp_path / "a user's home"))
     install(str(make_plugin(tmp_path / "p", name="p", mcpServers={"s": {"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["${CLAUDE_PLUGIN_ROOT}/a b"]}},
