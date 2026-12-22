@@ -203,7 +203,7 @@ export function Sidebar() {
     <div className="side-top drag"><Wordmark /></div>
     <button type="button" className="new-chat" onClick={() => { newChat(); window.dispatchEvent(new Event('vesper:focus-composer')) }}>
       <Icon name="plus" size={16} /> New <kbd>{/Mac/.test(navigator.userAgent) ? '⌘N' : 'Ctrl N'}</kbd></button>
-    <label className="side-search"><Icon name="search" size={14} /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" /></label>
+    <label className="side-search"><Icon name="search" size={14} /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }} /></label>
     <button type="button" className="side-link" onClick={() => openSettings('appearance')}><Icon name="sliders" size={16} /> Customize</button>
     <button type="button" className="side-link" onClick={openLabs}><Icon name="terminal" size={16} /> Labs</button>
     <button type="button" className={`side-link${archived ? ' on' : ''}`} aria-pressed={archived} onClick={() => { setArchived(!archived); setMenu(null) }}>

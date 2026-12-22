@@ -25,6 +25,7 @@ import os
 import re
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import weakref
@@ -74,6 +75,14 @@ DANGEROUS_COMMAND = re.compile(
     | \bdiskutil\s+(erase|partition|zero) | \bformat\s+[a-z]:
     | :\(\)\s*\{.*\};\s*:                                    # fork bomb
     | (^|[;&|]\s*)(sudo\s+)?(shutdown|reboot|halt)(\s|$)
+    # Windows: a recursive delete aimed at a drive root, the home folder or a system folder
+    | \b(rd|rmdir|del|erase|remove-item|ri|rm)(\.exe)?\b (?=[^|;&\n]*?(\s/s\b|\s-r[a-z]*\b))
+      [^|;&\n]*?(?<=[\s"'])
+      ( [a-z]:[\\/]? | [a-z]:[\\/](users|windows|program\ files(\ \(x86\))?|programdata)([\\/][^\\/\s"'*]+)?[\\/]?
+      | %userprofile% | %homedrive%%homepath% | %systemdrive% | %windir% | %systemroot% | %appdata% | %localappdata%
+      | \$env:(userprofile|homepath|systemdrive|windir|appdata|localappdata) | \$home | ~ | \\ )
+      ([\\/]?\*(\.\*)?)? ["']? (?=\s*($|[;&|\n])|\s)
+    | \bdiskpart\b | \b(format-volume|clear-disk)\b
     """
 )
 # Folders whose contents are credentials. Edits there always ask.
@@ -82,6 +91,7 @@ CREDENTIAL_DIRS = (".ssh", ".aws", ".gnupg", ".kube", ".config/gcloud", ".docker
 SECRET_NAMES = re.compile(r"(?i)^(id_(rsa|dsa|ecdsa|ed25519)|.*\.(pem|key|p12|pfx|keystore)|\.netrc|credentials)$")
 
 
+DEVICE_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 LEFTOVER_GRACE_S = 2.0  # how long a finished command's output may stay open before its leftovers are stopped
 
 
@@ -97,7 +107,7 @@ def starts_vesper(command: str) -> bool:
     """Whether a shell command starts an interactive Vesper (a session, or the Telegram bot or its setup)."""
     for part in re.split(r"[;&|]+", command):
         words = part.split()
-        if not words or Path(words[0]).name != "vesper":
+        if not words or re.split(r"[\\/]", words[0].strip("\"'"))[-1].lower().removesuffix(".exe") != "vesper":
             continue
         rest, skip = [], False
         for w in words[1:]:  # what is left after options (and the values of -C, --model, --mode)
@@ -114,10 +124,10 @@ def starts_vesper(command: str) -> bool:
 
 def stops_vesper(command: str) -> bool:
     """Whether a shell command would kill this Vesper process (pkill/killall of "vesper", or kill of our pid)."""
-    if re.search(r"\b(pkill|killall)\b[^;&|]*vesper", command, re.I):
+    if re.search(r"\b(pkill|killall|taskkill|stop-process)\b[^;&|]*vesper", command, re.I):
         return True
     pids = {str(os.getpid()), str(os.getppid())}
-    return any(re.search(rf"\bkill\b[^;&|]*(?<![\w-]){pid}\b", command) for pid in pids)
+    return any(re.search(rf"\b(kill|taskkill|stop-process)\b[^;&|]*(?<![\w-]){pid}\b", command, re.I) for pid in pids)
 
 
 @dataclass
@@ -160,6 +170,10 @@ class Workspace:
         """Absolute form of `path`. Relative paths start at the working directory; `~` is home."""
         text = str(path or ".").strip().strip('"\'')
         raw = Path(os.path.expanduser(text or "."))
+        if os.name == "nt":  # reading or writing "aux" or "con" waits on a device forever
+            for part in raw.parts[1 if raw.anchor else 0:]:
+                if part.split(".")[0].rstrip(" ").upper() in DEVICE_NAMES:
+                    raise ToolError(f"{part!r} is a reserved device name on Windows, not a file. Use another name.")
         return (raw if raw.is_absolute() else self.root / raw).resolve()
 
     def rel(self, path: Path) -> str:
@@ -364,7 +378,7 @@ class Workspace:
             raw = f.read(MAX_READ_BYTES + 1)
         if b"\x00" in raw[:8192]:
             return f"{self.rel(p)} is a binary file ({_size(p.stat().st_size)}); it cannot be shown as text."
-        return self._page(p, raw[:MAX_READ_BYTES].decode("utf-8", errors="replace"), offset, limit,
+        return self._page(p, raw[:MAX_READ_BYTES].decode("utf-8-sig", errors="replace"), offset, limit,
                           truncated=len(raw) > MAX_READ_BYTES)
 
     def _page(self, p: Path, text: str, offset: int, limit: int, truncated: bool) -> str:
@@ -446,6 +460,8 @@ class Workspace:
         for p in files:
             if file_glob and not fnmatch.fnmatch(p.name, file_glob) and not fnmatch.fnmatch(self.rel(p), file_glob):
                 continue
+            if self._is_secret(p):
+                continue
             try:
                 if p.stat().st_size > MAX_GREP_FILE_BYTES:
                     continue
@@ -454,7 +470,7 @@ class Workspace:
                 continue
             if b"\x00" in data[:8192]:
                 continue
-            for n, line in enumerate(data.decode("utf-8", errors="replace").splitlines(), start=1):
+            for n, line in enumerate(data.decode("utf-8-sig", errors="replace").splitlines(), start=1):
                 if rx.search(line):
                     count += 1
                     if len(out) < MAX_MATCHES:
@@ -472,19 +488,22 @@ class Workspace:
             raise ToolError(f"{path} is a folder.")
         if len(content) > MAX_WRITE_CHARS:
             raise ToolError("That file is too large to write in one call.")
-        old = _read_text(p) if p.exists() else None
+        existed = p.exists()
+        old = _read_text(p) if existed else None
+        if old is not None and _is_crlf(old) and "\r\n" not in content:
+            content = content.replace("\n", "\r\n")  # keep the file's line endings
         if old is not None and old == content:
             return f"{self.rel(p)} already has this content; nothing changed."
         # the language server starts while the user reads the diff (plan mode refuses the write)
         check = diagnostics.start(p, old) if self.mode != "plan" else None
         self._gate("edit", {
-            "tool": "write_file", "path": self.rel(p), "new": old is None,
+            "tool": "write_file", "path": self.rel(p), "new": not existed,
             "diff": _diff(self.rel(p), old or "", content),
         }, strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
         self._changing(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(p, content)
-        verb = "Created" if old is None else "Wrote"
+        verb = "Wrote" if existed else "Created"
         done = f"{verb} {self.rel(p)} ({len(content.splitlines())} lines)."
         return done + (check.report(content, self.rel(p)) if check else "")
 
@@ -495,6 +514,18 @@ class Workspace:
         text = _read_text(p)
         if text is None:
             raise ToolError(f"{path} is not a text file.")
+        try:
+            p.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            raise ToolError(f"{path} is not saved as UTF-8 (it is probably ANSI), so editing it would damage its "
+                            "non-English characters. Ask the user to save it as UTF-8, or rewrite it with write_file "
+                            "only if they agree.") from None
+        bom = "\ufeff" if text.startswith("\ufeff") else ""
+        crlf = _is_crlf(text)
+        original, text = text, text[len(bom):]
+        if crlf:  # match and edit with plain newlines, then write the file's own line endings back
+            text = text.replace("\r\n", "\n")
+            old_string, new_string = old_string.replace("\r\n", "\n"), new_string.replace("\r\n", "\n")
         if not old_string:
             raise ToolError("old_string is empty. Use write_file to replace a whole file.")
         if old_string == new_string:
@@ -522,11 +553,11 @@ class Workspace:
             start, end = blocks[0]
             new_text = text[:start] + _fit_block(text[start:end], old_string, new_string) + text[end:]
             hits, how = 1, "; matched ignoring indentation"
-        check = diagnostics.start(p, text) if self.mode != "plan" else None
+        check = diagnostics.start(p, original) if self.mode != "plan" else None
         self._gate("edit", {"tool": "edit_file", "path": self.rel(p), "diff": _diff(self.rel(p), text, new_text)},
                    strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
         self._changing(p)
-        _atomic_write(p, new_text)
+        _atomic_write(p, bom + (new_text.replace("\n", "\r\n") if crlf else new_text))
         n = hits if replace_all else 1
         done = f"Edited {self.rel(p)} ({n} change{'s' if n > 1 else ''}{how})."
         return done + (check.report(new_text, self.rel(p)) if check else "")
@@ -643,9 +674,14 @@ class Workspace:
         if not command:
             raise ToolError("Empty command.")
         timeout = max(1, min(int(timeout), 600))
-        moved = re.fullmatch(r"cd(\s+(?P<to>[^;&|<>]+))?", command)
+        moved = re.fullmatch(r"(?i:cd|chdir)(?:(?:\s+/[dD])?\s+(?P<to>[^;&|<>\r\n]+)|(?P<dots>\.\.[^;&|<>\s]*))?", command)
         if moved:  # a bare `cd`: make it last, like the user expects
-            return self.change_directory((moved.group("to") or "~").strip())
+            to = (moved.group("to") or moved.group("dots") or "").strip().strip("\"'")
+            if os.name == "nt":
+                if not to:  # cmd.exe prints the folder it is in
+                    return str(self.root)
+                to = os.path.expandvars(to)
+            return self.change_directory(to or "~")
         if starts_vesper(command):
             raise ToolError("That starts Vesper itself, which waits for a person at a keyboard and would hang. "
                             "Tell the user to type it in a terminal window, or for the Telegram bot to use "
@@ -681,16 +717,18 @@ class Workspace:
         posix = os.name == "posix"
         from vesper import sandbox as sb
 
+        command, script = _as_one_command(command)
         proc = subprocess.Popen(
             sb.wrap(command, self.root) if boxed else command, shell=not boxed, cwd=self.root, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=posix,
-            env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb"},
+            env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         )
+        tree = _ProcessTree(proc)
         chunks: list[str] = []
 
         def pump() -> None:
             for raw in iter(proc.stdout.readline, b""):
-                line = raw.decode("utf-8", errors="replace")
+                line = decode_output(raw)
                 chunks.append(line)
                 if self.on_output is not None:
                     try:
@@ -706,6 +744,7 @@ class Workspace:
                 if posix:
                     os.killpg(proc.pid, signal.SIGKILL)
                 else:
+                    tree.kill()
                     subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
             except (OSError, ProcessLookupError):
                 proc.kill()
@@ -732,6 +771,8 @@ class Workspace:
                 stop()
                 reader.join(timeout=2)
             self._running.remove(stop)
+            tree.close()
+            _discard(script)
             if not reader.is_alive():  # closing while the reader still reads would deadlock
                 proc.stdout.close()
         out = "".join(chunks)
@@ -931,22 +972,24 @@ class _Job:
         self._dropped = 0
         self._lock = threading.Lock()
         posix = os.name == "posix"
+        command, self._script = _as_one_command(command)
         try:
             from vesper import sandbox as sb
 
             self.proc = subprocess.Popen(
                 sb.wrap(command, cwd) if boxed else command, shell=not boxed, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=posix,
-                env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb"},
+                env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}))
         except OSError as exc:
             raise ToolError(f"Could not start the command: {exc.strerror or exc}") from None
+        self.tree = _ProcessTree(self.proc)
         _ALL_JOBS.add(self)
         threading.Thread(target=self._pump, daemon=True, name=f"job-{number}").start()
 
     def _pump(self) -> None:
         for raw in iter(self.proc.stdout.readline, b""):
-            line = raw.decode("utf-8", errors="replace")
+            line = decode_output(raw)
             with self._lock:
                 self._buf.append(line)
                 self._size += len(line)
@@ -956,6 +999,7 @@ class _Job:
                     self._dropped += 1
                     self._read_to = max(0, self._read_to - 1)
         self.proc.stdout.close()
+        _discard(self._script)
 
     @property
     def running(self) -> bool:
@@ -973,6 +1017,7 @@ class _Job:
         return status, new
 
     def stop(self) -> None:
+        self.tree.kill()  # Windows: also what the command started with `start /b`, after the shell ended
         if self.proc.poll() is not None:
             return
         try:
@@ -1060,7 +1105,76 @@ def _atomic_write(p: Path, content: str) -> None:
                 time.sleep(0.05)
     finally:
         if tmp.exists():
-            tmp.unlink(missing_ok=True)
+            try:
+                os.chmod(tmp, 0o666)  # it took over a read-only flag
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _is_crlf(text: str) -> bool:
+    """Every line ends with CRLF (a Windows file), not a mix."""
+    return "\r\n" in text and text.count("\r\n") == text.count("\n")
+
+
+def decode_output(raw: bytes) -> str:
+    """A command's output as text: UTF-8, else (Windows) the console's own code page."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("oem" if os.name == "nt" else "utf-8", errors="replace")
+
+
+def _as_one_command(command: str) -> tuple[str, Path | None]:
+    """cmd.exe runs only the first line of a command: put several lines in a temporary batch file."""
+    if os.name != "nt" or "\n" not in command.strip():
+        return command, None
+    handle, name = tempfile.mkstemp(suffix=".cmd", prefix="vesper-")
+    with os.fdopen(handle, "w", encoding="utf-8", newline="") as f:
+        f.write("@echo off\r\nchcp 65001 >nul\r\n" + command.strip().replace("\r\n", "\n").replace("\n", "\r\n") + "\r\n")
+    return f'call "{name}"', Path(name)
+
+
+def _discard(script: Path | None) -> None:
+    if script is not None:
+        try:
+            script.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+class _ProcessTree:
+    """Windows: a job object holding a command and everything it starts, so all of it can be stopped
+    (taskkill /T cannot find programs whose parent has already ended). Does nothing elsewhere."""
+
+    def __init__(self, proc):
+        self.handle = None
+        if os.name != "nt":
+            return
+        import ctypes
+        from ctypes import wintypes
+
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [ctypes.c_void_p, wintypes.LPCWSTR]
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        k.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._k = k
+        handle = k.CreateJobObjectW(None, None)
+        if handle and k.AssignProcessToJobObject(handle, int(proc._handle)):
+            self.handle = handle
+        elif handle:
+            k.CloseHandle(handle)
+
+    def kill(self) -> None:
+        if self.handle:
+            self._k.TerminateJobObject(self.handle, 1)
+
+    def close(self) -> None:
+        if self.handle:
+            self._k.CloseHandle(self.handle)
+            self.handle = None
 
 
 LINE_NUMBER = re.compile(r"^ *\d+\t")

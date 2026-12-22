@@ -34,7 +34,7 @@ def _quiet() -> bool:
 
 def _read() -> dict:
     try:
-        data = json.loads(_file().read_text())
+        data = json.loads(_file().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -53,7 +53,7 @@ def after_session() -> str | None:
     try:
         path = _file()
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({"sessions": count, "shown": shown}))
+        path.write_text(json.dumps({"sessions": count, "shown": shown}), encoding="utf-8")
     except OSError:
         return None  # cannot remember it, so never risk repeating it
     return HINT if shown else None

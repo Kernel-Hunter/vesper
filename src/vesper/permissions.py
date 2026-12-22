@@ -34,6 +34,11 @@ NO_RULE = {
     "rm", "rmdir", "sudo", "su", "dd", "mkfs", "chmod", "chown", "kill", "killall", "pkill", "mv", "shutdown",
     "reboot", "curl", "wget", "ssh", "scp", "eval", "exec", "sh", "bash", "zsh", "fish", "powershell", "cmd",
     "del", "format", "diskutil", "launchctl", "systemctl", "open", "osascript", "xargs", "find", "env",
+    # Windows
+    "rd", "erase", "remove-item", "ri", "pwsh", "reg", "diskpart", "format-volume", "clear-disk", "taskkill",
+    "stop-process", "move", "copy", "xcopy", "robocopy", "iex", "invoke-expression", "invoke-webrequest", "iwr",
+    "invoke-restmethod", "irm", "start", "start-process", "wsl", "certutil", "bitsadmin", "mshta", "rundll32",
+    "wscript", "cscript", "schtasks", "sc", "net", "icacls", "takeown", "attrib", "call", "for", "if",
 }
 SAFE_COMMANDS = (
     "ls", "pwd", "whoami", "which", "wc", "uname", "du", "df", "file", "stat",
@@ -55,19 +60,21 @@ def command_prefix(command: str) -> str | None:
     if not is_simple(command):
         return None
     try:
-        words = shlex.split(command)
+        # On Windows a backslash is part of a path, not an escape: keep it, or the rule never matches.
+        words = shlex.split(command, posix=os.name != "nt")
     except ValueError:
         return None
     if not words or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):  # VAR=value cmd: no rule
         return None
     first = words[0]
-    if first in NO_RULE or first.startswith("-"):
+    name = re.sub(r"\.(exe|cmd|bat|com|ps1)$", "", re.split(r"[\\/]", first.strip("\"'"))[-1].lower())
+    if name in NO_RULE or first.startswith("-"):
         return None
-    if first in MODULE_RUNNERS:
+    if name in MODULE_RUNNERS:
         if len(words) >= 3 and words[1] == "-m":
             return " ".join(words[:3])
         return None  # `python script.py` and `python -c` run arbitrary code
-    if first in TWO_WORD:
+    if name in TWO_WORD:
         if len(words) >= 2 and not words[1].startswith("-"):
             return f"{first} {words[1]}"
         return None
@@ -75,8 +82,10 @@ def command_prefix(command: str) -> str | None:
 
 
 def matches(command: str, rule: str) -> bool:
+    if not is_simple(command.strip()):  # before joining the words: a new line starts a second command
+        return False
     command = " ".join(command.split())
-    return is_simple(command) and (command == rule or command.startswith(rule + " "))
+    return command == rule or command.startswith(rule + " ")
 
 
 def is_safe(command: str) -> bool:
@@ -97,7 +106,7 @@ def _config_path() -> Path:
 
 def _read() -> dict:
     try:
-        data = json.loads(_config_path().read_text(encoding="utf-8"))
+        data = json.loads(_config_path().read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}

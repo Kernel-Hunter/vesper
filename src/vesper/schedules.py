@@ -140,7 +140,7 @@ def locked():
     from vesper.telegram import _lock, _unlock
 
     home().mkdir(parents=True, exist_ok=True)
-    with open(home() / "schedules.lock", "a+") as f:
+    with open(home() / "schedules.lock", "a+", encoding="utf-8") as f:
         _lock(f)
         try:
             yield
@@ -215,11 +215,34 @@ def remove(name: str) -> None:
 def alive(pid) -> bool:
     if not pid:
         return False
+    if os.name == "nt":  # there os.kill(pid, 0) is not a test: it sends Ctrl+C
+        return _alive_windows(pid)
     try:
         os.kill(int(pid), 0)
     except (OSError, ValueError):
         return False
     return True
+
+
+def _alive_windows(pid) -> bool:
+    import ctypes
+    from ctypes import wintypes
+
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    try:
+        handle = k.OpenProcess(0x1000, False, int(pid))  # PROCESS_QUERY_LIMITED_INFORMATION
+    except (ValueError, OverflowError):
+        return False
+    if not handle:
+        return ctypes.get_last_error() == 5  # access denied: it is there
+    code = wintypes.DWORD()
+    ok = k.GetExitCodeProcess(handle, ctypes.byref(code))
+    k.CloseHandle(handle)
+    return bool(ok) and code.value == 259  # STILL_ACTIVE
 
 
 def vesper_command() -> list[str]:
@@ -401,7 +424,7 @@ WantedBy=timers.target
 
 
 def _sh(args: list[str]):
-    return subprocess.run(args, capture_output=True, text=True, check=False)
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 
 
 def job_installed() -> bool:
@@ -418,14 +441,14 @@ def install_job() -> str | None:
     if sys.platform == "darwin":
         _sh(["launchctl", "bootout", f"gui/{os.getuid()}", str(plist_path())])
         plist_path().parent.mkdir(parents=True, exist_ok=True)
-        plist_path().write_text(plist_text(args, log))
+        plist_path().write_text(plist_text(args, log), encoding="utf-8")
         done = _sh(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path())])
         return None if done.returncode == 0 else f"macOS did not start it: {done.stderr.strip() or done.returncode}"
     if sys.platform.startswith("linux") and shutil.which("systemctl"):
         unit_dir().mkdir(parents=True, exist_ok=True)
         service, timer = unit_texts(args, log)
-        (unit_dir() / f"{UNIT}.service").write_text(service)
-        (unit_dir() / f"{UNIT}.timer").write_text(timer)
+        (unit_dir() / f"{UNIT}.service").write_text(service, encoding="utf-8")
+        (unit_dir() / f"{UNIT}.timer").write_text(timer, encoding="utf-8")
         _sh(["systemctl", "--user", "daemon-reload"])
         done = _sh(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"])
         return None if done.returncode == 0 else f"systemd did not start it: {done.stderr.strip() or done.returncode}"
@@ -536,7 +559,8 @@ def command(argv: list[str]) -> int:
                                   f"  {row['folder']}\n  last: {row['last']}{tail}", highlight=False)
             if not job_installed():
                 err_console.print("The every-minute job is not installed, so nothing runs by itself. "
-                                  "Adding a recipe installs it again.")
+                                  + ('Windows: create it once with  schtasks /Create /SC MINUTE /TN VesperTick /TR "vesper schedule tick"'
+                                     if os.name == "nt" else "Adding a recipe installs it again."))
             return 0
         if action == "tick":
             tick()

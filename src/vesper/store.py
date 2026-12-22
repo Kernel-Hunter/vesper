@@ -94,8 +94,18 @@ class Store:
         self._saved_at: dict[str, float] = {}   # session id -> updated_at this process wrote
         self._db = sqlite3.connect(self.path, check_same_thread=False, timeout=10)
         self._db.row_factory = sqlite3.Row
+        self._db.create_function("casefold", 1, lambda s: s.casefold() if isinstance(s, str) else "")
+        # Switching a new database to WAL ignores the busy timeout, so a second process opening it at the
+        # same moment (the app and the terminal) would fail at once: try again for a few seconds.
+        for attempt in range(50):
+            try:
+                self._db.execute("PRAGMA journal_mode=WAL")
+                break
+            except sqlite3.OperationalError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.1)
         with self._lock, self._db:
-            self._db.execute("PRAGMA journal_mode=WAL")
             self._db.execute("PRAGMA foreign_keys=ON")
             self._db.executescript(SCHEMA)
             self._db.execute(f"PRAGMA user_version={SCHEMA_VERSION}")
@@ -150,10 +160,10 @@ class Store:
             args.append(str(cwd))
         if query and query.strip():
             conditions.append(
-                "(instr(lower(s.title), lower(?)) > 0 OR instr(lower(s.cwd), lower(?)) > 0 OR EXISTS "
+                "(instr(casefold(s.title), casefold(?)) > 0 OR instr(casefold(s.cwd), casefold(?)) > 0 OR EXISTS "
                 "(SELECT 1 FROM messages m2 WHERE m2.session_id = s.id AND m2.role IN ('human', 'ai') "
-                "AND instr(lower(CASE WHEN json_valid(m2.data) THEN json_extract(m2.data, '$.data.content') "
-                "ELSE '' END), lower(?)) > 0))"
+                "AND instr(casefold(CASE WHEN json_valid(m2.data) THEN json_extract(m2.data, '$.data.content') "
+                "ELSE '' END), casefold(?)) > 0))"
             )
             args.extend([query.strip()] * 3)
         where = "WHERE " + " AND ".join(conditions) if conditions else ""

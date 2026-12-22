@@ -556,6 +556,9 @@ def main(argv: list[str] | None = None) -> int:
     if sys.stdin.isatty():
         print("vesper acp is waiting for an editor on stdin (JSON-RPC). Press ctrl+c to stop; "
               "see vesper acp --help.", file=sys.stderr)
+    # Load the agent (and numpy) before anything waits on stdin: on Windows a thread blocked reading the pipe
+    # makes another thread's first DLL load hang, so session/new would never be answered.
+    from vesper import coder  # noqa: F401
     out, inp = sys.stdout.buffer, sys.stdin.buffer
     sys.stdout = sys.stderr  # a stray print must never break the protocol
     store = None

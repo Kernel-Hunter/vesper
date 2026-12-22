@@ -15,6 +15,7 @@ import os
 import queue
 import re
 import secrets
+import sqlite3
 import sys
 import threading
 import time
@@ -94,15 +95,20 @@ def friendly_error(exc: Exception, provider: str) -> str:
     low = text.lower()
     p = prov.PROVIDERS.get(provider)
     label, local = (p.label, p.local) if p else (provider or "The provider", False)
-    if "401" in text or "authentication" in low or "invalid x-api-key" in low or "incorrect api key" in low:
+    from vesper import fallback
+
+    if fallback.too_long(exc):
+        return ("This conversation is longer than the model can hold. Start a new chat, "
+                "or use /compact to summarize this one.")
+    if re.search(r"\b401\b", text) or "authentication" in low or "invalid x-api-key" in low or "incorrect api key" in low:
         if p is not None and p.key_env and not p.local and not prov._key(p):
             return f"Add your {label} API key first. Open Settings and paste a valid key."
         return f"{label} rejected the API key. Open Settings and paste a valid key."
     if "connection" in low and local:
         return f"Cannot reach {label}. Start it first (for Ollama: open the Ollama app or run `ollama serve`)."
-    if "404" in text and "model" in low:
+    if re.search(r"\b404\b", text) and "model" in low:
         return f"{label} does not know this model. Pick another one in the model menu."
-    if "429" in text or "rate limit" in low or "quota" in low:
+    if re.search(r"\b429\b", text) or "rate limit" in low or "quota" in low:
         return f"{label} says you hit a rate limit or ran out of credit."
     return text[:400]
 
@@ -126,7 +132,11 @@ def _text_field(name: str, value, max_len: int) -> str:
 def _url_field(name: str, value) -> str:
     value = _text_field(name, value, MAX_KEY_LEN)
     if value:
-        u = urlparse(value)
+        try:
+            u = urlparse(value)
+            u.port  # noqa: B018 - a port that is not a number raises here
+        except ValueError:
+            _bad(f"{name} must be empty or an http(s):// URL.")
         if u.scheme not in ("http", "https") or not u.hostname:
             _bad(f"{name} must be empty or an http(s):// URL.")
         if u.username or u.password:
@@ -139,13 +149,13 @@ def _url_field(name: str, value) -> str:
 def _check_field(name: str, value) -> object:
     """Validates one setting. Raises HTTPException(400) with a readable message."""
     if name == "provider":
-        if value not in prov.PROVIDERS:
+        if not isinstance(value, str) or value not in prov.PROVIDERS:
             _bad(f"Unknown provider {str(value)[:50]!r}.")
         return value
     if name in ("model", "small_model"):
         return _text_field(name, value, MAX_MODEL_LEN)
     if name == "small_provider":
-        if value not in ("", *prov.PROVIDERS):
+        if not isinstance(value, str) or value not in ("", *prov.PROVIDERS):
             _bad(f"Unknown provider {str(value)[:50]!r}.")
         return value
     if name == "agent_mode":
@@ -219,7 +229,7 @@ def _load_saved_settings() -> dict:
     """config.json, keeping only values that still pass validation."""
     settings = dict(DEFAULTS)
     try:
-        saved = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+        saved = json.loads(CONFIG.read_text(encoding="utf-8-sig")) if CONFIG.exists() else {}
     except (OSError, ValueError):
         saved = {}
     if isinstance(saved, dict):
@@ -302,17 +312,21 @@ class Engine:
         self._sessions_lock = threading.RLock()
         self._approvals: dict[str, dict] = {}
         self._history_db = None
+        self._history_lock = threading.Lock()
 
     def history_db(self):
         """The SQLite session store shared with the terminal app; None if it cannot be opened."""
-        if self._history_db is None:
-            from vesper.store import Store
+        with self._history_lock:  # the page asks several things at once on start: open the database once
+            if self._history_db is None:
+                from vesper.store import Store
 
-            try:
-                self._history_db = Store()
-            except Exception:  # noqa: BLE001 - the app works without saved history
-                traceback.print_exc()
-                self._history_db = False
+                try:
+                    self._history_db = Store()
+                except sqlite3.OperationalError:  # busy (the terminal app holds it): try again on the next request
+                    traceback.print_exc()
+                except Exception:  # noqa: BLE001 - the app works without saved history
+                    traceback.print_exc()
+                    self._history_db = False
         return self._history_db or None
 
     # ----- settings -----
@@ -333,7 +347,7 @@ class Engine:
         """Write `changed` (default: every setting) into config.json, keeping what else is there:
         the terminal app keeps its own values in the same file."""
         try:
-            current = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
+            current = json.loads(CONFIG.read_text(encoding="utf-8-sig")) if CONFIG.exists() else {}
         except (OSError, ValueError):
             current = {}
         if not isinstance(current, dict):
@@ -341,7 +355,7 @@ class Engine:
         for name in OBSOLETE_SETTINGS:  # left by older versions
             current.pop(name, None)
         tmp = CONFIG.with_name(f"config.json.{secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps({**current, **(self.settings if changed is None else changed)}, indent=2))
+        tmp.write_text(json.dumps({**current, **(self.settings if changed is None else changed)}, indent=2), encoding="utf-8")
         os.replace(tmp, CONFIG)
         try:
             self._config_mtime = CONFIG.stat().st_mtime_ns
@@ -372,9 +386,16 @@ class Engine:
         threading.Thread(target=localserver.use, args=(s["provider"], s["model"] or None), daemon=True).start()
 
     # ----- chat -----
+    def _llm_identity(self) -> tuple:
+        """What a chat's model depends on: the choice, and the address and key it is reached with."""
+        s = self.settings
+        p = prov.PROVIDERS.get(s["provider"])
+        return (s["provider"], s["model"], s["thinking"],
+                (prov._base_url(p), prov._key(p)) if p is not None else None)
+
     def llm(self):
         s = self.settings
-        key = (s["provider"], s["model"], s["thinking"])
+        key = self._llm_identity()
         if self._llm is None or self._llm_key != key:
             localserver.use(s["provider"], s["model"] or None)
             self._llm = prov.get_llm(s["provider"], s["model"] or None, thinking=s["thinking"])
@@ -417,7 +438,7 @@ class Engine:
         from vesper.workspace import Workspace
 
         s = self.settings
-        key = (s["provider"], s["model"], s["thinking"])
+        key = self._llm_identity()
         rules, hosts = permissions.load_rules("allow_commands"), permissions.load_rules("allow_hosts")
         with self._sessions_lock:
             entry = self._sessions.get(chat_id)
@@ -435,6 +456,14 @@ class Engine:
                     ws = entry["session"].workspace
                     ws.mode = s["agent_mode"]
                     ws.rules, ws.hosts = rules, hosts
+                return entry
+            if entry is not None:  # same chat, new model: keep its jobs, undo, commits and "always" answers
+                chat = entry["session"]
+                chat.set_llm(self.llm(), s["provider"], s["model"], prov.context_tokens(s["provider"], s["model"]))
+                chat.workspace.mode = s["agent_mode"]
+                chat.workspace.rules, chat.workspace.hosts = rules, hosts
+                entry["key"] = key
+                self._sessions.move_to_end(chat_id)
                 return entry
             db = self.history_db()
             saved = db.get_session(session_id) if db is not None and session_id and entry is None else None
@@ -479,6 +508,7 @@ class Engine:
         if not s["workspace"]:  # no project opened yet: start in the home folder, like a terminal does
             s["workspace"] = str(Path.home())
         try:
+            self.llm()  # may start a local server and take minutes: not while holding the lock
             with self._sessions_lock:
                 entry = self._folder_session(chat_id, history, session_id, workspace)
                 acquired = entry["lock"].acquire(blocking=False)
@@ -490,7 +520,9 @@ class Engine:
             # A stopped answer lets go as soon as the model call it was waiting on returns.
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
-            yield "error", {"message": "This chat is still answering. Wait for it or stop it first."}
+            yield "error", {"message": ("The stopped answer is still finishing (a local model reads the whole prompt "
+                                        "first). Send your message again in a moment." if entry.get("stopping") else
+                                        "This chat is still answering. Wait for it or stop it first.")}
             yield "done", {}
             return
 
@@ -785,7 +817,10 @@ class Engine:
         """Files a chat changed, with diffs. Read-only, so it also works while the chat answers."""
         with self._sessions_lock:
             entry = self._folder_session(chat_id, [], session_id)
-        return entry["session"].changes()
+        try:
+            return entry["session"].changes()
+        except (OSError, ValueError):  # the folder was deleted or moved: nothing to compare
+            return []
 
     def revert_chat_file(self, chat_id: str, path: str, session_id: str | None = None) -> bool:
         entry, session = self._idle_session(chat_id, session_id)
@@ -833,7 +868,9 @@ class Engine:
             entry = self._sessions.get(chat_id)
             if entry and entry["lock"].locked():
                 raise HTTPException(409, "Stop this conversation and wait for it to finish first.")
-            self._sessions.pop(chat_id, None)
+            gone = self._sessions.pop(chat_id, None)
+            if gone and not any(item is gone for item in self._sessions.values()):
+                gone["session"].workspace.stop_jobs()
 
     # ----- saved sessions (the SQLite database the terminal app writes too) -----
     def saved_sessions(self, limit: int = 100, query: str | None = None) -> list[dict]:
@@ -854,7 +891,7 @@ class Engine:
             return None
         messages = db.load_messages(row["id"])
         s = self.settings
-        workspace = Workspace(Path(row["cwd"]), mode=s["agent_mode"])
+        workspace = Workspace(Path(row["cwd"]) if Path(row["cwd"]).is_dir() else Path.home(), mode=s["agent_mode"])
         report = context_report(messages, workspace, s["provider"], s["model"])
         with self._sessions_lock:
             running = any(e["session"].id == row["id"] and e["lock"].locked() for e in self._sessions.values())
@@ -1120,7 +1157,7 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         root = engine.settings["workspace"] or str(Path.home())
         path = mcp.user_config_path()
         try:
-            text = path.read_text(encoding="utf-8") if path.is_file() else ""
+            text = path.read_text(encoding="utf-8-sig") if path.is_file() else ""
         except OSError:
             text = ""
         return {"servers": mcp.status(root), "problems": mcp.problems(root), "config_path": str(path),

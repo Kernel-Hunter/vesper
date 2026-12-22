@@ -141,7 +141,7 @@ def find_command(spec: Spec, root: Path) -> list[str] | None:
 
 def _major(package_json: Path) -> int:
     try:
-        return int(str(json.loads(package_json.read_text()).get("version", "0")).split(".")[0])
+        return int(str(json.loads(package_json.read_text(encoding="utf-8")).get("version", "0")).split(".")[0])
     except (OSError, ValueError, AttributeError):
         return 0
 

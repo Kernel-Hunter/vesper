@@ -83,7 +83,7 @@ function ToolsTab() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState<string | null>(null)
-  const load = (s: McpState): void => { setState(s); setText(s.config || MCP_EXAMPLE) }
+  const load = (s: McpState): void => { setState(s); setText(s.config || '') }
   useEffect(() => { api.mcp().then(load, e => setError(String((e as Error).message))) }, [])
   useEffect(() => { // a starting server turns ready on its own
     if (!state?.servers.some(s => s.status === 'starting')) return
@@ -125,11 +125,11 @@ function ToolsTab() {
         {state.problems.map(p => <p key={p} className="mcp-error">{p}</p>)}
       </Section>
       <Section title="Your servers" desc={`Saved in ${state.config_path}, for every project. \${NAME} reads a key from your environment or ~/.vesper/.env, so secrets stay out of the file.`}>
-        <textarea className="mcp-config" spellCheck={false} value={text} onChange={e => setText(e.target.value)} rows={12} aria-label="MCP servers (JSON)" />
+        <textarea className="mcp-config" spellCheck={false} value={text} onChange={e => setText(e.target.value)} rows={12} aria-label="MCP servers (JSON)" placeholder={MCP_EXAMPLE} />
         <div className="mcp-actions">
           {error && <span className="mcp-error">{error}</span>}
-          <button type="button" className="btn" disabled={busy || text === (state.config || MCP_EXAMPLE)} onClick={() => setText(state.config || MCP_EXAMPLE)}>Reset</button>
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void run('config', { text })}>Save and start</button>
+          <button type="button" className="btn" disabled={busy || text === (state.config || '')} onClick={() => setText(state.config || '')}>Reset</button>
+          <button type="button" className="btn primary" disabled={busy || (!text.trim() && !state.config)} onClick={() => void run('config', { text })}>Save and start</button>
         </div>
       </Section>
     </>
@@ -147,7 +147,7 @@ function AgentTab() {
     <>
       <Section title="Working folder" desc={`Where Vesper starts: relative paths and commands run here. It can go to other folders when you ask. With none set it starts in your home folder (${server.home}).`}>
         <form className="key-input" onSubmit={e => { e.preventDefault(); if (path.trim()) void openFolder(path.trim()) }}>
-          <input className="input mono" value={path} onChange={e => setPath(e.target.value)} placeholder="/Users/you/projects/my-app" aria-label="Folder path" spellCheck={false} />
+          <input className="input mono" value={path} onChange={e => setPath(e.target.value)} placeholder={/Windows/.test(navigator.userAgent) ? 'C:\\Users\\you\\projects\\my-app' : '/Users/you/projects/my-app'} aria-label="Folder path" spellCheck={false} />
           {canPickFolder() && <button type="button" className="btn ghost" onClick={() => void pickFolder()}><Icon name="folder" size={14} /> Browse</button>}
           <button type="submit" className="btn primary" disabled={!path.trim() || path.trim() === saved}>Open</button>
         </form>

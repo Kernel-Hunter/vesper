@@ -145,7 +145,7 @@ def environment(cwd: Path) -> str:
         f"- Working directory: {cwd}",
         f"- Home directory: {Path.home()}",
         f"- Platform: {platform.system()} {platform.release()} ({platform.machine()})",
-        f"- Shell: {os.environ.get('SHELL') or os.environ.get('COMSPEC') or 'unknown'}",
+        f"- Shell: {os.environ.get('COMSPEC' if os.name == 'nt' else 'SHELL') or 'unknown'}",
         f"- Date: {_dt.date.today().isoformat()}",
         f"- Git repository: {'yes' if _in_git_repo(cwd) else 'no'}",
     ]

@@ -59,7 +59,7 @@ def suggest(root: str | Path) -> str:
     """A likely check command for the project in `root`, from its files ("" when unsure)."""
     root = Path(root)
     try:
-        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        pkg = json.loads((root / "package.json").read_text(encoding="utf-8-sig"))
         scripts = pkg.get("scripts") if isinstance(pkg, dict) else None
         if isinstance(scripts, dict):
             test = scripts.get("test", "")

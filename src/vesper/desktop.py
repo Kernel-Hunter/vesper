@@ -19,10 +19,12 @@ VESPER_PORT fixes the port and VESPER_TOKEN fixes the token in --engine and --se
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -106,11 +108,22 @@ def _app_mode_browser(url: str) -> bool:
 
     for exe in _browser_candidates():
         try:
+            env = {k: v for k, v in os.environ.items() if k != "__COMPAT_LAYER"}  # makes Edge relaunch itself
+            opened = time.monotonic()
             proc = subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={HOME / 'browser-profile'}",
-                                     "--window-size=1240,820"])
+                                     "--window-size=1240,820"], env=env)
         except OSError:
             continue
         proc.wait()
+        quick = time.monotonic() - opened < 8
+        if quick and proc.returncode != 0:  # it failed to open: try the next browser
+            continue
+        if quick:  # it handed the window to another process: keep serving it
+            try:
+                while True:
+                    time.sleep(3600)
+            except KeyboardInterrupt:
+                pass
         return True
     return False
 
@@ -126,10 +139,35 @@ def _exit_when_stdin_closes(before_exit=None):
     except (OSError, ValueError):
         return
 
+    def wait_for_close_windows() -> bool:
+        """Poll the pipe instead of blocking in a read: on Windows a thread stuck in a synchronous read of
+        stdin makes another thread's first DLL load (numpy, in the first request) hang. False when stdin
+        is not a pipe, so the caller falls back to a plain read."""
+        import ctypes
+        import msvcrt
+        import time
+        from ctypes import wintypes
+
+        peek = ctypes.windll.kernel32.PeekNamedPipe
+        peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+        handle = msvcrt.get_osfhandle(fd)
+        available = wintypes.DWORD()
+        first = True
+        while True:
+            if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                return not first  # the other end closed (or this is not a pipe at all)
+            first = False
+            if available.value:
+                os.read(fd, min(available.value, 4096))
+            else:
+                time.sleep(0.25)
+
     def watch():
         try:
-            while os.read(fd, 4096):
-                pass
+            if os.name != "nt" or not wait_for_close_windows():
+                while os.read(fd, 4096):
+                    pass
         except OSError:
             pass
         if before_exit is not None:
@@ -140,6 +178,36 @@ def _exit_when_stdin_closes(before_exit=None):
         os._exit(0)
 
     threading.Thread(target=watch, name="stdin-watch", daemon=True).start()
+
+
+def adopt_login_path(timeout: float = 5.0) -> None:
+    """An app started from Finder or a Linux launcher gets a bare PATH, so commands, MCP servers and
+    Labs would not see Homebrew, npm or pyenv programs. Add the PATH the user's own shell builds."""
+    if sys.platform == "win32":
+        return
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+    marker = "__VESPER_PATH__"
+    with tempfile.TemporaryFile() as out:  # a file, not a pipe: a child left by a shell profile cannot hold us
+        try:
+            proc = subprocess.Popen([shell, "-ilc", f"printf '\\n{marker}%s{marker}\\n' \"$PATH\""],
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                                    start_new_session=True)
+        except OSError:
+            return
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return
+        out.seek(0)
+        parts = out.read().decode("utf-8", "replace").split(marker)
+    if len(parts) < 3:
+        return
+    have = os.environ.get("PATH", "")
+    folders = dict.fromkeys(f for f in f"{parts[1]}{os.pathsep}{have}".split(os.pathsep) if os.path.isabs(f))
+    os.environ["PATH"] = os.pathsep.join(folders)
 
 
 def engine_mode() -> int:
@@ -199,6 +267,7 @@ def main():
     if "--smoke" in sys.argv:
         sys.exit(smoke_test())
     if "--engine" in sys.argv:
+        adopt_login_path()
         sys.exit(engine_mode())
     if "--serve" in sys.argv:
         return serve_only()

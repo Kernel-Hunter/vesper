@@ -20,6 +20,10 @@ function LabsBody() {
     try {
       await api.installLab(lab.id, { large, docker }, e => {
         const d = e.data as { message?: string }
+        if (d?.message && e.event === 'progress') {
+          setLog(l => [...(l[l.length - 1]?.startsWith('  > ') ? l.slice(0, -1) : l), '  > ' + d.message])
+          return
+        }
         if (d?.message) setLog(l => [...l, (e.event === 'phase' ? '\n— ' : e.event === 'warn' ? '! ' : e.event === 'done' ? '✓ ' : '  ') + d.message])
       })
     } catch { setError('Install was interrupted.') }

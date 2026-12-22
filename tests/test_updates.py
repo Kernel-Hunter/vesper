@@ -1,5 +1,6 @@
 """Update checks (updates.py). Offline: the GitHub call is faked."""
 import json
+import sys
 import time
 
 from vesper import updates
@@ -38,4 +39,4 @@ def test_a_copy_not_installed_by_the_script_does_not_update_itself(monkeypatch):
     monkeypatch.setattr(updates, "_uv", lambda: None)
     assert updates.install_command("v1.0.0") is None
     ok, message = updates.install("v1.0.0")
-    assert not ok and "install.sh" in message
+    assert not ok and ("install.ps1" if sys.platform == "win32" else "install.sh") in message

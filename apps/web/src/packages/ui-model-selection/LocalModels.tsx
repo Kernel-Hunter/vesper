@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, type LocalMachine, type LocalModelInfo } from '../connection/api'
 import { Icon } from '../ui-primitives/Icon'
 
+const PROGRESS = '  > '
 const BADGE: Record<string, string> = { good: 'Fits', tight: 'Tight', no: "Won't fit", unknown: '?' }
 
 /** Shown in the model picker for a local (Colibri) provider: a catalog of uncensored models with how
@@ -20,6 +21,10 @@ export function LocalModels({ onInstalled }: { onInstalled: () => void }) {
 
   const stream = (e: { event: string; data: unknown }): void => {
     const d = e.data as { message?: string }
+    if (d?.message && e.event === 'progress') {  // a running count or output line: replaces the last one
+      setLog(l => [...(l[l.length - 1]?.startsWith(PROGRESS) ? l.slice(0, -1) : l), PROGRESS + d.message])
+      return
+    }
     if (d?.message) setLog(l => [...l, (e.event === 'phase' ? '\n— ' : e.event === 'error' ? '✕ ' : e.event === 'done' ? '✓ ' : '  ') + d.message])
   }
 
