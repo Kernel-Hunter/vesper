@@ -721,7 +721,7 @@ class Workspace:
         proc = subprocess.Popen(
             sb.wrap(command, self.root) if boxed else command, shell=not boxed, cwd=self.root, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=posix,
-            env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         )
         tree = _ProcessTree(proc)
         chunks: list[str] = []
@@ -979,7 +979,7 @@ class _Job:
             self.proc = subprocess.Popen(
                 sb.wrap(command, cwd) if boxed else command, shell=not boxed, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=posix,
-                env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+                env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}))
         except OSError as exc:
             raise ToolError(f"Could not start the command: {exc.strerror or exc}") from None

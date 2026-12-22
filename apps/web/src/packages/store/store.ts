@@ -87,7 +87,7 @@ export interface Attachment {
   preview?: string
 }
 
-export type SettingsTab = 'agent' | 'models' | 'tools' | 'appearance'
+export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'appearance'
 
 export interface Toast {
   id: number
