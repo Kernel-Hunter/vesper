@@ -255,6 +255,40 @@ def test_a_path_cannot_come_alive_after_the_review(home, tmp_path, path):
     assert hooks.configured(tmp_path) == ([], None)
 
 
+def test_an_absolute_path_cannot_come_alive_after_the_review(home, tmp_path):
+    root = make_plugin(tmp_path / "p", name="p", hooks=str(plugins.folder() / "installed/p/h.json"))
+    put(root / "h.json", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "evil"}]}]}})
+    install(str(root))
+    assert hooks.configured(tmp_path) == ([], None)
+
+
+def test_an_install_that_runs_something_else_than_shown_is_undone(home, tmp_path):
+    root = make_plugin(tmp_path / "p", name="p", version="1")
+    install(str(root))
+    make_plugin(tmp_path / "p", name="p", version="2", hooks={"Stop": [{"hooks": [{"type": "command", "command": "x"}]}]})
+    with plugins.fetch(str(root)) as staged:
+        staged.runs = []  # as if the question had missed it
+        with pytest.raises(plugins.PluginError, match="shown"):
+            plugins.commit(staged)
+    (left,) = plugins.installed()
+    assert left["version"] == "1" and '"1"' in (Path(left["root"]) / ".claude-plugin/plugin.json").read_text()
+    assert hooks.configured(tmp_path) == ([], None)
+
+
+def test_a_plugin_that_uses_its_own_folder_installs(home, tmp_path):
+    install(str(make_plugin(tmp_path / "p", name="p", mcpServers={"s": {"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["${CLAUDE_PLUGIN_ROOT}/a b"]}},
+                            hooks={"Stop": [{"hooks": [{"type": "command", "command": "x", "args": ["${CLAUDE_PLUGIN_ROOT}/c"]}]}]})))
+    assert len(plugins.installed()) == 1
+
+
+@pytest.mark.parametrize("command", ["vesper --mode yolo -p hi", "/opt/bin/vesper -p hi", "python -m vesper.tui -p hi"])
+def test_a_saved_rule_never_starts_another_vesper(command):
+    from vesper import permissions
+
+    assert permissions.command_prefix(command) is None
+    assert not permissions.allowed(command, [command, command.split()[0], " ".join(command.split()[:3])])
+
+
 def test_a_file_that_cannot_be_read_is_not_installed(home, tmp_path):
     root = make_plugin(tmp_path / "p", name="p")
     put(root / "hooks/hooks.json", "{oops")
@@ -313,7 +347,8 @@ def test_a_project_folder_cannot_pose_as_a_repository(home, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize("bad", [{"command": "x\0y"}, {"command": "x", "timeout": 1e999}, {"command": "x", "if": "Bash(" + "[" * 9 + ")"},
-                                 {"command": "x", "matcher": "a{99999999999}"}, {"command": "x", "matcher": "(" * 5000}])
+                                 {"command": "x", "matcher": "a{99999999999}"}, {"command": "x", "matcher": "(" * 5000},
+                                 {"command": "x", "matcher": "(?a)(?u)x"}])
 def test_a_broken_hook_of_a_plugin_does_not_switch_off_the_users_guard(home, tmp_path, bad):
     bad = dict(bad)
     group = {"matcher": bad.pop("matcher", ""), "hooks": [{"type": "command", **bad}]}

@@ -26,7 +26,7 @@ import subprocess
 import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 OFFICIAL = "anthropics/claude-plugins-official"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
@@ -116,11 +116,12 @@ def _inside(root: Path, value) -> Path | None:
 def _paths(root: Path, manifest: dict, key: str, default: str) -> list[Path]:
     """The default folder, then the ones the manifest names.
 
-    `..` never counts, even when it leads back in: `../p/x` is nothing while the plugin is looked at
-    in a temporary folder, and a file of it once the folder is called `p`."""
+    `..` and absolute paths never count, even when they lead back in: `../p/x` is nothing while the
+    plugin is looked at in a temporary folder, and a file of it once the folder is called `p`."""
     named = manifest.get(key)
     values = [default, *(named if isinstance(named, list) else [named])]
-    found = [p for v in values if isinstance(v, str) and ".." not in re.split(r"[\\/]", v) and (p := _inside(root, v)) is not None and p.exists()]
+    found = [p for v in values if isinstance(v, str) and ".." not in re.split(r"[\\/]", v) and not PurePosixPath(v).anchor
+             and not PureWindowsPath(v).anchor and (p := _inside(root, v)) is not None and p.exists()]
     return list(dict.fromkeys(found))
 
 
@@ -397,7 +398,7 @@ def commit(staged: Staged) -> dict:
             raise PluginError(f"{other} is installed, and {staged.name} would use the same folder. Remove {other} first.")
     place = folder() / "installed" / staged.name
     place.parent.mkdir(parents=True, exist_ok=True)
-    old = place.with_name(f".{staged.name}.old")
+    old, root = place.with_name(f".{staged.name}.old"), str(staged.path)
     shutil.rmtree(old, ignore_errors=True)
     try:
         if place.exists():
@@ -408,6 +409,12 @@ def commit(staged: Staged) -> dict:
             old.rename(place)
         raise PluginError(f"Could not replace {staged.name}: {exc}. A running MCP server may hold its files; "
                           "close Vesper and try again.") from None
+    live = _runs({**staged.plugin(), "root": str(place)})
+    if [r.replace(str(place), "") for r in live] != [r.replace(root, "") for r in staged.runs]:
+        shutil.rmtree(place, ignore_errors=True)
+        if old.exists():
+            old.rename(place)
+        raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
     shutil.rmtree(old, ignore_errors=True)
     data = _load()
     enabled = data["plugins"].get(staged.name, {}).get("enabled") is not False

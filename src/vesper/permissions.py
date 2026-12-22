@@ -55,6 +55,12 @@ def is_simple(command: str) -> bool:
     return bool(command.strip()) and not OPERATORS.search(command)
 
 
+def _is_vesper(words: list[str]) -> bool:
+    """Another Vesper picks its own mode, so a saved rule for it would allow everything."""
+    names = [re.split(r"[\\/]", w.strip("\"'"))[-1].lower().removesuffix(".exe") for w in words[:3]]
+    return names[:1] == ["vesper"] or (names[1:2] == ["-m"] and names[2:] != [] and names[2].split(".")[0] == "vesper")
+
+
 def command_prefix(command: str) -> str | None:
     """The rule an "always" answer saves for this command, or None when no rule is safe to offer."""
     if not is_simple(command):
@@ -68,7 +74,7 @@ def command_prefix(command: str) -> str | None:
         return None
     first = words[0]
     name = re.sub(r"\.(exe|cmd|bat|com|ps1)$", "", re.split(r"[\\/]", first.strip("\"'"))[-1].lower())
-    if name in NO_RULE or first.startswith("-"):
+    if name in NO_RULE or first.startswith("-") or _is_vesper(words):
         return None
     if name in MODULE_RUNNERS:
         if len(words) >= 3 and words[1] == "-m":
@@ -94,7 +100,7 @@ def is_safe(command: str) -> bool:
 
 
 def allowed(command: str, rules) -> bool:
-    return is_safe(command) or any(matches(command, rule) for rule in rules)
+    return is_safe(command) or not _is_vesper(command.split()) and any(matches(command, rule) for rule in rules)
 
 
 # ---------------------------------------------------------------- saved rules (config.json)

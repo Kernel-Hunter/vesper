@@ -227,7 +227,7 @@ def matches(matcher: str, tool: str) -> bool:
         return True
     try:
         rx = re.compile(matcher)
-    except (re.error, OverflowError, RecursionError):
+    except Exception:  # noqa: BLE001 - re raises many kinds, and a bad filter must not stop the other hooks
         return False
     return any(rx.fullmatch(name) for name in (tool, CLAUDE_NAMES.get(tool, "")) if name)
 
