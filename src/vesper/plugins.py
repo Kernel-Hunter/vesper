@@ -86,19 +86,34 @@ def _save(data: dict) -> None:
     os.replace(tmp, folder() / "plugins.json")
 
 
+@contextlib.contextmanager
+def _changing() -> Iterator[dict]:
+    """The registry, saved at the end unless something failed. One change at a time, whichever
+    Vesper makes it: the app and a terminal must not write over each other's."""
+    from vesper.telegram import _lock
+
+    folder().mkdir(parents=True, exist_ok=True)
+    with open(folder() / "lock", "a+b") as f:  # closing it lets go
+        _lock(f)
+        data = _load()
+        yield data
+        _save(data)
+
+
 def _place(name: str, info: dict) -> Path:
     return folder() / "installed" / Path(str(info.get("folder") or name)).name
 
 
+def _record(name: str, info: dict) -> dict:
+    manifest = info.get("manifest") if isinstance(info.get("manifest"), dict) else {}
+    return {"name": name, "root": str(_place(name, info)), "manifest": manifest,
+            "enabled": info.get("enabled") is not False, "version": str(manifest.get("version") or ""),
+            "origin": str(info.get("origin") or ""), "digest": info.get("digest")}
+
+
 def installed() -> list[dict]:
-    """[{"name", "root", "enabled", "manifest", "version", "origin"}], by name."""
-    out = []
-    for name, info in sorted(_load()["plugins"].items()):
-        manifest = info.get("manifest") if isinstance(info.get("manifest"), dict) else {}
-        out.append({"name": name, "root": str(_place(name, info)), "manifest": manifest,
-                    "enabled": info.get("enabled") is not False, "version": str(manifest.get("version") or ""),
-                    "origin": str(info.get("origin") or ""), "digest": info.get("digest")})
-    return out
+    """[{"name", "root", "enabled", "manifest", "version", "origin", "digest"}], by name."""
+    return [_record(name, info) for name, info in sorted(_load()["plugins"].items())]
 
 
 def active() -> list[dict]:
@@ -410,22 +425,25 @@ def fetch(spec: str) -> Iterator[Staged]:
 
 def commit(staged: Staged) -> dict:
     """Install a fetched plugin, in place of an older copy. The caller has shown what it runs."""
-    data = _load()
-    for other in data["plugins"]:
-        if other != staged.name and other.lower() == staged.name.lower():
-            raise PluginError(f"{other} is installed, and {staged.name} is too much like it. Remove {other} first.")
-    before = data["plugins"].get(staged.name)
     # Every install gets a folder of its own, and the one write of the registry switches to it. Until
     # then the old copy is untouched, so nothing that fails here can leave new files under an old yes.
     place = folder() / "installed" / f"{staged.name}-{secrets.token_hex(4)}"
-    place.parent.mkdir(parents=True, exist_ok=True)
-    data["plugins"][staged.name] = {"origin": staged.origin, "enabled": (before or {}).get("enabled") is not False,
-                                    "digest": staged.digest, "folder": place.name, "manifest": staged.manifest}
     try:
-        shutil.move(staged.path, place)
-        if _runs({**staged.plugin(), "root": str(place)}) != staged.runs:
-            raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
-        _save(data)
+        with _changing() as data:
+            for other in data["plugins"]:
+                if other != staged.name and other.lower() == staged.name.lower():
+                    raise PluginError(f"{other} is installed, and {staged.name} is too much like it. Remove {other} first.")
+            before = data["plugins"].get(staged.name)
+            used = {_place(name, info) for name, info in data["plugins"].items()}
+            place.parent.mkdir(parents=True, exist_ok=True)
+            for left in place.parent.iterdir():  # of an install that was killed
+                if left not in used and re.search(r"-[0-9a-f]{8}$", left.name):
+                    shutil.rmtree(left, ignore_errors=True)
+            data["plugins"][staged.name] = {"origin": staged.origin, "enabled": (before or {}).get("enabled") is not False,
+                                            "digest": staged.digest, "folder": place.name, "manifest": staged.manifest}
+            shutil.move(staged.path, place)
+            if _runs({**staged.plugin(), "root": str(place)}) != staged.runs:
+                raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
     except BaseException as exc:
         if _load()["plugins"].get(staged.name, {}).get("folder") != place.name:
             shutil.rmtree(place, ignore_errors=True)
@@ -436,7 +454,7 @@ def commit(staged: Staged) -> dict:
         raise
     if before is not None:
         shutil.rmtree(_place(staged.name, before), ignore_errors=True)
-    return next(p for p in installed() if p["name"] == staged.name)
+    return _record(staged.name, data["plugins"][staged.name])
 
 
 def _known(name: str, data: dict) -> None:
@@ -445,17 +463,15 @@ def _known(name: str, data: dict) -> None:
 
 
 def set_enabled(name: str, on: bool) -> None:
-    data = _load()
-    _known(name, data)
-    data["plugins"][name]["enabled"] = on
-    _save(data)
+    with _changing() as data:
+        _known(name, data)
+        data["plugins"][name]["enabled"] = on
 
 
 def remove(name: str) -> None:
-    data = _load()
-    _known(name, data)
-    info = data["plugins"].pop(name)
-    _save(data)
+    with _changing() as data:
+        _known(name, data)
+        info = data["plugins"].pop(name)
     shutil.rmtree(_place(name, info), ignore_errors=True)
 
 
@@ -466,11 +482,11 @@ def _market_root(name: str, info: dict) -> Path:
 
 def add_marketplace(text: str) -> tuple[str, int]:
     """(its name, how many plugins it has)"""
-    data = _load()
     if local := _local(text):
         market = _json(local / ".claude-plugin/marketplace.json")
         name = _market_name(market)
-        data["marketplaces"][name] = {"source": text, "folder": str(local.resolve())}
+        with _changing() as data:
+            data["marketplaces"][name] = {"source": text, "folder": str(local.resolve())}
     elif url := git_url(text):
         place = folder() / "marketplaces"
         place.mkdir(parents=True, exist_ok=True)
@@ -479,18 +495,18 @@ def add_marketplace(text: str) -> tuple[str, int]:
             _git(url, tmp / "m")
             market = _json(tmp / "m/.claude-plugin/marketplace.json")
             name = _market_name(market)
-            old = place / name
-            if old.exists():
-                old.rename(tmp / "old")
-            (tmp / "m").rename(old)
+            with _changing() as data:
+                old = place / name
+                if old.exists():
+                    old.rename(tmp / "old")
+                (tmp / "m").rename(old)
+                data["marketplaces"][name] = {"source": text}
         except OSError as exc:
             raise PluginError(f"Could not save the marketplace: {exc}") from None
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        data["marketplaces"][name] = {"source": text}
     else:
         raise PluginError(f"{text!r} is not a folder, an owner/repo or an https or ssh git address.")
-    _save(data)
     return name, len(market["plugins"])
 
 
@@ -501,11 +517,10 @@ def _market_name(market: dict) -> str:
 
 
 def remove_marketplace(name: str) -> None:
-    data = _load()
-    if name not in data["marketplaces"]:
-        raise PluginError(f"No marketplace called {name!r}.")
-    del data["marketplaces"][name]
-    _save(data)
+    with _changing() as data:
+        if name not in data["marketplaces"]:
+            raise PluginError(f"No marketplace called {name!r}.")
+        del data["marketplaces"][name]
     shutil.rmtree(folder() / "marketplaces" / name, ignore_errors=True)
 
 
