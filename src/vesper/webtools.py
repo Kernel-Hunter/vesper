@@ -111,6 +111,13 @@ def host_of(url: str) -> str:
     return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
+def _permitted(url: str) -> None:
+    from vesper import permissions
+
+    if rule := permissions.guard("deny", "web", host_of(url)):
+        raise WebError(permissions.forbidden(rule))
+
+
 def check_url(url: str) -> str:
     url = (url or "").strip()
     if "://" not in url:
@@ -125,6 +132,7 @@ def check_url(url: str) -> str:
             netloc = netloc.replace(parts.netloc.rsplit("@", 1)[-1].split(":")[0], parts.hostname.encode("idna").decode())
     except (ValueError, UnicodeError):
         raise WebError("Give a full http or https address.") from None
+    _permitted(url)
     safe = "/:@!$&'()*+,;=-._~%?[]"  # spaces and non-English letters are percent-encoded
     return urllib.parse.urlunsplit((parts.scheme, netloc, urllib.parse.quote(parts.path, safe=safe),
                                     urllib.parse.quote(parts.query, safe=safe), ""))
@@ -149,6 +157,7 @@ def _get(url: str, headers: dict | None = None, data: bytes | None = None) -> tu
         "User-Agent": USER_AGENT, "Accept": "text/html,text/plain,application/json,*/*", **(headers or {})})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT_S, context=_tls()) as resp:
+            _permitted(resp.geturl())  # where a redirect led
             kind = (resp.headers.get_content_type() or "").lower()
             charset = resp.headers.get_content_charset() or "utf-8"
             raw = resp.read(MAX_PAGE_BYTES + 1)

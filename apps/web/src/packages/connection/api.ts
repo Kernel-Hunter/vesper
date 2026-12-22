@@ -151,6 +151,8 @@ export interface Permissions {
   commands: string[]
   hosts: string[]
   safe: string[]
+  deny?: string[]
+  ask?: string[]
 }
 
 export interface ContextReport {
@@ -435,7 +437,9 @@ export const api = {
   update: async (check = false): Promise<UpdateInfo> => (await request(`/api/update${check ? '?check=1' : ''}`)).json(),
   saveUpdate: async (auto: boolean): Promise<{ auto: boolean }> => (await request('/api/update', { method: 'POST', json: { auto } })).json(),
   permissions: async (): Promise<Permissions> => (await request('/api/permissions')).json(),
-  removePermission: async (kind: 'commands' | 'hosts', rule: string): Promise<Permissions> =>
+  addPermission: async (kind: 'deny' | 'ask', rule: string): Promise<Permissions> =>
+    (await request('/api/permissions/add', { method: 'POST', json: { kind, rule } })).json(),
+  removePermission: async (kind: 'commands' | 'hosts' | 'deny' | 'ask', rule: string): Promise<Permissions> =>
     (await request('/api/permissions/remove', { method: 'POST', json: { kind, rule } })).json(),
 
   /** Streams one answer. Calls onEvent for each event; resolves when the stream ends. */

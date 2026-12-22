@@ -228,6 +228,13 @@ class Workspace:
         return False
 
     @staticmethod
+    def _is_settings(p: Path) -> bool:
+        """Files that decide what runs without a question: a project's hooks, and Vesper's own settings."""
+        from vesper import providers
+
+        return hooks.is_hooks_file(p) or p.parent in (providers.HOME, providers.HOME.resolve())
+
+    @staticmethod
     def _is_credential_path(p: Path) -> bool:
         home = Path.home()
         return any(p == home / d or (home / d) in p.parents for d in CREDENTIAL_DIRS)
@@ -238,6 +245,7 @@ class Workspace:
         `budget` is a one-item list holding how many files may still be visited; the walk
         stops when it reaches zero, so a search started in a huge folder cannot hang.
         """
+        closed = any(rule.startswith("file ") for rule in permissions.guards("deny"))
         for dirpath, dirnames, filenames in os.walk(start):
             dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
             for name in sorted(filenames):
@@ -247,7 +255,16 @@ class Workspace:
                     if budget[0] <= 0:
                         return
                     budget[0] -= 1
+                if closed and permissions.guard("deny", "file", Path(dirpath) / name):
+                    continue
                 yield Path(dirpath) / name
+
+    @staticmethod
+    def _open(p: Path) -> Path:
+        """`p`, unless a rule of the user closes it."""
+        if rule := permissions.guard("deny", "file", p):
+            raise ToolError(permissions.forbidden(rule))
+        return p
 
     # ---------------------------------------------------------------- approval
     def sandboxing(self) -> bool:
@@ -265,6 +282,11 @@ class Workspace:
         is to run in the sandbox without asking (auto-edit mode, no rule covers it).
         """
         command, host = action.get("command", ""), action.get("host", "")
+        about = {"run": command, "web": host, "mcp": f"{action.get('server')}/{action.get('mcp_tool')}"}.get(kind)
+        about, what = (self.resolve(action["path"]), "file") if kind == "edit" else (about, kind)
+        if rule := permissions.guard("deny", what, about):
+            raise ToolError(permissions.forbidden(rule))
+        strict = strict or permissions.guard("ask", what, about) is not None
         if kind == "run":
             listed = permissions.allowed(command, self.rules) or command in self.always
             rule = permissions.command_prefix(command)
@@ -361,7 +383,7 @@ class Workspace:
         return head + "\n" + "\n".join(lines) + more
 
     def read_file(self, path: str, offset: int = 1, limit: int = DEFAULT_READ_LINES) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if p.is_dir():
             raise ToolError(f"{path} is a folder. Use list_files.")
         if not p.exists():
@@ -499,7 +521,7 @@ class Workspace:
 
     # ---------------------------------------------------------------- write side
     def write_file(self, path: str, content: str) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if p.is_dir():
             raise ToolError(f"{path} is a folder.")
         if len(content) > MAX_WRITE_CHARS:
@@ -516,7 +538,7 @@ class Workspace:
         self._gate("edit", {
             "tool": "write_file", "path": self.rel(p), "new": not existed,
             "diff": _diff(self.rel(p), old or "", content),
-        }, strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
+        }, strict=self._is_credential_path(p) or self._is_settings(p))
         self._changing(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(p, content)
@@ -525,7 +547,7 @@ class Workspace:
         return done + (check.report(content, self.rel(p)) if check else "")
 
     def edit_file(self, path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if not p.is_file():
             raise ToolError(f"{path} does not exist. Use write_file to create it.")
         text = _read_text(p)
@@ -573,7 +595,7 @@ class Workspace:
         _refuse_hidden(new_text, text)
         check = diagnostics.start(p, original) if self.mode != "plan" else None
         self._gate("edit", {"tool": "edit_file", "path": self.rel(p), "diff": _diff(self.rel(p), text, new_text)},
-                   strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
+                   strict=self._is_credential_path(p) or self._is_settings(p))
         self._changing(p)
         _atomic_write(p, bom + (new_text.replace("\n", "\r\n") if crlf else new_text))
         n = hits if replace_all else 1
@@ -854,7 +876,9 @@ class Workspace:
             raise ToolError("arguments must be a JSON object") from None
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
-        if not mcp.read_only(t):
+        if rule := permissions.guard("deny", "mcp", f"{server}/{tool}"):
+            raise ToolError(permissions.forbidden(rule))
+        if not mcp.read_only(t) or permissions.guard("ask", "mcp", f"{server}/{tool}"):
             shown = json.dumps(args, ensure_ascii=False, indent=1)
             self._gate("mcp", {"tool": step or mcp.tool_name(server, tool), "server": server, "mcp_tool": tool,
                                "rule_name": mcp.tool_name(server, tool),

@@ -1,20 +1,26 @@
 """Which shell commands and web hosts may run without asking.
 
-Three levels, checked in `Workspace._gate`:
+Checked in `Workspace._gate`, the first that applies counts:
 
+    never            what the user forbade, in every mode ("deny_rules")
+    always ask       what asks in every mode, whatever was allowed before ("ask_rules")
     safe commands    read-only commands such as `ls` or `git status`: never ask
     saved rules      prefixes the user answered "always" to, kept in config.json:
                      "git commit" allows `git commit -m "..."` in every later session
     everything else  asks (unless the mode says otherwise)
 
 A rule is a command prefix and matches whole words: "npm test" allows `npm test -- -t x`
-but not `npm testx`. A command that chains, pipes, redirects or substitutes (`;`, `&&`, `|`,
-`>`, `$(...)`) is never matched by a rule or the safe list, because the part after the
-operator could be anything.
+but not `npm testx`. A command joined with `&&`, `||`, `;` or `|` runs without asking only when
+every part of it would. One that redirects or substitutes (`>`, `$(...)`) always asks.
+
+"never" and "always ask" rules are looked for anywhere in a command, also behind `sudo` or in
+`bash -c "..."`. They keep the agent from doing what the user does not want; a script that hides
+the command from sight still gets through, so they are no wall against hostile code.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
@@ -94,13 +100,193 @@ def matches(command: str, rule: str) -> bool:
     return command == rule or command.startswith(rule + " ")
 
 
-def is_safe(command: str) -> bool:
+def parts(command: str, windows: bool = os.name == "nt") -> list[str] | None:
+    """The commands joined by `&&`, `||`, `;` or `|`, or None when there is anything else that needs
+    a closer look: a redirect, a substitution, `&`, a new line, an escape, an open quote."""
+    if re.search(r"[<>`$\n\r]" + ("|[%^]" if windows else r"|\\"), command):
+        return None
+    out, quote, start, i = [], "", 0, 0
+    while i < len(command):
+        c = command[i]
+        if quote:
+            quote = "" if c == quote else quote
+        elif c == '"' or (c == "'" and not windows):
+            quote = c
+        elif c in ";&|":
+            double = command[i:i + 2] in ("&&", "||")
+            if (c == "&" and not double) or (c == ";" and windows) or (not double and command[i + 1:i + 2] in ("&", "|", ";")):
+                return None
+            out.append(command[start:i].strip())
+            i += double
+            start = i + 1
+        i += 1
+    out.append(command[start:].strip())
+    return None if quote or not all(out) else out
+
+
+def _every_part(command: str, fine, windows: bool) -> bool:
+    if is_simple(command):
+        return fine(command)
+    found = parts(command, windows) or []
+    checked = [p for p in found if not re.fullmatch(r"""cd\s+("[^"]+"|'[^']+'|[^\s"']+)""", p)]
+    return bool(checked) and all(fine(re.sub(r"[;&|]", " ", p)) for p in checked)  # operators left here are quoted text
+
+
+def is_safe(command: str, windows: bool = os.name == "nt") -> bool:
     """Read-only commands that never need a yes."""
-    return any(matches(command, safe) for safe in SAFE_COMMANDS) and not WRITES_A_FILE.search(command)
+    return _every_part(command, lambda c: any(matches(c, safe) for safe in SAFE_COMMANDS) and not WRITES_A_FILE.search(c), windows)
 
 
-def allowed(command: str, rules) -> bool:
-    return is_safe(command) or not _is_vesper(command.split()) and any(matches(command, rule) for rule in rules)
+def allowed(command: str, rules, windows: bool = os.name == "nt") -> bool:
+    def fine(c: str) -> bool:
+        return is_safe(c, windows) or not _is_vesper(c.split()) and any(matches(c, rule) for rule in rules)
+
+    return _every_part(command, fine, windows)
+
+
+# ---------------------------------------------------------------- never and always ask (config.json)
+GUARDS = {"deny": "deny_rules", "ask": "ask_rules"}
+KINDS = {"file": "file", "site": "web", "mcp": "mcp"}  # the first word of a rule; anything else is a command
+# Programs that start the command given to them: the rule is looked for in everything after them.
+STARTERS = {
+    "sudo", "doas", "env", "command", "builtin", "nohup", "time", "exec", "nice", "timeout", "stdbuf", "xargs", "find", "eval",
+    "sh", "bash", "zsh", "fish", "dash", "cmd", "powershell", "pwsh", "start", "call", "wsl", "npx", "uv",
+    "then", "do", "else", "elif", "if", "while", "until", "!",
+}
+_guards: dict = {"seen": None, "deny": [], "ask": []}
+
+
+def guards(effect: str) -> list[str]:
+    """The user's "deny" or "ask" rules. Read again when the settings change; while the file cannot
+    be read, the last ones stay in force."""
+    path = _config_path()
+    try:
+        stat = path.stat()
+        seen = (str(path), stat.st_mtime_ns, stat.st_size)
+        if seen != _guards["seen"]:
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            for name, key in GUARDS.items():
+                value = data.get(key) if isinstance(data, dict) else None
+                _guards[name] = [r for r in value if isinstance(r, str) and r.strip()] if isinstance(value, list) else []
+            _guards["seen"] = seen
+    except FileNotFoundError:
+        _guards.update(seen=None, deny=[], ask=[])
+    except (OSError, ValueError):
+        if not _guards["seen"] or _guards["seen"][0] != str(path):
+            return []
+    return list(_guards[effect])
+
+
+def add_guard(effect: str, rule: str) -> str:
+    """Save a rule: "git push", "file secrets", "site example.com", "mcp linear". Returns it as saved."""
+    rule = " ".join(rule.split())
+    first, _, rest = rule.partition(" ")
+    if not rule or len(rule) > 500:
+        raise ValueError("Say what the rule is about.")
+    if first in KINDS and not rest:
+        raise ValueError(f"Say which {first} the rule is about.")
+    if first not in KINDS and not is_simple(rule):
+        raise ValueError("A rule names one command, without ; && | or >.")
+    now = guards(effect)
+    if rule not in now:
+        _write({GUARDS[effect]: [*now, rule]})
+    return rule
+
+
+def remove_guard(effect: str, rule: str) -> bool:
+    now = guards(effect)
+    if rule not in now:
+        return False
+    _write({GUARDS[effect]: [r for r in now if r != rule]})
+    return True
+
+
+def _program(word: str) -> str:
+    return re.sub(r"\.(exe|cmd|bat|com)$", "", re.split(r"[\\/]", word)[-1].lower())
+
+
+def _spoken(command: str, windows: bool) -> list[list[str]]:
+    """Every command in the text, as its words."""
+    out = []
+    for piece in re.split(r"[;&|<>\n`(){}]", command):
+        try:
+            words = shlex.split(piece, posix=not windows)
+        except ValueError:  # a quote opened in another piece
+            words = piece.split()
+        words = [w.strip("\"'") for w in words]
+        while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0], re.S):
+            words = words[1:]
+        if not words:
+            continue
+        out.append(words)
+        if _program(words[0]) in STARTERS:
+            out += [words[i:] for i in range(1, len(words)) if words[i]]
+            for w in words[1:]:
+                if " " in w:
+                    out += _spoken(w, windows)
+    return out
+
+
+def _says(words: list[str], rule: list[str]) -> bool:
+    """`git -C x push --force` says "git push" and "git push --force", but not "git pull"."""
+    if _program(words[0]) != _program(rule[0]):
+        return False
+    options = [w for w in rule[1:] if w.startswith("-")]
+    if any(o not in words[1:] for o in options):
+        return False
+    at = 1
+    for want in (w for w in rule[1:] if not w.startswith("-")):
+        while at < len(words) and words[at] != want:
+            if not words[at].startswith("-"):
+                return False
+            at += 1  # an option, and its value when that is not the word itself
+            if at < len(words) and words[at] != want and not words[at].startswith("-"):
+                at += 1
+        if at >= len(words):
+            return False
+        at += 1
+    return True
+
+
+def _is_file(path: Path, pattern: str) -> bool:
+    """`secrets`, `*.env` (a name anywhere), `config/prod` (the end of a path) or a full path; a folder covers what is in it."""
+    pattern = os.path.expanduser(pattern).replace("\\", "/").rstrip("/").lower()
+    pattern = re.sub(r"(/\*\*?)+$", "", pattern).removeprefix("./")
+    whole = pattern.startswith("/") or pattern[1:2] == ":"
+    if not whole and "/" in pattern:
+        pattern = "*/" + pattern
+    for p in {path, path.resolve()}:
+        for q in (p, *p.parents):
+            if fnmatch.fnmatchcase((q.as_posix() if "/" in pattern else q.name).lower(), pattern):
+                return True
+    return False
+
+
+def guard(effect: str, kind: str, subject, windows: bool = os.name == "nt") -> str | None:
+    """The first rule that covers this command ("run"), site ("web"), MCP "server/tool" or file (a Path)."""
+    spoken = None
+    for rule in guards(effect):
+        first, _, rest = rule.partition(" ")
+        if KINDS.get(first, "run") != kind:
+            continue
+        if kind == "run":
+            spoken = _spoken(subject, windows) if spoken is None else spoken
+            hit = any(_says(words, rule.split()) for words in spoken)
+        elif kind == "web":
+            host = re.sub(r"^\w+://|^\*?\.|/.*$", "", rest).lower()
+            hit = subject.lower() == host or subject.lower().endswith("." + host)
+        elif kind == "mcp":
+            hit = subject == rest or subject.startswith(rest + "/")
+        else:
+            hit = _is_file(Path(subject), rest)
+        if hit:
+            return rule
+    return None
+
+
+def forbidden(rule: str) -> str:
+    """What the agent is told."""
+    return f"The user set a rule that never allows this: {rule}. Do not try to reach the same thing another way; tell them about the rule."
 
 
 # ---------------------------------------------------------------- saved rules (config.json)

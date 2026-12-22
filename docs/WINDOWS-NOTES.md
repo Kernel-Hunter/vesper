@@ -18,6 +18,12 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       with `$env:NAME` before starting Vesper must still show.
 - [ ] The desktop app: when an approval card appears while you type a message, Enter must not
       approve it.
+- [ ] Rules: `/permissions never git push`, then ask for `git push`, `cmd /c git push`,
+      `git.exe push` and `powershell -Command "git push"` in yolo mode. All must be refused, `git status`
+      must run. `/permissions never file secrets` must close `secrets\a.txt`. Remove the rules after.
+- [ ] `cd web && git status` runs without a question in ask mode; `git status & del x` asks.
+- [ ] `/copy` with an answer that has é, 你 and an emoji: paste it in Notepad. `Ctrl+G` opens Notepad,
+      and the text is back in the message box after closing it. `/sound on` plays a sound.
 - [ ] Two changes at once: run `vesper plugin install superpowers --yes` in one window while you
       turn another plugin off in the app. Both changes must be there afterwards.
 

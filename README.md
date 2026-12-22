@@ -163,7 +163,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/compact` | replace the older part of the conversation with a summary to free context; `/compact WHAT TO KEEP` steers it |
 | `/plugin` | Claude Code plugins: `/plugin search`, `/plugin install NAME`, `/plugin list` |
 | `/mcp` | MCP servers, their status and tools; `/mcp approve`, `/mcp restart` |
-| `/permissions` | list the commands and web sites that run without asking; remove one |
+| `/permissions` | what runs without asking, always asks or is never allowed: `/permissions never git push`, `/permissions ask npm publish`, `/permissions remove N` |
 | `/think` | how hard reasoning models think: `off`, `low`, `medium`, `high` |
 | `/model`, `/key` | switch provider and model, set the API key |
 | `/mode` or `Shift+Tab` | cycle `ask`, `auto-edit`, `yolo`, `plan` |
@@ -817,8 +817,15 @@ An agent that can edit files and run commands should be boring about permissions
   pipe, redirect or `;`.
 - **"Always allow" saves a narrow rule.** Answering `a` to `git commit -m "..."` saves the
   prefix `git commit`, which then covers later `git commit` commands in every session. It
-  never covers a chained or piped command, and commands such as `rm`, `sudo`, `curl` or
+  covers a chain such as `cd web && npm test` only when every part is allowed, never a redirect or
+  `$(...)`, and commands such as `rm`, `sudo`, `curl` or
   `python script.py` cannot become a rule. `/permissions` lists and removes rules.
+- **Your own rules count in every mode.** `/permissions never git push` forbids a command,
+  `/permissions ask npm publish` makes it ask every time, also in `yolo`. Rules work for files
+  (`never file secrets`, `never file *.env`), sites (`never site example.com`) and MCP servers
+  (`never mcp linear`) too, and the desktop app has them under Settings, Agent. A command rule is
+  found inside `a && b`, behind `sudo` and in `bash -c "..."`. A script the agent runs can still
+  do the forbidden thing, so a rule stops a mistake, not a hostile program.
 - **Plan mode changes nothing.** Edits and commands are refused until you approve the plan.
 - **Some things always ask.** Commands that can wipe a disk or a home folder (`rm -rf /`,
   `mkfs`, `dd` to a device, `shutdown`) and edits inside credential folders (`~/.ssh`,

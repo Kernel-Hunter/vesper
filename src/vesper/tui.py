@@ -141,7 +141,7 @@ SLASH = {
     "/memory": "notes Vesper keeps between conversations (/memory forget N removes one)",
     "/hooks": "your commands that run before or after the agent's steps (/hooks approve trusts this project's)",
     "/diagnostics": "type errors from the language server after each edit go back to Vesper (/diagnostics on|off)",
-    "/permissions": "commands and sites that run without asking (/permissions remove N)",
+    "/permissions": "what runs without asking, always asks or is never allowed (/permissions never git push)",
     "/plugin": "Claude Code plugins: /plugin search, /plugin install NAME, /plugin list",
     "/mcp": "MCP servers and their tools (/mcp approve [name], /mcp restart [name])",
     "/think": "how hard reasoning models think: off | low | medium | high",
@@ -1450,19 +1450,35 @@ class App:
         from vesper import permissions as perm
 
         ws = self.workspace
-        rows = [("allow_commands", r, ws.rules) for r in ws.rules] + [("allow_hosts", r, ws.hosts) for r in ws.hosts]
+        rows = [("deny", r, None) for r in perm.guards("deny")] + [("ask", r, None) for r in perm.guards("ask")]
+        rows += [("allow_commands", r, ws.rules) for r in ws.rules] + [("allow_hosts", r, ws.hosts) for r in ws.hosts]
         words = arg.split()
+        effect = {"never": "deny", "deny": "deny", "ask": "ask"}.get(words[0].lower()) if words else None
+        if effect:
+            try:
+                rule = perm.add_guard(effect, arg.strip().split(None, 1)[1] if len(words) > 1 else "")
+            except ValueError as exc:
+                note(f"{exc} For example: /permissions never git push · /permissions never file secrets · "
+                     "/permissions ask npm publish · /permissions never site example.com", WARN)
+            except OSError as exc:
+                note(f"The rule was not saved: {exc}", WARN)
+            else:
+                note(f"Vesper {'never does this' if effect == 'deny' else 'always asks before this'}, in every mode: {rule}")
+            return
         if words and words[0] in ("remove", "rm", "delete"):
             picked = int(words[1]) if len(words) > 1 and words[1].isdigit() else 0
             if not 1 <= picked <= len(rows):
                 note("/permissions remove NUMBER (see /permissions for the numbers)", WARN)
                 return
             key, rule, live = rows[picked - 1]
-            live.remove(rule)
             try:
-                perm.remove_rule(rule, key)
-            except OSError:
-                pass
+                if live is None:
+                    perm.remove_guard(key, rule)
+                else:
+                    live.remove(rule)
+                    perm.remove_rule(rule, key)
+            except OSError as exc:
+                note(f"The settings were not saved: {exc}", WARN)
             note(f"Removed: {rule}")
             return
         t = Table(box=None, padding=(0, 2), show_header=False)
@@ -1470,11 +1486,13 @@ class App:
         t.add_column()
         t.add_column(style=MUTED)
         for n, (key, rule, _) in enumerate(rows, 1):
-            t.add_row(str(n), rule, "command" if key == "allow_commands" else "web site")
+            t.add_row(str(n), rule, {"deny": Text("never", style=ERR), "ask": Text("always asks", style=WARN),
+                                     "allow_commands": "runs without asking", "allow_hosts": "site, no question"}[key])
         if not rows:
             t.add_row("", "No saved rules yet.", "")
-        console.print(Panel(t, title="runs without asking", title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
-        note("Answer `a` to an approval to add a rule · /permissions remove NUMBER deletes one")
+        console.print(Panel(t, title="permissions", title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
+        note("Answer `a` to an approval to allow something for good · /permissions remove NUMBER deletes a rule")
+        note("/permissions never git push · /permissions ask npm publish · also: never file NAME, never site NAME, never mcp SERVER")
         note("Read-only commands never ask: " + ", ".join(perm.SAFE_COMMANDS[:12]) + ", …")
 
     def think(self, arg: str) -> None:

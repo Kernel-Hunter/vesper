@@ -217,6 +217,12 @@
 .input.mono { font-family: var(--mono); font-size: 12.5px; }
 .rule-list { display: flex; flex-direction: column; gap: 4px; }
 .rule-row { display: flex; align-items: center; gap: 10px; padding: 5px 6px 5px 11px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--layer-1); font-size: 12.5px; }
+.rule-effect { flex: none; font-weight: 550; }
+.rule-effect.deny { color: var(--err); }
+.rule-effect.ask { color: var(--warn); }
+.rule-add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.rule-add select { flex: none; width: auto; }
+.rule-add input { flex: 1 1 160px; min-width: 0; }
 .fallback-toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13.5px; }
 .fallback-list { list-style: none; margin: 0; padding: 0; max-height: 340px; overflow-y: auto; }
 .fallback-n { width: 18px; color: var(--text-3); font-variant-numeric: tabular-nums; font-size: 11.5px; text-align: right; }
