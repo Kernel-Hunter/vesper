@@ -221,6 +221,7 @@
 .rule-effect.deny { color: var(--err); }
 .rule-effect.ask { color: var(--warn); }
 .rule-add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.rule-add + div .mcp-error { margin: 0 0 10px; }
 .rule-add select { flex: none; width: auto; }
 .rule-add input { flex: 1 1 160px; min-width: 0; }
 .fallback-toggle { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13.5px; }
