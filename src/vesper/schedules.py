@@ -356,7 +356,7 @@ def _spawn(name: str) -> int | None:
         out.write(f"{dt.datetime.now():%Y-%m-%d %H:%M} start {name}\n")
         out.flush()
         proc = subprocess.Popen(vesper_command() + ["schedule", "run", name], stdin=subprocess.DEVNULL,
-                                stdout=out, stderr=out, start_new_session=os.name != "nt")
+                                stdout=out, stderr=out, start_new_session=os.name != "nt", env=child_env())
     return proc.pid
 
 
@@ -426,7 +426,7 @@ WantedBy=timers.target
 
 
 def _sh(args: list[str]):
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    return subprocess.run(args, env=child_env(), capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
 
 
 def job_installed() -> bool:

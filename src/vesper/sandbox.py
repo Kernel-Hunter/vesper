@@ -97,18 +97,41 @@ def _key_file() -> str:
     return str(providers.USER_ENV.resolve())
 
 
+def _own_folder() -> str:
+    """Vesper's folder (~/.vesper): keys, hooks that run without a question, saved permissions."""
+    from vesper import providers
+
+    return str(providers.HOME.resolve())
+
+
+def _above(path: str) -> list[str]:
+    """The folders above `path`, outermost first. Moving one would move what it holds out of reach of the rules."""
+    return [str(p) for p in reversed(Path(path).parents)][1:]
+
+
+def _inside_own(root: Path) -> str | None:
+    """The project when it lies in Vesper's folder, as the copies of `/git worktree` do."""
+    project = Path(root).resolve()
+    return str(project) if Path(_own_folder()) in project.parents else None
+
+
 def _quote(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def seatbelt_profile(root: Path) -> str:
     folders = " ".join(f"(subpath {_quote(p)})" for p in writable(root))
+    inside = _inside_own(root)
+    fixed = " ".join(f"(literal {_quote(p)})" for p in sorted({_own_folder(), _key_file(), *_above(_own_folder()), *_above(_key_file())}))
     return f"""(version 1)
 (allow default)
 (deny file-write*)
 (allow file-write* {folders}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
   (regex #"^/dev/tty") (regex #"^/dev/fd/") (regex #"^/dev/ptmx$"))
+(deny file-write* (subpath {_quote(_own_folder())}))
+{f"(allow file-write* (subpath {_quote(inside)}))" if inside else ""}
+(deny file-write* {fixed})
 (deny file-read* (literal {_quote(_key_file())}))
 (deny network*)
 (allow network-bind (local ip "*:*"))
@@ -126,8 +149,17 @@ def wrap(command: str, root: Path) -> list[str]:
         return [SEATBELT, "-p", seatbelt_profile(root), "/bin/sh", "-c", command]
     if which == "bubblewrap":
         args = list(BWRAP)
-        for folder in writable(root):
+        folders = writable(root)
+        for folder in folders:
             args += ["--bind", folder, folder]
+        own = _own_folder()
+        if os.path.isdir(own):
+            for folder in _above(own):  # a mount point cannot be moved
+                if any(Path(f) in Path(folder).parents for f in folders):
+                    args += ["--bind", folder, folder]
+            args += ["--ro-bind", own, own]
+            if inside := _inside_own(root):
+                args += ["--bind", inside, inside]
         if os.path.exists(_key_file()):  # after the binds: one of them may hold it
             args += ["--ro-bind", "/dev/null", _key_file()]
         return args + ["--chdir", str(Path(root).resolve()), "/bin/sh", "-c", command]

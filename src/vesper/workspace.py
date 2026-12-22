@@ -36,7 +36,7 @@ from pathlib import Path
 from langchain.tools import tool
 
 from vesper import diagnostics, hooks, permissions
-from vesper.providers import child_env, hide_keys, key_hider
+from vesper.providers import HIDDEN, child_env, hide_keys, key_hider
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".mypy_cache",
@@ -131,6 +131,14 @@ def stops_vesper(command: str) -> bool:
     return any(re.search(rf"\b(kill|taskkill|stop-process)\b[^;&|]*(?<![\w-]){pid}\b", command, re.I) for pid in pids)
 
 
+def _refuse_hidden(new: str, old: str) -> None:
+    """The model sees `[hidden key]` where a file holds one of the user's keys; saving that would lose the key."""
+    if new.count(HIDDEN) > old.count(HIDDEN):
+        raise ToolError(f"{HIDDEN} stands for an API key of the user that is hidden from you, so writing it would "
+                        "destroy or break the key. Change only the other lines with edit_file, or read the key from "
+                        "an environment variable.")
+
+
 @dataclass
 class Workspace:
     root: Path
@@ -211,7 +219,13 @@ class Workspace:
 
         if SECRET_NAMES.match(p.name):
             return True
-        return p in (providers.USER_ENV, providers.USER_ENV.resolve(), Path.home() / ".vesper" / ".env")
+        for own in (providers.USER_ENV, Path.home() / ".vesper" / ".env"):
+            try:
+                if p == own or p.samefile(own):  # any spelling, a link, a second name
+                    return True
+            except OSError:
+                continue
+        return False
 
     @staticmethod
     def _is_credential_path(p: Path) -> bool:
@@ -492,6 +506,7 @@ class Workspace:
             raise ToolError("That file is too large to write in one call.")
         existed = p.exists()
         old = _read_text(p) if existed else None
+        _refuse_hidden(content, old or "")
         if old is not None and _is_crlf(old) and "\r\n" not in content:
             content = content.replace("\n", "\r\n")  # keep the file's line endings
         if old is not None and old == content:
@@ -532,6 +547,7 @@ class Workspace:
             raise ToolError("old_string is empty. Use write_file to replace a whole file.")
         if old_string == new_string:
             raise ToolError("old_string and new_string are the same.")
+        _refuse_hidden(new_string, old_string)
         if old_string not in text and "\\n" in old_string and "\n" not in old_string:
             # Small models sometimes escape the newlines twice: "\\n" arrives as backslash + n.
             old_string, new_string = _unescape(old_string), _unescape(new_string)

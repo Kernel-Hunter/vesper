@@ -44,6 +44,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from vesper.providers import child_env
+
 try:
     import fcntl
 except ImportError:  # Windows
@@ -1356,7 +1358,7 @@ WantedBy=default.target
 def _run(args: list[str]):
     import subprocess
 
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return subprocess.run(args, env=child_env(), capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def service_installed() -> bool:

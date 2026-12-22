@@ -33,6 +33,8 @@ import threading
 import time
 import webbrowser
 
+from vesper.providers import child_env
+
 TITLE = "Vesper"
 READY_PREFIX = "VESPER_READY"
 
@@ -108,7 +110,7 @@ def _app_mode_browser(url: str) -> bool:
 
     for exe in _browser_candidates():
         try:
-            env = {k: v for k, v in os.environ.items() if k != "__COMPAT_LAYER"}  # makes Edge relaunch itself
+            env = {k: v for k, v in child_env().items() if k != "__COMPAT_LAYER"}  # makes Edge relaunch itself
             opened = time.monotonic()
             proc = subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={HOME / 'browser-profile'}",
                                      "--window-size=1240,820"], env=env)
@@ -191,7 +193,7 @@ def adopt_login_path(timeout: float = 5.0) -> None:
         try:
             proc = subprocess.Popen([shell, "-ilc", f"printf '\\n{marker}%s{marker}\\n' \"$PATH\""],
                                     stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
-                                    start_new_session=True)
+                                    start_new_session=True, env=child_env())
         except OSError:
             return
         try:

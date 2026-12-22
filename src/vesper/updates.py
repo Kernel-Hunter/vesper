@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from vesper import __version__, onboarding
+from vesper.providers import child_env
 
 REPO = "Kernel-Hunter/vesper"
 CHECK_EVERY_S = 24 * 60 * 60
@@ -117,7 +118,7 @@ def install_command(tag: str) -> list[str] | None:
         return None
     try:
         tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                               timeout=10, check=True).stdout.strip()
+                               timeout=10, check=True, env=child_env()).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     if not tools or Path(sys.prefix).resolve().parent != Path(tools).resolve():
@@ -173,7 +174,7 @@ def _windows_helper(command: list[str]) -> subprocess.Popen:
     flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
              | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
     _helper = subprocess.Popen(["cmd.exe", "/d", "/c", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+                               stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True, env=child_env())
     return _helper
 
 
@@ -189,7 +190,7 @@ def install(tag: str) -> tuple[bool, str]:
             return False, f"Could not start the update: {exc}"
         return True, (f"Vesper {tag.lstrip('v')} will install in the background as soon as you close Vesper. "
                       f"Wait a minute, then start vesper again. (Log: {_cache().with_name('update.log')})")
-    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False, env=child_env())
     if done.returncode != 0:
         return False, (done.stderr or done.stdout).strip()[-1500:] or "uv failed."
     return True, f"Vesper {tag.lstrip('v')} is installed. Start vesper again to use it."
@@ -210,7 +211,7 @@ def install_after_exit(tag: str) -> bool:
                 return
             log = _cache().with_name("update.log")
             with open(log, "ab") as out:
-                subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+                subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True, env=child_env())
         except OSError:
             pass
 
