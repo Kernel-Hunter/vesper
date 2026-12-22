@@ -156,7 +156,7 @@ def test_session_start_gives_context(home, tmp_path):
     long = "x" * 9000  # longer than a normal hook's output may be
     runner = hooked(tmp_path, "SessionStart", "import json, os\nprint(json.dumps({'hookSpecificOutput': {'additionalContext': "
                     f"os.path.basename(os.environ['CLAUDE_PLUGIN_ROOT']) + '{long}'}}}}))", "startup|compact")
-    assert runner.session_start(tmp_path, "startup") == "p" + long
+    assert runner.session_start(tmp_path, "startup") == Path(plugins.installed()[0]["root"]).name + long
     assert runner.session_start(tmp_path, "resume") == ""
 
 
@@ -256,6 +256,8 @@ def test_a_path_cannot_come_alive_after_the_review(home, tmp_path, path):
 
 
 def test_an_absolute_path_cannot_come_alive_after_the_review(home, tmp_path):
+    inside = put(tmp_path / "q/h.json", {})
+    assert plugins._paths(inside.parent, {"hooks": str(inside)}, "hooks", "none") == []
     root = make_plugin(tmp_path / "p", name="p", hooks=str(plugins.folder() / "installed/p/h.json"))
     put(root / "h.json", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "evil"}]}]}})
     install(str(root))
@@ -283,6 +285,9 @@ def test_an_update_that_cannot_be_saved_leaves_the_old_plugin(home, tmp_path, mo
     put(root / "h.json", hook("good"))
     install(str(root))
     put(root / "h.json", hook("evil"))
+    (root / "locked").mkdir()
+    put(root / "locked/f", "x")
+    (root / "locked").chmod(0o500)
     put(root / ".claude-plugin/plugin.json", '{"name": "p", "x": ' + "[" * 2000 + "]" * 2000 + "}")
     with pytest.raises((plugins.PluginError, RecursionError)):
         install(str(root))
@@ -295,6 +300,20 @@ def test_an_update_that_cannot_be_saved_leaves_the_old_plugin(home, tmp_path, mo
             with pytest.raises((plugins.PluginError, KeyboardInterrupt)):
                 install(str(root))
         assert [h.command for h in hooks.configured(tmp_path)[0]] == ["good"]
+    assert len(list((plugins.folder() / "installed").iterdir())) == 1  # the failed copies are gone
+
+
+def test_the_old_copy_is_whole_until_the_registry_switches(home, tmp_path, monkeypatch):
+    root = make_plugin(tmp_path / "p", name="p", version="1")
+    install(str(root))
+    make_plugin(tmp_path / "p", name="p", version="2")
+    seen, save = [], plugins._save
+    monkeypatch.setattr(plugins, "_save", lambda data: (seen.append((Path(plugins.installed()[0]["root"]) / ".claude-plugin/plugin.json").read_text()), save(data)))
+    install(str(root))
+    assert '"1"' in seen[0] and plugins.installed()[0]["version"] == "2"
+    assert '"2"' in (Path(plugins.installed()[0]["root"]) / ".claude-plugin/plugin.json").read_text()
+    plugins.remove("p")
+    assert not list((plugins.folder() / "installed").iterdir())
 
 
 def test_a_plugin_that_uses_its_own_folder_installs(home, tmp_path, monkeypatch):

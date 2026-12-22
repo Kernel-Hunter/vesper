@@ -4,7 +4,7 @@
     vesper plugin add owner/repo                 another marketplace
     vesper plugin install ./folder               or a git address: one plugin, no marketplace
 
-Everything lives in `~/.vesper/plugins/`: `installed/NAME/` holds a plugin's files as its author wrote
+Everything lives in `~/.vesper/plugins/`: `installed/NAME-xxxxxxxx/` holds a plugin's files as its author wrote
 them, `marketplaces/NAME/` a marketplace's, and `plugins.json` says what is installed and on. The
 loaders (`commands.py`, `hooks.py`, `mcp.py`) read the installed folders next to the user's own files.
 
@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -85,12 +86,16 @@ def _save(data: dict) -> None:
     os.replace(tmp, folder() / "plugins.json")
 
 
+def _place(name: str, info: dict) -> Path:
+    return folder() / "installed" / Path(str(info.get("folder") or name)).name
+
+
 def installed() -> list[dict]:
     """[{"name", "root", "enabled", "manifest", "version", "origin"}], by name."""
     out = []
     for name, info in sorted(_load()["plugins"].items()):
         manifest = info.get("manifest") if isinstance(info.get("manifest"), dict) else {}
-        out.append({"name": name, "root": str(folder() / "installed" / name), "manifest": manifest,
+        out.append({"name": name, "root": str(_place(name, info)), "manifest": manifest,
                     "enabled": info.get("enabled") is not False, "version": str(manifest.get("version") or ""),
                     "origin": str(info.get("origin") or ""), "digest": info.get("digest")})
     return out
@@ -292,6 +297,8 @@ def _copy(src: Path, dst: Path) -> None:
                 and not (p.is_file() and root in p.resolve().parents and ".git" not in p.resolve().relative_to(root).parts)]
 
     shutil.copytree(src, dst, ignore=ignore)
+    for path in (dst, *(p for p in dst.rglob("*") if p.is_dir())):  # so that it can be removed again
+        path.chmod(path.stat().st_mode | 0o700)
 
 
 def _digest(root: Path, manifest: dict) -> str:
@@ -395,40 +402,32 @@ def fetch(spec: str) -> Iterator[Staged]:
 
 def commit(staged: Staged) -> dict:
     """Install a fetched plugin, in place of an older copy. The caller has shown what it runs."""
-    for other in _load()["plugins"]:
-        if other != staged.name and other.lower() == staged.name.lower():
-            raise PluginError(f"{other} is installed, and {staged.name} would use the same folder. Remove {other} first.")
     data = _load()
-    enabled = data["plugins"].get(staged.name, {}).get("enabled") is not False
-    data["plugins"][staged.name] = {"origin": staged.origin, "enabled": enabled, "digest": staged.digest,
-                                    "manifest": staged.manifest}
-    place = folder() / "installed" / staged.name
+    for other in data["plugins"]:
+        if other != staged.name and other.lower() == staged.name.lower():
+            raise PluginError(f"{other} is installed, and {staged.name} is too much like it. Remove {other} first.")
+    before = data["plugins"].get(staged.name)
+    # Every install gets a folder of its own, and the one write of the registry switches to it. Until
+    # then the old copy is untouched, so nothing that fails here can leave new files under an old yes.
+    place = folder() / "installed" / f"{staged.name}-{secrets.token_hex(4)}"
     place.parent.mkdir(parents=True, exist_ok=True)
-    old = place.with_name(f".{staged.name}.old")
-    shutil.rmtree(old, ignore_errors=True)
-    # The files and the registry change together or not at all: new files under the old entry would
-    # run with a yes that was given to something else.
-    moved = False
+    data["plugins"][staged.name] = {"origin": staged.origin, "enabled": (before or {}).get("enabled") is not False,
+                                    "digest": staged.digest, "folder": place.name, "manifest": staged.manifest}
     try:
-        if place.exists():
-            place.rename(old)
-        moved = True
         shutil.move(staged.path, place)
         if _runs({**staged.plugin(), "root": str(place)}) != staged.runs:
             raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
         _save(data)
     except BaseException as exc:
-        if moved:
+        if _load()["plugins"].get(staged.name, {}).get("folder") != place.name:
             shutil.rmtree(place, ignore_errors=True)
-            if old.exists():
-                old.rename(place)
         if isinstance(exc, OSError):
-            raise PluginError(f"Could not replace {staged.name}: {exc}. A running MCP server may hold its files; "
-                              "close Vesper and try again.") from None
+            raise PluginError(f"Could not install {staged.name}: {exc}") from None
         if isinstance(exc, (RecursionError, ValueError, TypeError)):
             raise PluginError(f"The manifest of {staged.name} cannot be saved, so it was not installed.") from None
         raise
-    shutil.rmtree(old, ignore_errors=True)
+    if before is not None:
+        shutil.rmtree(_place(staged.name, before), ignore_errors=True)
     return next(p for p in installed() if p["name"] == staged.name)
 
 
@@ -447,9 +446,9 @@ def set_enabled(name: str, on: bool) -> None:
 def remove(name: str) -> None:
     data = _load()
     _known(name, data)
-    del data["plugins"][name]
+    info = data["plugins"].pop(name)
     _save(data)
-    shutil.rmtree(folder() / "installed" / name, ignore_errors=True)
+    shutil.rmtree(_place(name, info), ignore_errors=True)
 
 
 # ------------------------------------------------------------ marketplaces
