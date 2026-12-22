@@ -514,7 +514,8 @@ and exits with code 3 (0 is done, 1 an error, 2 wrong use):
 vesper --max-turns 30 --max-time 15m --max-cost 0.50 --mode auto-edit "fix the failing test"
 ```
 
-`--max-turns` counts calls of the model. `--max-time` also ends a command that is still running.
+`--max-turns` counts calls of the model. `--max-time` also ends a command that is still running. A model that does not
+answer gets 15 more seconds.
 `--max-cost` uses list prices, so it needs a model whose price is known. The last step can go a
 little over a limit.
 

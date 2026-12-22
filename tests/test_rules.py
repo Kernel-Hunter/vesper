@@ -239,14 +239,15 @@ def test_a_closed_file_is_not_searched_by_name_or_shown_from_git(ws, tmp_path):
     perm.add_guard("deny", "file secrets")
     with pytest.raises(ToolError, match="rule"):
         ws.grep("needle", "secrets/a.txt")
-    for command in ("git show HEAD", "git diff", "git log -p", "git blame secrets/a.txt", "cd x && git show HEAD"):
+    for command in ("git show HEAD", "git diff", "git log -p", "git blame secrets/a.txt", "git stash list -p", "cd x && git show HEAD"):
         assert not perm.is_safe(command), command
-    assert perm.is_safe("git log --oneline") and perm.is_safe("git status")
+    assert perm.is_safe("ls *.py") and perm.is_safe("git stash list") and perm.is_safe("git log --oneline") and perm.is_safe("git status")
 
 
 @pytest.mark.parametrize("command", [
     "git remote -v remove origin", "cd x && git remote -v set-url origin y", 'git log "--output=F" --pretty=format:TEXT', "git log --out\\put=F",
-    "git diff --outp=F", "git log '--output' F", "git branch --show-current -D main",
+    "git diff --outp=F", "git log '--output' F", "git log -1 $@--output=o1", "git log -1 $'--output=o2'", "git log -1 --out{put,}=o3",
+    "git log *", "git diff ?-output=x", "ls $X", "git branch --show-current -D main",
 ])
 def test_commands_that_only_look_read_only_ask(command):
     assert not perm.is_safe(command, windows=False)

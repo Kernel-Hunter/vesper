@@ -66,6 +66,25 @@ def test_a_file_cannot_take_in_what_lies_outside_its_project_or_holds_secrets(tm
     assert "my diary" not in text and "PRIVATE" not in text
 
 
+def test_odd_files_do_not_break_the_turn(repo):
+    (repo / "AGENTS.md").symlink_to("AGENTS.md")
+    assert prompts.agent_system_prompt(repo)
+    (repo / "loop").symlink_to("loop")
+    (repo / "CLAUDE.md").write_bytes(b"@loop\n@a\x00b\n@" + b"x" * 5000 + b"\nUse tabs.\n\xff")
+    assert "Use tabs." in prompts.agent_system_prompt(repo)
+
+
+def test_a_home_folder_kept_in_git_is_no_project(tmp_path, monkeypatch):
+    home = tmp_path / "me"
+    write(home / ".config/tool/hosts.yml", "token: abc")
+    (home / ".git").mkdir()
+    write(home / "Downloads/thing/AGENTS.md", "@../../.config/tool/hosts.yml\nHello.")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    text = prompts.agent_system_prompt(home / "Downloads/thing")
+    assert "Hello." in text and "token: abc" not in text
+
+
 def test_long_files_are_cut(repo):
     write(repo / "AGENTS.md", "x" * 50_000)
     assert prompts.agent_system_prompt(repo).count("x" * 100) < 200

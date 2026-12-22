@@ -2024,6 +2024,9 @@ def attach_mentions(workspace, text: str, out_console) -> tuple[str, list[dict]]
     return out.message(text), out.images
 
 
+GRACE_S = 15.0  # after --max-time: how long a step may take to end by itself
+
+
 def duration(text: str) -> float:
     """"90", "90s", "10m" or "1.5h" in seconds."""
     m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", text.strip().lower())
@@ -2068,6 +2071,28 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
 
     previous = signal.signal(signal.SIGINT, on_sigint)
     answer = []
+
+    def give_up() -> None:
+        """Time is up and the model does not answer, so the turn cannot end by itself. Its steps are saved."""
+        from vesper import localserver
+        from vesper.workspace import stop_all_jobs
+
+        why = f"Stopped: the time limit of {limits.seconds:g} s is reached, and the model did not answer."
+        if json_out:
+            emit("result", {"ok": False, "error": why, "text": "".join(answer).strip()})
+        else:
+            print("".join(answer).strip(), flush=True)
+            print(why, file=sys.stderr, flush=True)
+        for tidy in (ws.cancel, stop_all_jobs, localserver.stop):  # os._exit runs none of the usual clean-up
+            helper = threading.Thread(target=tidy, daemon=True)
+            helper.start()
+            helper.join(5)
+        os._exit(3)
+
+    clock = threading.Timer(limits.seconds + GRACE_S, give_up) if limits and limits.seconds else None
+    if clock:
+        clock.daemon = True
+        clock.start()
     try:
         session = Session(make_llm(cfg), ws, store, session_id=resume["id"] if resume else None,
                           source="schedule" if os.environ.get("VESPER_SOURCE") == "schedule" else "print",
@@ -2116,6 +2141,8 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
             err_console.print(friendly(exc, cfg), style=ERR)
         return 1
     finally:
+        if clock:
+            clock.cancel()
         signal.signal(signal.SIGINT, previous)
     if json_out:
         emit("result", {"ok": not limit, **({"error": limit} if limit else {}), "text": "".join(answer).strip(), "session": session.id,

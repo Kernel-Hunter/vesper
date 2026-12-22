@@ -128,3 +128,30 @@ def test_limits_need_a_question_and_a_price(cli, monkeypatch, capsys):
 
 def test_times_are_read():
     assert [tui.duration(t) for t in ("90", "90s", "10m", "1.5h")] == [90, 90, 600, 5400]
+
+
+def test_a_silent_model_does_not_keep_a_limited_run_open(tmp_path):
+    """The process must end by itself; nobody is there to stop it."""
+    import subprocess
+    import sys
+    code = f"""
+import time
+from vesper import tui
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+class Silent(GenericFakeChatModel):
+    def bind_tools(self, tools, **kw): return self
+    def _generate(self, *a, **k): time.sleep(60)
+tui.GRACE_S = 1
+tui.open_store = lambda: None
+tui.read_piped = lambda has: ""
+tui.load_config = lambda: {{"provider": "ollama", "model": "m"}}
+tui.provider_ready = lambda p: True
+tui.make_llm = lambda cfg: Silent(messages=iter([]), disable_streaming=True)
+tui.make_switcher = lambda cfg: None
+raise SystemExit(tui.main(["-C", {str(tmp_path)!r}, "--json", "--max-time", "1", "go"]))
+"""
+    began = time.monotonic()
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=50)
+    assert done.returncode == 3 and time.monotonic() - began < 30, done.stderr
+    last = json.loads(done.stdout.splitlines()[-1])
+    assert last["type"] == "result" and last["ok"] is False and "time limit" in last["error"]

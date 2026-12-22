@@ -44,7 +44,7 @@ def _allowed(path: Path, top: Path) -> Path | None:
     try:
         path, top = path.resolve(), top.resolve()
         fine = path.is_file() and top in path.parents and not Workspace._is_secret(path)
-    except OSError:
+    except (OSError, ValueError, RuntimeError):  # a link to itself, a name no file can have
         return None
     return path if fine and not permissions.guard("deny", "file", path) else None
 
@@ -63,8 +63,12 @@ def read(folder: Path, top: Path, seen: set[Path] | None = None) -> tuple[str, s
 
 
 def top_of(folder: Path) -> Path:
-    """The repository `folder` belongs to, or `folder` itself."""
+    """The repository `folder` belongs to, or `folder` itself. A home folder kept in git is not a project:
+    what is downloaded into it must not reach the rest."""
+    home = Path.home().resolve()
     for p in (folder, *folder.parents):
+        if p == home or p in home.parents:
+            break
         if (p / ".git").exists():
             return p
     return folder

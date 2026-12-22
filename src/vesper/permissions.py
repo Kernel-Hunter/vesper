@@ -136,10 +136,12 @@ def _every_part(command: str, fine, windows: bool) -> bool:
 def _only_reads(command: str) -> bool:
     if not any(command.split() == safe.split() if safe in EXACT else matches(command, safe) for safe in SAFE_COMMANDS):
         return False
+    if re.search(r"[${]" + (r"|[*?\[]" if command.split()[0] == "git" else ""), command):
+        return False  # the shell makes other words of these: an option, or a file named like one
     if WRITES_A_FILE.search(re.sub(r"[\"'\\]", "", command)):
         return False
     # git shows what is in files, also in ones the user closed
-    shows = re.match(r"git\s+(diff|show|blame)\b|git\s+log\b.*\s[\"']?(-p|-u|-L|-c|-m|--patch|--cc)", command)
+    shows = re.match(r"git\s+(diff|show|blame)\b|git\s+(log|stash)\b.*\s[\"']?(-p|-u|-L|-c|-m|--patch|--cc)", command)
     return not (shows and any(rule.startswith("file ") for rule in guards("deny")))
 
 
