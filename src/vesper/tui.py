@@ -542,9 +542,9 @@ class App:
                     for cmd, desc in SLASH.items():
                         if cmd.startswith(text):
                             yield Completion(cmd, start_position=-len(text), display_meta=desc)
-                    from vesper.commands import find_commands
+                    from vesper.commands import menu
 
-                    for name, c in find_commands(app.workspace.root).items():
+                    for name, c in menu(app.workspace.root).items():
                         if "/" + name not in SLASH and ("/" + name).startswith(text):
                             yield Completion("/" + name, start_position=-len(text), display_meta=c["description"])
                     return
@@ -1509,7 +1509,7 @@ class App:
         if cmd == "/exit":
             return False
         if cmd == "/help":
-            from vesper.commands import find_commands
+            from vesper.commands import menu
 
             listed: set[str] = set()
             console.print()
@@ -1525,7 +1525,7 @@ class App:
                 console.print(Padding(t, (0, 0, 1, 4)))
             rest = [(c, d) for c, d in SLASH.items() if c not in listed]
             custom = [(f"/{n}" + (f" {c['hint']}" if c["hint"] else ""), f"{c['description']} ({c['scope']})")
-                      for n, c in find_commands(self.workspace.root).items() if "/" + n not in SLASH]
+                      for n, c in menu(self.workspace.root).items() if "/" + n not in SLASH]
             if rest or custom:
                 console.print(Text("  More", style=f"bold {TEXT}"))
                 t = Table.grid(padding=(0, 3))

@@ -107,6 +107,12 @@ def find_commands(root: str | Path) -> dict[str, dict]:
     return found
 
 
+def menu(root: str | Path) -> dict[str, dict]:
+    """What the `/` menu offers: the commands, and the skills of installed plugins."""
+    skills = {s["name"]: {**s, "hint": ""} for s in find_skills(root) if s["scope"] == "plugin"}
+    return {**skills, **find_commands(root)}
+
+
 def expand(root: str | Path, line: str, builtin=frozenset()) -> str | None:
     """The prompt a `/name args` line stands for, or None when it is not a custom command."""
     if not line.startswith("/"):

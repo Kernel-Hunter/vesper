@@ -69,6 +69,11 @@ def test_a_skill_runs_by_name(shop, tmp_path):
     assert str(plugins.installed()[0]["root"]) in prompt  # where the skill's other files are
 
 
+def test_the_slash_menu_offers_commands_and_plugin_skills(shop, tmp_path):
+    install()
+    assert set(commands.menu(tmp_path)) == {"demo:greet", "demo:tidy"}
+
+
 def test_plugin_skills_are_listed_but_never_forced_into_a_turn(shop, tmp_path):
     install()
     assert "demo:tidy" in commands.skills_prompt(tmp_path)

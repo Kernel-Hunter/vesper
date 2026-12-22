@@ -515,7 +515,7 @@ def _confirm() -> bool:
         console.print("Not installed: there is nobody to ask here. Add --yes if you trust it.")
         return False
     try:
-        return console.input("Install it? [y/N] ").strip().lower() in ("y", "yes")
+        return console.input("Install it? [y/N] ", markup=False).strip().lower() in ("y", "yes")
     except (EOFError, KeyboardInterrupt):
         return False
 

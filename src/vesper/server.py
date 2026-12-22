@@ -1165,10 +1165,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
 
     @app.get("/api/commands", dependencies=[Depends(auth)])
     def get_commands():
-        from vesper.commands import find_commands, find_skills
+        from vesper.commands import find_skills, menu
 
         root = engine.settings["workspace"] or str(Path.home())
-        return {"commands": [{k: c[k] for k in ("name", "description", "hint", "scope")} for c in find_commands(root).values()],
+        return {"commands": [{k: c[k] for k in ("name", "description", "hint", "scope")} for c in menu(root).values()],
                 "skills": [{k: s[k] for k in ("name", "description", "scope")} for s in find_skills(root)]}
 
     def check_folder(folder) -> Path:
