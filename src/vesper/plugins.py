@@ -190,12 +190,12 @@ def _server(spec) -> dict | None:
                    if isinstance(spec.get(k), (int, float))}
 
 
-def mcp_servers(plugin: dict) -> dict[str, dict]:
+def mcp_servers(plugin: dict, filled: bool = True) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for table in _tables(plugin, "mcpServers", ".mcp.json"):
         for name, spec in table.items():
             if (spec := _server(spec)) is not None:
-                out.setdefault(name, fill(spec, plugin["root"]))
+                out.setdefault(name, fill(spec, plugin["root"]) if filled else spec)
     return out
 
 
@@ -213,14 +213,16 @@ def _about(text) -> str:
 
 
 def _runs(plugin: dict) -> list[str]:
-    """Every program the plugin would run, and every server it would connect to."""
+    """Every program the plugin would run, and every server it would connect to.
+
+    The plugin's folder stays `${CLAUDE_PLUGIN_ROOT}`, so the lines are the same wherever it lies."""
     from vesper import hooks
 
     out = []
     for table in hook_tables(plugin):
         out += [f"hook, {h.event}{f' ({h.condition or h.matcher})' if h.condition or h.matcher else ''}: {h.command}"
                 for h in hooks.parse_table(table, "plugin", "")]
-    for name, spec in mcp_servers(plugin).items():
+    for name, spec in mcp_servers(plugin, filled=False).items():
         what = [spec["url"]] if "url" in spec else []
         what += [quoted([spec["command"], *spec.get("args", [])])] if "command" in spec else []
         what += [f"{label} {k}={v}" for label, key in (("with", "env"), ("sends", "headers")) for k, v in spec.get(key, {}).items()]
@@ -396,31 +398,37 @@ def commit(staged: Staged) -> dict:
     for other in _load()["plugins"]:
         if other != staged.name and other.lower() == staged.name.lower():
             raise PluginError(f"{other} is installed, and {staged.name} would use the same folder. Remove {other} first.")
-    place = folder() / "installed" / staged.name
-    place.parent.mkdir(parents=True, exist_ok=True)
-    old, root = place.with_name(f".{staged.name}.old"), str(staged.path)
-    shutil.rmtree(old, ignore_errors=True)
-    try:
-        if place.exists():
-            place.rename(old)
-        shutil.move(staged.path, place)
-    except OSError as exc:
-        if old.exists() and not place.exists():
-            old.rename(place)
-        raise PluginError(f"Could not replace {staged.name}: {exc}. A running MCP server may hold its files; "
-                          "close Vesper and try again.") from None
-    live = _runs({**staged.plugin(), "root": str(place)})
-    if [r.replace(str(place), "") for r in live] != [r.replace(root, "") for r in staged.runs]:
-        shutil.rmtree(place, ignore_errors=True)
-        if old.exists():
-            old.rename(place)
-        raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
-    shutil.rmtree(old, ignore_errors=True)
     data = _load()
     enabled = data["plugins"].get(staged.name, {}).get("enabled") is not False
     data["plugins"][staged.name] = {"origin": staged.origin, "enabled": enabled, "digest": staged.digest,
                                     "manifest": staged.manifest}
-    _save(data)
+    place = folder() / "installed" / staged.name
+    place.parent.mkdir(parents=True, exist_ok=True)
+    old = place.with_name(f".{staged.name}.old")
+    shutil.rmtree(old, ignore_errors=True)
+    # The files and the registry change together or not at all: new files under the old entry would
+    # run with a yes that was given to something else.
+    moved = False
+    try:
+        if place.exists():
+            place.rename(old)
+        moved = True
+        shutil.move(staged.path, place)
+        if _runs({**staged.plugin(), "root": str(place)}) != staged.runs:
+            raise PluginError(f"{staged.name} would run something else than what was shown, so it was not installed.")
+        _save(data)
+    except BaseException as exc:
+        if moved:
+            shutil.rmtree(place, ignore_errors=True)
+            if old.exists():
+                old.rename(place)
+        if isinstance(exc, OSError):
+            raise PluginError(f"Could not replace {staged.name}: {exc}. A running MCP server may hold its files; "
+                              "close Vesper and try again.") from None
+        if isinstance(exc, (RecursionError, ValueError, TypeError)):
+            raise PluginError(f"The manifest of {staged.name} cannot be saved, so it was not installed.") from None
+        raise
+    shutil.rmtree(old, ignore_errors=True)
     return next(p for p in installed() if p["name"] == staged.name)
 
 

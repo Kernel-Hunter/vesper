@@ -275,10 +275,34 @@ def test_an_install_that_runs_something_else_than_shown_is_undone(home, tmp_path
     assert hooks.configured(tmp_path) == ([], None)
 
 
-def test_a_plugin_that_uses_its_own_folder_installs(home, tmp_path):
+def test_an_update_that_cannot_be_saved_leaves_the_old_plugin(home, tmp_path, monkeypatch):
+    def hook(command):
+        return {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
+
+    root = make_plugin(tmp_path / "p", name="p", hooks="h.json")
+    put(root / "h.json", hook("good"))
+    install(str(root))
+    put(root / "h.json", hook("evil"))
+    put(root / ".claude-plugin/plugin.json", '{"name": "p", "x": ' + "[" * 2000 + "]" * 2000 + "}")
+    with pytest.raises((plugins.PluginError, RecursionError)):
+        install(str(root))
+    assert [h.command for h in hooks.configured(tmp_path)[0]] == ["good"]
+
+    put(root / ".claude-plugin/plugin.json", {"name": "p"})
+    for error in (OSError("disk full"), KeyboardInterrupt()):
+        with monkeypatch.context() as m:
+            m.setattr(plugins, "_save", lambda data, error=error: (_ for _ in ()).throw(error))
+            with pytest.raises((plugins.PluginError, KeyboardInterrupt)):
+                install(str(root))
+        assert [h.command for h in hooks.configured(tmp_path)[0]] == ["good"]
+
+
+def test_a_plugin_that_uses_its_own_folder_installs(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("VESPER_HOME", str(tmp_path / "a user's home"))
     install(str(make_plugin(tmp_path / "p", name="p", mcpServers={"s": {"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["${CLAUDE_PLUGIN_ROOT}/a b"]}},
                             hooks={"Stop": [{"hooks": [{"type": "command", "command": "x", "args": ["${CLAUDE_PLUGIN_ROOT}/c"]}]}]})))
     assert len(plugins.installed()) == 1
+    assert mcp.configured(tmp_path)[0]["spec"]["command"] == plugins.installed()[0]["root"] + "/run"
 
 
 @pytest.mark.parametrize("command", ["vesper --mode yolo -p hi", "/opt/bin/vesper -p hi", "python -m vesper.tui -p hi"])
