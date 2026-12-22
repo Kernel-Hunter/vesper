@@ -19,10 +19,12 @@ VESPER_PORT fixes the port and VESPER_TOKEN fixes the token in --engine and --se
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import secrets
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -178,6 +180,36 @@ def _exit_when_stdin_closes(before_exit=None):
     threading.Thread(target=watch, name="stdin-watch", daemon=True).start()
 
 
+def adopt_login_path(timeout: float = 5.0) -> None:
+    """An app started from Finder or a Linux launcher gets a bare PATH, so commands, MCP servers and
+    Labs would not see Homebrew, npm or pyenv programs. Add the PATH the user's own shell builds."""
+    if sys.platform == "win32":
+        return
+    shell = os.environ.get("SHELL") or ("/bin/zsh" if sys.platform == "darwin" else "/bin/sh")
+    marker = "__VESPER_PATH__"
+    with tempfile.TemporaryFile() as out:  # a file, not a pipe: a child left by a shell profile cannot hold us
+        try:
+            proc = subprocess.Popen([shell, "-ilc", f"printf '\\n{marker}%s{marker}\\n' \"$PATH\""],
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL,
+                                    start_new_session=True)
+        except OSError:
+            return
+        try:
+            proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            return
+        out.seek(0)
+        parts = out.read().decode("utf-8", "replace").split(marker)
+    if len(parts) < 3:
+        return
+    have = os.environ.get("PATH", "")
+    folders = dict.fromkeys(f for f in f"{parts[1]}{os.pathsep}{have}".split(os.pathsep) if os.path.isabs(f))
+    os.environ["PATH"] = os.pathsep.join(folders)
+
+
 def engine_mode() -> int:
     """`--engine`: child process of the Electron shell."""
     token = _token()
@@ -235,6 +267,7 @@ def main():
     if "--smoke" in sys.argv:
         sys.exit(smoke_test())
     if "--engine" in sys.argv:
+        adopt_login_path()
         sys.exit(engine_mode())
     if "--serve" in sys.argv:
         return serve_only()
