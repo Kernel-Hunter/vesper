@@ -163,7 +163,7 @@ SHORTCUTS = [
 ]
 MAX_PIPED_CHARS = 200_000  # text piped into one-shot mode
 STDIN_WAIT_S = 2.0         # how long one-shot mode waits for piped text when it already has a question
-MENTION = re.compile(r"""(?<![\w/])@(?:"([^"]+)"|'([^']+)'|((?:[\w./~\-+]|\\ )+))""")
+MENTION = re.compile(r"""(?<![\w/])@(?:"([^"]+)"|'([^']+)'|((?:[A-Za-z]:(?=[\\/]))?(?:\\ |[\w./~\-+]|\\(?! ))+))""")
 # Windows terminals paste C:\path or "C:\path with spaces"; macOS and Linux paste /path, '/path' or /path\ with\ spaces.
 DROPPED = re.compile(r"""'((?:/|[A-Za-z]:\\)[^']+)'|"((?:/|[A-Za-z]:\\)[^"]+)"|([A-Za-z]:\\[^\s"']+)|((?:~|/)(?:[^\s\\]|\\ )+)""")
 
@@ -491,10 +491,13 @@ class App:
         error_panel(friendly(exc, self.cfg), "/model switches provider or model · /key sets the API key")
 
     # ----- input -----
-    def _complete_path(self, frag: str, only_dirs: bool = False):
+    def _complete_path(self, frag: str, only_dirs: bool = False, quote: bool = False):
         """Entries that complete a path typed so far (relative to the working directory, absolute or ~)."""
         from prompt_toolkit.completion import Completion
 
+        start = len(frag)
+        if os.name == "nt":
+            frag = frag.replace("\\", "/")
         head, _, prefix = frag.rpartition("/")
         head = head + "/" if "/" in frag else ""
         try:
@@ -508,7 +511,8 @@ class App:
                 continue
             if only_dirs and not p.is_dir():
                 continue
-            yield Completion(head + p.name + ("/" if p.is_dir() else ""), start_position=-len(frag))
+            done = head + p.name + ("/" if p.is_dir() else "")
+            yield Completion(f'"{done}"' if quote and " " in done else done, start_position=-start)
             shown += 1
             if shown >= 200:
                 return
@@ -547,9 +551,9 @@ class App:
                 if moving:
                     yield from app._complete_path(moving.group(2), only_dirs=True)
                     return
-                m = re.search(r"@([\w./~\-]*)$", text)
+                m = re.search(r"@((?:[A-Za-z]:)?[\w./~\-\\]*)$", text)
                 if m:
-                    yield from app._complete_path(m.group(1))
+                    yield from app._complete_path(m.group(1), quote=True)
 
         from vesper import keybindings
 
@@ -967,7 +971,7 @@ class App:
         row = (self.store.get_session(self.session.id) if self.store is not None else None) or {
             "id": self.session.id, "title": self.session.title or "", "cwd": str(self.workspace.root),
             "model": self.cfg.get("model", ""), "created_at": None}
-        target = Path(os.path.expanduser(words[0])) if words else self.workspace.root
+        target = Path(os.path.expanduser(" ".join(words).strip().strip("\"'"))) if words else self.workspace.root
         if not target.is_absolute():
             target = self.workspace.root / target
         try:
@@ -1119,7 +1123,7 @@ class App:
         from vesper import schedules
 
         try:
-            words = shlex.split(arg) or ["list"]
+            words = shlex.split(arg.replace("\\", "\\\\") if os.name == "nt" else arg) or ["list"]
         except ValueError as exc:
             console.print(f"  {exc}", style=ERR)
             return
@@ -1256,6 +1260,9 @@ class App:
         words = arg.split()
         if words and words[0] == "approve":
             names = mcp.approve(root, words[1] if len(words) > 1 else None)
+            if not names and len(words) > 1:
+                note(f"No server named {words[1]} is waiting for approval. /mcp lists them.", WARN)
+                return
             if not names:
                 note("Nothing to approve: every server of this folder is approved already.", MUTED)
                 return
@@ -2033,6 +2040,8 @@ def read_piped(have_question: bool) -> str:
     """
     if sys.stdin is None or sys.stdin.isatty():
         return ""
+    if have_question and os.name == "nt" and not _stdin_ready(STDIN_WAIT_S):
+        return ""
     if have_question and os.name == "posix":
         import select
 
@@ -2043,6 +2052,29 @@ def read_piped(have_question: bool) -> str:
         if not ready:
             return ""
     return sys.stdin.read(MAX_PIPED_CHARS + 1).strip()
+
+
+def _stdin_ready(wait: float) -> bool:
+    """Windows: whether an open pipe on stdin has anything (or has closed) within `wait` seconds.
+    A file, or anything that is not a pipe, counts as ready."""
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    try:
+        handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+    except (OSError, ValueError, AttributeError):
+        return True
+    peek = ctypes.windll.kernel32.PeekNamedPipe
+    peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                     ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+    available = wintypes.DWORD()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if not peek(handle, None, 0, None, ctypes.byref(available), None) or available.value:
+            return True
+        time.sleep(0.05)
+    return False
 
 
 def pick_resume(store, ref: str | None, here: Path, interactive: bool) -> dict | None:
@@ -2086,7 +2118,25 @@ def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
+    if sys.stdin is not None and hasattr(sys.stdin, "reconfigure") and not sys.stdin.isatty():
+        try:
+            sys.stdin.reconfigure(encoding="utf-8-sig", errors="replace")
+        except (OSError, ValueError):
+            pass
+    try:
+        return _dispatch(argv)
+    except Exception as exc:  # noqa: BLE001
+        if type(exc).__name__ != "NoConsoleScreenBufferError":
+            raise
+        err_console.print("This window has no Windows console (Git Bash's own window, for example). Use Windows "
+                          "Terminal, PowerShell or cmd, or run: winpty vesper", style=WARN)
+        return 1
 
+
+def _dispatch(argv: list[str]) -> int:
+    if argv and argv[0] == "app" and ("-h" in argv or "--help" in argv):
+        print("usage: vesper app\n\nOpen the Vesper desktop app (or the same interface in your browser).")
+        return 0
     if argv and argv[0] == "app":
         open_app()
         return 0

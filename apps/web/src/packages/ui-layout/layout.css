@@ -164,7 +164,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 
 /* A newer desktop app is out (UpdateCard). Bottom left, clear of the toasts on the right. */
 .update-card {
-  position: fixed; left: 14px; bottom: 14px; z-index: 80; width: min(300px, calc(100vw - 28px));
+  position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(300px, calc(100vw - 28px));
   display: flex; align-items: flex-start; gap: 10px;
   background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow);
@@ -179,7 +179,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 
 /* The one-time GitHub star card (StarPrompt). Bottom left, over the sidebar's empty space like the update card, which it waits for. */
 .star-card {
-  position: fixed; left: 14px; bottom: 14px; z-index: 80; width: min(256px, calc(100vw - 28px)); box-sizing: border-box;
+  position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(256px, calc(100vw - 28px)); box-sizing: border-box;
   display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px 12px;
   background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow);

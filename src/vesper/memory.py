@@ -57,7 +57,7 @@ def file_for(root: Path, scope: str) -> Path:
 
 def notes(path: Path) -> list[str]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
     except OSError:
         return []
     return [line[2:].strip() for line in lines if line.startswith("- ") and line[2:].strip()]

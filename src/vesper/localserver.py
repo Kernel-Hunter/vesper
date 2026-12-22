@@ -28,7 +28,7 @@ _state: dict = {"proc": None, "key": None}
 
 def _commands() -> dict:
     try:
-        saved = json.loads((prov.HOME / "config.json").read_text())
+        saved = json.loads((prov.HOME / "config.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
     servers = saved.get("local_servers") if isinstance(saved, dict) else None
@@ -69,10 +69,13 @@ def use(provider: str | None, model: str | None, notify=None) -> None:
         logs = prov.HOME / "logs"
         logs.mkdir(parents=True, exist_ok=True)
         log_path = logs / f"server-{(model or 'model').replace('/', '_')}.log"
-        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == "nt"
                  else {"start_new_session": True})  # Ctrl+C in the terminal stops an answer, not the server
+        command = os.path.expanduser(command)
+        if os.name == "nt" and os.path.isfile(command):
+            command = f'"{command}"'  # a script in a folder with a space in its name (C:\Users\Jo Smith\...)
         with open(log_path, "ab") as log:
-            proc = subprocess.Popen(os.path.expanduser(command), shell=True, stdout=log, stderr=subprocess.STDOUT,
+            proc = subprocess.Popen(command, shell=True, stdout=log, stderr=subprocess.STDOUT,
                                     stdin=subprocess.DEVNULL, **group)
         _state.update(proc=proc, key=key)
         deadline = time.monotonic() + READY_TIMEOUT

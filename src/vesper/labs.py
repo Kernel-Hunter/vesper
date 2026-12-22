@@ -23,6 +23,7 @@ import os
 import platform
 import shutil
 import subprocess
+import sys
 import tarfile
 import time
 import urllib.request
@@ -76,11 +77,42 @@ def manifest(lab_id: str) -> dict | None:
 
 
 # -------------------------------------------------------------------- status
+def _binary(name: str) -> str:
+    """The program a package puts on PATH. A winget id like "Insecure.Nmap" is not a binary name."""
+    known = {"netcat-traditional": "nc", "exploitdb": "searchsploit", "impacket-scripts": "impacket-ntlmrelayx",
+             "httpie": "http"}
+    if name in known:
+        return known[name]
+    return name.rsplit(".", 1)[-1].lower() if "." in name else name
+
+
+def _refresh_path() -> None:
+    """Windows: a program installed a moment ago is on the registry's PATH but not on this process's.
+    Add what is missing so it is found without restarting Vesper."""
+    if os.name != "nt":
+        return
+    try:
+        import winreg
+
+        found: list[str] = []
+        for root, sub in ((winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+                          (winreg.HKEY_CURRENT_USER, "Environment")):
+            try:
+                with winreg.OpenKey(root, sub) as key:
+                    found += os.path.expandvars(winreg.QueryValueEx(key, "Path")[0]).split(os.pathsep)
+            except OSError:
+                continue
+        have = {os.path.normcase(x.rstrip("\\")) for x in os.environ.get("PATH", "").split(os.pathsep)}
+        extra = [x for x in found if x and os.path.normcase(x.rstrip("\\")) not in have]
+        if extra:
+            os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + os.pathsep.join(extra)
+    except Exception:  # noqa: BLE001 - PATH refresh is a convenience
+        pass
+
+
 def _which(name: str) -> bool:
-    # a winget package id like "Insecure.Nmap" is not a binary name; map the common ones
-    binary = {"Insecure.Nmap": "nmap", "hashcat.hashcat": "hashcat", "netcat-traditional": "nc",
-              "exploitdb": "searchsploit", "impacket-scripts": "impacket-ntlmrelayx"}.get(name, name)
-    return shutil.which(binary) is not None
+    _refresh_path()
+    return shutil.which(_binary(name)) is not None
 
 
 def _docker_image_present(image: str) -> bool:
@@ -96,7 +128,8 @@ def status(lab_id: str) -> dict | None:
     m = manifest(lab_id)
     if m is None:
         return None
-    tools = (m.get("tools", {}).get(os_key()) or {}).get("packages", [])
+    spec = m.get("tools", {}).get(os_key()) or {}
+    tools = [*spec.get("packages", []), *spec.get("python", [])]
     tool_state = {t: _which(t) for t in tools}
     wl = wordlist_dir(lab_id)
     want_wl = [w["name"] for w in m.get("wordlists", [])]
@@ -127,7 +160,10 @@ def _ev(kind: str, message: str, **extra) -> tuple[str, dict]:
 
 def _run(cmd: list[str], timeout: int = 1800) -> tuple[bool, str]:
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # UTF-8 with replacement: winget and docker print characters the Windows code page cannot decode.
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                           stdin=subprocess.DEVNULL,
+                           **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         return r.returncode == 0, (r.stderr or r.stdout or "").strip()
     except FileNotFoundError:
         return False, f"{cmd[0]}: not found"
@@ -160,9 +196,34 @@ def _install_tools(spec: dict):
     yield _ev("step", f"Tools: {done}/{len(spec.get('packages', []))} present")
 
 
+def _install_python_tools(names: list[str]):
+    """Python command-line tools (sqlmap, httpie...) as isolated uv tools, or pip --user without uv."""
+    uv = shutil.which("uv") or next((str(p) for p in (Path.home() / ".local" / "bin" / "uv.exe", Path.home() / ".local" / "bin" / "uv")
+                                      if p.is_file()), None)
+    python = None if getattr(sys, "frozen", False) else sys.executable
+    for pkg in names:
+        if _which(pkg):
+            yield _ev("step", f"{pkg} already installed")
+            continue
+        yield _ev("step", f"Installing {pkg} (Python) …")
+        if uv:
+            ok, err = _run([uv, "tool", "install", pkg], timeout=900)
+        elif python:
+            ok, err = _run([python, "-m", "pip", "install", "--user", pkg], timeout=900)
+        else:
+            ok, err = False, "uv or Python is needed (https://docs.astral.sh/uv/)"
+        if uv and ok:
+            _run([uv, "tool", "update-shell"], timeout=60)
+        if ok or _which(pkg):
+            continue
+        yield _ev("warn", f"{pkg}: could not install ({(err.splitlines() or [''])[-1][:160]})")
+
+
 def _download(url: str) -> bytes:
     req = urllib.request.Request(url, headers={"User-Agent": "vesper-lab"})
-    with urllib.request.urlopen(req, timeout=DL_TIMEOUT) as r:  # noqa: S310 (fixed SecLists https URLs)
+    from vesper.webtools import _tls  # certifi's list: the packaged app has no usable system one
+
+    with urllib.request.urlopen(req, timeout=DL_TIMEOUT, context=_tls()) as r:  # noqa: S310 (fixed SecLists https URLs)
         return r.read()
 
 
@@ -207,6 +268,24 @@ def _install_skill(lab_id: str, skill: str):
     yield _ev("step", f"Skill '{skill}' installed → {dest_dir / 'SKILL.md'}")
 
 
+def _keep_container_running(image: str, container: str):
+    """`docker exec <container> <tool>` only works on a running container; the install one exits when
+    its command ends, so run a long-lived one from the finished image."""
+    ok, state = _run(["docker", "inspect", "-f", "{{.State.Running}}", container], timeout=30)
+    if ok and state.strip() == "true":
+        yield _ev("step", f"Kali container ready: docker exec {container} <tool>")
+        return
+    if ok:  # exists but stopped
+        started, err = _run(["docker", "start", container], timeout=60)
+    else:
+        started, err = _run(["docker", "run", "-d", "--name", container, "--restart", "unless-stopped",
+                             "--add-host", "host.docker.internal:host-gateway", image, "sleep", "infinity"], timeout=120)
+    if started:
+        yield _ev("step", f"Kali container ready: docker exec {container} <tool>")
+    else:
+        yield _ev("warn", f"Could not start the {container} container ({err[:160]})")
+
+
 def _setup_docker(docker: dict):
     """Build the lab's Kali image if Docker is up. Best effort; never required."""
     if shutil.which("docker") is None:
@@ -217,10 +296,11 @@ def _setup_docker(docker: dict):
         yield _ev("warn", "Docker is installed but not running — start it (Docker Desktop, or `colima start` on macOS) and reinstall to set up Kali.")
         return
     built = docker.get("built_image", "vesper-kali")
+    image, container = docker["image"], docker.get("container", "kali")
     if _docker_image_present(built):
         yield _ev("step", f"Kali image {built} already built")
+        yield from _keep_container_running(built, container)
         return
-    image, container = docker["image"], docker.get("container", "kali")
     yield _ev("step", f"Pulling {image} (this is large) …")
     ok, err = _run(["docker", "pull", image], timeout=3600)
     if not ok:
@@ -235,7 +315,8 @@ def _setup_docker(docker: dict):
         yield _ev("warn", f"Kali tool install failed ({err[:160]})")
         return
     _run(["docker", "commit", container, built], timeout=300)
-    yield _ev("step", f"Kali container ready: docker exec {container} <tool>")
+    _run(["docker", "rm", "-f", container], timeout=60)
+    yield from _keep_container_running(built, container)
 
 
 def install(lab_id: str, include_large: bool = True, want_docker: bool = False):
@@ -254,6 +335,8 @@ def install(lab_id: str, include_large: bool = True, want_docker: bool = False):
     if spec:
         yield _ev("phase", "Toolkit")
         yield from _install_tools(spec)
+        if spec.get("python"):
+            yield from _install_python_tools(spec["python"])
     else:
         yield _ev("warn", f"No toolkit defined for this OS ({os_key()}).")
 

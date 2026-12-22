@@ -11,6 +11,9 @@ import json
 import functools
 import os
 import re
+import shutil
+import subprocess
+import time
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -141,7 +144,7 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if provider == "ollama":
         return ollama_context_tokens(), "requested"
     p = PROVIDERS.get(provider or "")
-    if p is not None and p.local and model and (served := _served_window(p.id, model)):
+    if p is not None and (p.local or p.id == "custom") and model and (served := _served_window(p.id, model)):
         return served, "reported"
     name = (model or (p.chat_model if p else "")).lower()
     if provider == "openai":
@@ -163,15 +166,21 @@ _SERVED: dict[tuple[str, str], int] = {}
 
 
 def _served_window(provider: str, model: str) -> int | None:
-    """The window a local server says it runs `model` with (Colibri and LM Studio list it in /models)."""
+    """The window a local server says it runs `model` with (Colibri, LM Studio and llama.cpp report it in
+    /models). It is remembered, so a chat opened while the server is off still shows the right size."""
     if (provider, model) not in _SERVED:
+        store, key = _cache_dir() / "windows.json", f"{provider}/{model}"
+        saved = _read_json(store)
+        saved = saved if isinstance(saved, dict) else {}
         try:
             found = next((m["context"] for m in _fetch_models(PROVIDERS[provider], 2) if m["id"] == model), None)
-        except Exception:  # noqa: BLE001 - not running: assume, and ask again next time
-            return None
+        except Exception:  # noqa: BLE001 - not running: use what it said last time, and ask again next time
+            found = None
         if not found:
-            return None
+            return saved.get(key) if isinstance(saved.get(key), int) else None
         _SERVED[(provider, model)] = found
+        if saved.get(key) != found:
+            _write_json(store, {**saved, key: found})
     return _SERVED[(provider, model)]
 
 
@@ -205,6 +214,67 @@ def _base_url(provider: Provider) -> str | None:
     if provider.id == "ollama":
         return os.getenv("OLLAMA_BASE_URL", provider.base_url)
     return provider.base_url
+
+
+def ollama_up(timeout: float = 0.6) -> bool:
+    """True when the Ollama server answers (at OLLAMA_BASE_URL, else localhost:11434)."""
+    import urllib.request
+
+    base = (_base_url(PROVIDERS["ollama"]) or "").rstrip("/").removesuffix("/v1")
+    try:
+        with urllib.request.urlopen(base + "/api/tags", timeout=timeout):  # noqa: S310 - the user's own server
+            return True
+    except Exception:  # noqa: BLE001 - down, or not Ollama
+        return False
+
+
+def ollama_binary() -> str | None:
+    """The ollama program: on PATH, or where its installer puts it (the Windows app is not on PATH
+    until a new terminal is opened)."""
+    found = shutil.which("ollama")
+    if found:
+        return found
+    local = os.getenv("LOCALAPPDATA", "")
+    for path in (Path(local) / "Programs" / "Ollama" / "ollama.exe" if local else None,
+                 Path(os.getenv("ProgramFiles", "")) / "Ollama" / "ollama.exe",
+                 Path("/Applications/Ollama.app/Contents/Resources/ollama"),
+                 Path("/usr/local/bin/ollama"), Path("/usr/bin/ollama")):
+        if path is not None and path.is_file():
+            return str(path)
+    return None
+
+
+_OLLAMA_TRIED = 0.0
+
+
+def start_ollama(wait: float = 25) -> bool:
+    """Start `ollama serve` in the background when it is installed but not running (on Windows the
+    server stops whenever the tray app is closed). Returns whether the server answers."""
+    global _OLLAMA_TRIED
+    if ollama_up():
+        return True
+    if os.getenv("VESPER_NO_OLLAMA_START"):
+        return False
+    base = _base_url(PROVIDERS["ollama"]) or ""
+    if not re.match(r"^https?://(localhost|127\.0\.0\.1|\[::1\])(:|/|$)", base):
+        return False  # a server on another machine is not ours to start
+    exe = ollama_binary()
+    if exe is None or time.monotonic() - _OLLAMA_TRIED < 60:
+        return False
+    _OLLAMA_TRIED = time.monotonic()
+    group = ({"creationflags": getattr(subprocess, "DETACHED_PROCESS", 8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+              | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {"start_new_session": True})
+    try:
+        subprocess.Popen([exe, "serve"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         close_fds=True, **group)
+    except OSError:
+        return False
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if ollama_up(1):
+            return True
+        time.sleep(0.5)
+    return False
 
 
 FAKE_ANSWER = "Hello from the Vesper demo model."
@@ -288,6 +358,7 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
     if p.id == "ollama":
         from langchain_ollama import ChatOllama
 
+        start_ollama()  # installed but not running (the Windows tray app was closed): start it
         # The native API, not the OpenAI-compatible one: only it accepts a context size.
         base = (_base_url(p) or "").rstrip("/").removesuffix("/v1")
         # A wedged Ollama server never answers: give up after 5 minutes without a byte. A small model
@@ -470,7 +541,7 @@ def _from_generic(item: dict) -> dict | None:
     caps = item.get("capabilities") if isinstance(item.get("capabilities"), dict) else {}
     if caps.get("completion_chat") is False:  # Mistral marks models that cannot chat
         return None
-    context = item.get("context_window") or item.get("context_length") or item.get("max_context_length")
+    context = item.get("context_window") or item.get("context_length") or item.get("max_context_length") or (item.get("meta") or {}).get("n_ctx")  # llama.cpp
     tools = caps.get("function_calling") if "function_calling" in caps else None
     return {"id": model_id, "name": item.get("display_name") or "", "context": context if isinstance(context, int) else None,
             "tools": tools, "input": None, "output": None, "free": None, "price_source": None}
@@ -645,10 +716,13 @@ def model_catalog(provider: str, timeout: float = CATALOG_TIMEOUT) -> dict:
     except Exception as exc:
         error = _friendly_fetch_error(p, exc, timeout)
         saved = _read_json(cache)
-        if isinstance(saved, dict) and saved.get("fingerprint") == _fingerprint(p) and saved.get("models"):
+        # A local server that is down has no models to offer: an old list would show models that may be gone.
+        if not p.local and isinstance(saved, dict) and saved.get("fingerprint") == _fingerprint(p) and saved.get("models"):
             return {"models": saved["models"], "live": False, "error": error, "fetched_at": saved.get("at")}
         return without_list(error)
     if not models:
+        if p.id == "ollama":
+            return without_list("Ollama has no models installed yet. Get one with: ollama pull qwen2.5:7b-instruct")
         return without_list(f"{p.label} sent an empty model list.")
     _add_list_prices(p, models, timeout)
     _mark_free_tier(p, models)

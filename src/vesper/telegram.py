@@ -124,14 +124,14 @@ def units(text: str) -> int:
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=2))
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
 
 
 def _read_json(path: Path) -> dict:
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -172,7 +172,7 @@ def _file_lock(name: str):
     """An exclusive lock between Vesper processes (the background bot and the terminal both write)."""
     path = home() / f"{name}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a") as f:
+    with open(path, "a", encoding="utf-8") as f:
         _lock(f)
         try:
             yield
@@ -344,7 +344,7 @@ class PollerLock:
     def acquire(self) -> None:
         path = home() / "poller.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
-        f = open(path, "a+")
+        f = open(path, "a+", encoding="utf-8")
         if not _try_lock(f):
             f.close()
             raise AlreadyRunning(lock_holder())
@@ -366,7 +366,7 @@ def lock_holder() -> int | None:
     path = home() / "poller.lock"
     if not path.exists():
         return None
-    with open(path, "a+") as f:
+    with open(path, "a+", encoding="utf-8") as f:
         if not _try_lock(f):
             f.seek(0)
             text = f.read().strip()
@@ -1356,7 +1356,7 @@ WantedBy=default.target
 def _run(args: list[str]):
     import subprocess
 
-    return subprocess.run(args, capture_output=True, text=True)
+    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
 
 def service_installed() -> bool:
@@ -1411,13 +1411,13 @@ def start_service(folder: Path) -> str | None:
         _run(["launchctl", "bootout", f"gui/{os.getuid()}", str(plist_path())])
         wait_until_free(15)
         plist_path().parent.mkdir(parents=True, exist_ok=True)
-        plist_path().write_text(plist_text(args, log))
+        plist_path().write_text(plist_text(args, log), encoding="utf-8")
         done = _run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist_path())])
         if done.returncode != 0:
             return f"macOS did not start it: {done.stderr.strip() or done.returncode}"
     elif sys.platform.startswith("linux") and shutil.which("systemctl"):
         unit_path().parent.mkdir(parents=True, exist_ok=True)
-        unit_path().write_text(unit_text(args, log))
+        unit_path().write_text(unit_text(args, log), encoding="utf-8")
         _run(["systemctl", "--user", "daemon-reload"])
         done = _run(["systemctl", "--user", "enable", "--now", UNIT])
         if done.returncode != 0:
@@ -1615,6 +1615,7 @@ def command(argv: list[str]) -> int:
         prog="vesper telegram", description="Use Vesper from Telegram.",
         epilog="Inside Vesper, /telegram does the same: /telegram setup, on, off, watch, approve CODE.")
     ap.add_argument("action", nargs="?", default="", choices=["", "setup", "on", "off", "status", "watch", "run", "approve"],
+                    metavar="{setup,on,off,status,watch,run,approve}",
                     help="setup (connect and pair), on / off (background service), status, "
                          "watch (follow what it does), run (in this window)")
     ap.add_argument("code", nargs="?", help="the pairing code, for approve")

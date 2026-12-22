@@ -15,11 +15,16 @@ Public API: `machine()`, `catalog()`, `compat()`, `installed_ids()`, `install(id
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import platform
+import queue
 import shutil
 import subprocess
+import threading
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -156,6 +161,98 @@ def best_fit(models: list[dict]) -> str | None:
     return None
 
 
+# ------------------------------------------------------------------ where models go
+def _free_gb(path: Path) -> float:
+    probe = Path(path)
+    while not probe.exists() and probe.parent != probe:
+        probe = probe.parent
+    try:
+        return shutil.disk_usage(probe).free / 1024**3
+    except OSError:
+        return 0.0
+
+
+def _fixed_drives() -> list[Path]:
+    """The local hard disks (Windows drive letters); empty elsewhere."""
+    if not _win():
+        return []
+    import ctypes
+    mask = ctypes.windll.kernel32.GetLogicalDrives()
+    out = []
+    for i in range(26):
+        root = f"{chr(65 + i)}:\\"
+        if mask & (1 << i) and ctypes.windll.kernel32.GetDriveTypeW(root) == 3:  # DRIVE_FIXED
+            out.append(Path(root))
+    return out
+
+
+def configured_models_dir() -> Path | None:
+    """A folder the user chose: VESPER_MODELS_DIR, or `models_dir` in config.json."""
+    from vesper import onboarding
+    chosen = os.getenv("VESPER_MODELS_DIR") or onboarding.load_config().get("models_dir")
+    return Path(os.path.expanduser(str(chosen))) if chosen else None
+
+
+_KINDS: dict[str, str] = {}
+
+
+def drive_kind(path: Path) -> str:
+    """"ssd", "hdd" or "unknown" for the disk holding `path` (Windows only). A model reads its experts
+    from disk for every prompt, so on a spinning disk (about 30 MB/s) it takes minutes to answer."""
+    if not _win():
+        return "unknown"
+    letter = (os.path.splitdrive(str(path))[0] or "")[:1].upper()
+    if not letter:
+        return "unknown"
+    if not _KINDS:
+        try:
+            script = ("Get-Partition | Where-Object DriveLetter | ForEach-Object { $d = Get-PhysicalDisk | "
+                      "Where-Object DeviceId -eq $_.DiskNumber; \"$($_.DriveLetter)=$($d.MediaType)\" }")
+            out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                                 text=True, encoding="utf-8", errors="replace", timeout=30, stdin=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+            for line in out.splitlines():
+                key, _, media = line.strip().partition("=")
+                if len(key) == 1:
+                    _KINDS[key.upper()] = {"SSD": "ssd", "HDD": "hdd"}.get(media.strip().upper(), "unknown")
+        except (OSError, subprocess.SubprocessError):
+            pass
+        _KINDS.setdefault("?", "unknown")
+    return _KINDS.get(letter, "unknown")
+
+
+def models_dir(need_gb: float = 0) -> Path:
+    """Where a model of about `need_gb` goes: the folder the user chose, else ~/colibri-models, else
+    (on Windows, where C: is often nearly full) another disk with room. Solid-state disks come first:
+    a model on a hard drive is far too slow to use."""
+    chosen = configured_models_dir()
+    if chosen is not None:
+        return chosen
+    if not need_gb:
+        return MODELS_DIR
+    rank = {"ssd": 0, "unknown": 1, "hdd": 2}
+    options = [(MODELS_DIR, MODELS_DIR)] + [(d / "colibri-models", d) for d in _fixed_drives()]
+    fits = [(rank[drive_kind(drive)], -(_free_gb(drive)), i, folder) for i, (folder, drive) in enumerate(options)
+            if _free_gb(folder) >= need_gb]
+    if not fits:
+        return MODELS_DIR
+    # the home folder's disk keeps the lead among disks of the same kind
+    best = min(fits, key=lambda f: (f[0], 0 if f[3] == MODELS_DIR else 1, f[1], f[2]))[3]
+    if best != MODELS_DIR:
+        from vesper import onboarding
+        onboarding.save_config({"models_dir": str(best)})  # later models and the installed check use it too
+    return best
+
+
+def _model_dirs() -> list[Path]:
+    """Every folder a model might be in."""
+    out = [MODELS_DIR]
+    chosen = configured_models_dir()
+    if chosen is not None and chosen not in out:
+        out.append(chosen)
+    return out
+
+
 # ------------------------------------------------------------------ installed
 def _config_path() -> Path:
     from vesper.providers import HOME  # the one place that resolves VESPER_HOME; onboarding/localserver use it too
@@ -164,7 +261,7 @@ def _config_path() -> Path:
 
 def _local_servers() -> dict:
     try:
-        cfg = json.loads(_config_path().read_text())
+        cfg = json.loads(_config_path().read_text(encoding="utf-8-sig"))
         servers = cfg.get("local_servers")
         return servers if isinstance(servers, dict) else {}
     except (OSError, ValueError):
@@ -174,7 +271,8 @@ def _local_servers() -> dict:
 def installed_ids() -> set[str]:
     out = {k.split("/", 1)[1] for k in _local_servers() if k.startswith("colibri/")}
     for m in CATALOG:  # also count a model whose file is already on disk
-        if (MODELS_DIR / m["id"] / m["file"]).is_file():
+        if any((d / m["id"] / m["file"]).is_file() and not (d / m["id"] / m["file"]).with_name(m["file"] + ".part").exists()
+               for d in _model_dirs()):
             out.add(m["id"])
     return out
 
@@ -194,22 +292,49 @@ def _ev(kind: str, message: str, **extra) -> tuple[str, dict]:
 
 
 def _download(url: str, dest: Path, on_progress) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "vesper"})
+    """Download `url` to `dest`, resuming a partial file and retrying when the connection drops
+    (a 20 GB model on a home connection will drop at least once)."""
+    from vesper.webtools import _tls  # certifi's list: the packaged app has no usable system one
+
     tmp = dest.with_suffix(dest.suffix + ".part")
-    with urllib.request.urlopen(req, timeout=60) as r:  # noqa: S310 (fixed huggingface https URL)
-        total = int(r.headers.get("Content-Length") or 0)
-        done = 0
-        pct = -1
-        with open(tmp, "wb") as f:
-            while chunk := r.read(1 << 20):
-                f.write(chunk)
-                done += len(chunk)
-                if total:
-                    now = done * 100 // total
-                    if now != pct and now % 5 == 0:
-                        pct = now
-                        on_progress(f"Downloading… {now}% ({done // 1024**2} of {total // 1024**2} MB)")
-    tmp.replace(dest)
+    headers = {"User-Agent": "vesper"}
+    token = os.getenv("HF_TOKEN") or os.getenv("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    last = None
+    for attempt in range(1, 13):
+        have = tmp.stat().st_size if tmp.is_file() else 0
+        req = urllib.request.Request(url, headers={**headers, **({"Range": f"bytes={have}-"} if have else {})})
+        try:
+            with urllib.request.urlopen(req, timeout=60, context=_tls()) as r:  # noqa: S310 (fixed huggingface https URL)
+                resumed = have > 0 and r.status == 206
+                if have and not resumed:
+                    have = 0  # the server sent the whole file again
+                total = have + int(r.headers.get("Content-Length") or 0)
+                done, pct = have, -1
+                with open(tmp, "ab" if resumed else "wb") as f:
+                    while chunk := r.read(1 << 20):
+                        f.write(chunk)
+                        done += len(chunk)
+                        if total and done * 100 // total != pct:
+                            pct = done * 100 // total
+                            on_progress(f"Downloading… {pct}% ({done // 1024**2} of {total // 1024**2} MB)")
+                if total and done < total:
+                    raise http.client.IncompleteRead(b"")
+            tmp.replace(dest)
+            return
+        except urllib.error.HTTPError as exc:
+            if exc.code == 416 and have:  # asked for bytes past the end: the file is already whole
+                tmp.replace(dest)
+                return
+            if exc.code in (401, 403, 404):
+                raise OSError(f"Hugging Face answered {exc.code} for {url}") from exc
+            last = exc
+        except (OSError, http.client.HTTPException) as exc:
+            last = exc
+        on_progress(f"Connection lost ({str(last)[:80]}); resuming in a moment ({attempt} of 12)…")
+        time.sleep(min(30, 2 * attempt))
+    raise OSError(f"The download kept failing: {last}")
 
 
 def _register(model: dict, script: Path) -> None:
@@ -233,7 +358,7 @@ def _clone_colibri():
     ENGINE_DIR.parent.mkdir(parents=True, exist_ok=True)
     try:
         r = subprocess.run([git, "clone", "--depth", "1", COLIBRI_REPO, str(ENGINE_DIR)],
-                           capture_output=True, text=True, timeout=1800)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
     except (OSError, subprocess.SubprocessError) as exc:
         yield _ev("error", f"git clone failed: {str(exc)[:160]}")
         return
@@ -285,24 +410,69 @@ def _serve_argv(model: dict, cfg: dict) -> list[str]:
     return [launcher, *args]
 
 
-def _write_start_script(model: dict, argv: list[str], env: dict) -> Path:
+def _write_start_script(model: dict, argv: list[str], env: dict, base: Path | None = None) -> Path:
     """Write the per-model start script localserver runs (shell=True). .cmd on Windows, .sh elsewhere."""
     import shlex
 
+    base = base or MODELS_DIR
+    base.mkdir(parents=True, exist_ok=True)
     mid = model["id"]
     note = f'Start {model["name"]} on Colibri. Then: vesper --model colibri/{mid}'
     if _win():
-        lines = ["@echo off", f"rem {note}"] + [f'set "{k}={v}"' for k, v in env.items()]
-        lines.append(subprocess.list2cmdline(argv))
-        script = MODELS_DIR / f"start-{mid}.cmd"
+        lines = ["@echo off", "chcp 65001 >nul", f"rem {note}"] + [f'set "{k}={v}"' for k, v in env.items()]
+        launcher = argv[0]
+        # A .cmd launcher must be `call`ed, or this script ends where the launcher does and cmd asks "Terminate batch job?"
+        lines.append(("call " if launcher.lower().endswith((".cmd", ".bat")) else "") + subprocess.list2cmdline(argv))
+        script = base / f"start-{mid}.cmd"
         script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
         return script
     exports = [f"export {k}={shlex.quote(str(v))}" for k, v in env.items()]
-    script = MODELS_DIR / f"start-{mid}.sh"
+    script = base / f"start-{mid}.sh"
     script.write_text("\n".join(["#!/bin/sh", f"# {note}", *exports, "exec " + shlex.join(argv)]) + "\n",
                       encoding="utf-8")
     script.chmod(0o755)
     return script
+
+
+def _stream(cmd: list[str], timeout: int, env: dict | None = None):
+    """Run `cmd`, yielding ("progress", ...) events with its latest output line (at most one every
+    two seconds). Returns (exit code or None after a timeout, last lines of output)."""
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, encoding="utf-8", errors="replace", env=env,
+                                **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if _win() else {}))
+    except OSError as exc:
+        return 127, str(exc)
+    lines: queue.Queue = queue.Queue()
+
+    def pump() -> None:
+        for line in proc.stdout:
+            lines.put(line.rstrip())
+        lines.put(None)
+
+    threading.Thread(target=pump, daemon=True).start()
+    tail: list[str] = []
+    deadline = time.monotonic() + timeout
+    last_shown = 0.0
+    while True:
+        try:
+            line = lines.get(timeout=1)
+        except queue.Empty:
+            if time.monotonic() > deadline:
+                if _win():
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, check=False)
+                else:
+                    proc.kill()
+                return None, "\n".join(tail)
+            continue
+        if line is None:
+            break
+        if line.strip():
+            tail = (tail + [line])[-15:]
+            if time.monotonic() - last_shown > 2:
+                last_shown = time.monotonic()
+                yield _ev("progress", line.strip()[:160])
+    return proc.wait(), "\n".join(tail)
 
 
 def install(model_id: str):
@@ -331,23 +501,50 @@ def install(model_id: str):
             yield _ev("error", "Colibri was downloaded but the coli launcher was not found.")
             return
 
-    folder = MODELS_DIR / model_id
-    folder.mkdir(parents=True, exist_ok=True)
+    base = models_dir(model["download_gb"] + 4)
+    folder = base / model_id
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        yield _ev("error", f"Cannot create {folder}: {exc.strerror or exc}")
+        return
     gguf = folder / model["file"]
+    part = gguf.with_name(gguf.name + ".part")
+    have_gb = (part.stat().st_size if part.is_file() else 0) / 1024**3
+    if not (gguf.is_file() and gguf.stat().st_size > 0) and _free_gb(folder) + have_gb < model["download_gb"] + 3:
+        yield _ev("error", f"Not enough disk space in {folder.anchor or folder}: this model needs about "
+                           f"{model['download_gb'] + 3} GB free and {_free_gb(folder):.0f} GB is free. Free some space, or set "
+                           "VESPER_MODELS_DIR to a folder on a bigger disk.")
+        return
+    yield _ev("step", f"Model folder: {folder}")
+    if drive_kind(folder) == "hdd":
+        yield _ev("warn", f"{folder.anchor} is a hard drive: this model will answer very slowly from it. "
+                          "Use a solid-state disk (set VESPER_MODELS_DIR to a folder on one).")
 
     if gguf.is_file() and gguf.stat().st_size > 0:
         yield _ev("step", "GGUF already downloaded")
     else:
         url = f"{HF}/{model['repo']}/resolve/main/{model['file']}"
-        yield _ev("phase", f"Downloading {model['download_gb']} GB — this takes a while")
-        msgs: list[str] = []
-        try:
-            _download(url, gguf, lambda m: msgs.append(m))
-        except Exception as exc:  # noqa: BLE001
-            yield _ev("error", f"Download failed: {str(exc)[:160]}")
-            return
-        for m in msgs[-1:]:
-            yield _ev("step", m)
+        yield _ev("phase", f"Downloading {model['download_gb']} GB — this takes a while (it resumes if interrupted)")
+        updates: queue.Queue = queue.Queue()
+
+        def work() -> None:
+            try:
+                _download(url, gguf, lambda m: updates.put(("progress", m)))
+                updates.put(("done", None))
+            except Exception as exc:  # noqa: BLE001
+                updates.put(("error", exc))
+
+        threading.Thread(target=work, daemon=True).start()
+        while True:
+            kind, value = updates.get()
+            if kind == "progress":
+                yield _ev("progress", value)
+            elif kind == "error":
+                yield _ev("error", f"Download failed: {str(value)[:200]}")
+                return
+            else:
+                break
         yield _ev("step", "Download complete")
 
     yield _ev("phase", "Converting for Colibri (coli import)")
@@ -355,14 +552,9 @@ def install(model_id: str):
     if converted.is_file():
         yield _ev("step", "Already converted")
     else:
-        try:
-            r = subprocess.run([coli, "import", str(gguf), "--out", str(folder), "--mode", "link", "--auto-tier"],
-                               capture_output=True, text=True, timeout=3600)
-            if r.returncode != 0 and not converted.is_file():
-                yield _ev("error", f"coli import failed: {(r.stderr or r.stdout or '').strip()[:200]}")
-                return
-        except (OSError, subprocess.SubprocessError) as exc:
-            yield _ev("error", f"coli import failed: {str(exc)[:160]}")
+        code, tail = yield from _stream([coli, "import", str(gguf), "--out", str(folder), "--mode", "link", "--auto-tier"], 3600)
+        if code != 0 and not converted.is_file():
+            yield _ev("error", "coli import timed out." if code is None else f"coli import failed: {tail[-300:]}")
             return
         yield _ev("step", "Converted")
 
@@ -371,18 +563,15 @@ def install(model_id: str):
     # Our own COLI_SETUP_HOME: the user's `coli start` choice stays theirs, and a prebuilt engine
     # fetched for one model is shared by the next.
     setup_env = {"COLI_SETUP_HOME": str(SETUP_HOME)}
-    try:
-        r = subprocess.run([coli, "setup", "--model-dir", str(folder), "--backend", "auto",
-                            "--host", "127.0.0.1", "--port", "8000", "--no-start", "--no-browser", "--yes"],
-                           capture_output=True, text=True, timeout=5400, env={**os.environ, **setup_env})
-        if r.returncode != 0:
-            yield _ev("error", f"Engine setup failed: {(r.stderr or r.stdout or '').strip()[-300:]}")
-            return
-    except subprocess.TimeoutExpired:
+    code, tail = yield from _stream(
+        [coli, "setup", "--model-dir", str(folder), "--backend", "auto",
+         "--host", "127.0.0.1", "--port", "8000", "--no-start", "--no-browser", "--yes"],
+        5400, env={**os.environ, **setup_env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"})
+    if code is None:
         yield _ev("error", "Engine setup timed out (90 min). Build it by hand: see github.com/JustVugg/colibri.")
         return
-    except (OSError, subprocess.SubprocessError) as exc:
-        yield _ev("error", f"Engine setup failed: {str(exc)[:160]}")
+    if code != 0:
+        yield _ev("error", f"Engine setup failed: {tail[-300:]}")
         return
     cfg = _setup_config(folder)
     if cfg is None:
@@ -391,7 +580,7 @@ def install(model_id: str):
     yield _ev("step", f"Engine ready ({cfg.get('backend') or 'cpu'}, {cfg.get('engine_source') or 'local'})")
 
     env = {**{str(k): str(v) for k, v in (cfg.get("env") or {}).items()}, **setup_env}
-    script = _write_start_script(model, _serve_argv(model, cfg), env)
+    script = _write_start_script(model, _serve_argv(model, cfg), env, base)
     _register(model, script)
     yield _ev("done", f"{model['name']} is installed. Pick colibri/{model_id} in the model picker to use it.",
               model_id=model_id)
@@ -426,7 +615,8 @@ def install_engine():
         yield _ev("error", "Downloaded, but the coli launcher was not found. Install by hand: github.com/JustVugg/colibri.")
         return
     try:  # the launcher is a Python 3.10+ script; confirm it runs before we call it an install
-        ok = subprocess.run([coli, "--version"], capture_output=True, text=True, timeout=120).returncode == 0
+        ok = subprocess.run([coli, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                            timeout=120).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
     if not ok:
@@ -441,6 +631,9 @@ def command(argv: list[str]) -> int:
 
     args = list(argv)
     sub = args[0] if args else "list"
+    if sub in ("-h", "--help", "help"):
+        console.print("Usage: vesper model list | install <id> | engine")
+        return 0
 
     if sub in ("list", "ls"):
         mach = machine()

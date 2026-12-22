@@ -108,7 +108,7 @@ def _parse(path: Path, scope: str) -> tuple[list[Hook], str]:
         if hit and hit[0] == mtime:
             return hit[1], hit[2]
     try:
-        text = path.read_text(encoding="utf-8")
+        text = path.read_text(encoding="utf-8-sig")
         data = json.loads(text)
     except (OSError, ValueError):
         return [], ""
@@ -182,7 +182,8 @@ def matches(matcher: str, tool: str) -> bool:
 def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     """Run one hook. (exit code, stdout, stderr); the code is None if it could not finish."""
     posix = os.name == "posix"
-    env = {**os.environ, "VESPER_PROJECT_DIR": str(cwd), "CLAUDE_PROJECT_DIR": str(cwd)}
+    env = {**os.environ, "VESPER_PROJECT_DIR": str(cwd), "CLAUDE_PROJECT_DIR": str(cwd),
+           "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     try:
         proc = subprocess.Popen(hook.command, shell=True, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env, start_new_session=posix,
@@ -209,7 +210,9 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
         return None, "", f"failed: {exc}"
 
     def text(b: bytes) -> str:
-        s = (b or b"").decode("utf-8", errors="replace").strip()
+        from vesper.workspace import decode_output
+
+        s = decode_output(b or b"").strip()
         return s if len(s) <= MAX_OUTPUT else s[:MAX_OUTPUT] + "\n... (cut)"
 
     return proc.returncode, text(out), text(err)

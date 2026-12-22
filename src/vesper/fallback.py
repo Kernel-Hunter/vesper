@@ -49,7 +49,8 @@ _AUTH = re.compile(r"invalid[_ ]api[_ ]key|incorrect api key|unauthori[sz]ed|aut
                    r"api key not valid|no auth credentials", re.I)
 _GONE = re.compile(r"model[^.]{0,80}(not found|does not exist|decommissioned|deprecated|no longer available|"
                    r"not available)|no endpoints found|unknown model", re.I)
-_CONTEXT = re.compile(r"context[_ ]length|maximum context|too many tokens in|prompt is too long|reduce the length", re.I)
+_CONTEXT = re.compile(r"context[_ ]length|maximum context|too many tokens in|prompt is too long|reduce the length|"
+                      r"exceeds? (the )?(available )?context|context size", re.I)
 
 
 def _status(exc: BaseException) -> int | None:
@@ -88,6 +89,8 @@ def classify(exc: BaseException) -> str | None:
     caller handles as before.
     """
     text = _text(exc)
+    if re.search(r"loading model", text, re.I):
+        return None  # a local server still reading its weights: the same model, a little later
     if _CONTEXT.search(text):
         return None  # the next model would fail the same way; trimming handles it
     status = _status(exc)
@@ -142,7 +145,8 @@ def save(enabled: bool | None = None, chain: list[dict] | None | bool = False, r
                 raise ValueError("The order must be a list of models.")
             clean = []
             for c in chain[:MAX_CHAIN]:
-                if not isinstance(c, dict) or c.get("provider") not in prov.PROVIDERS or not str(c.get("model", "")).strip():
+                if (not isinstance(c, dict) or not isinstance(c.get("provider"), str) or c["provider"] not in prov.PROVIDERS
+                        or not str(c.get("model", "")).strip()):
                     raise ValueError("Each entry needs a known provider and a model id.")
                 clean.append({"provider": c["provider"], "model": str(c["model"]).strip()[:200]})
             chain = clean or None  # an empty order means the automatic one

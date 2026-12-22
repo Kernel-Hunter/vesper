@@ -801,12 +801,14 @@ def sessions_table(rows: list[dict], current: str = "") -> Table:
     t.add_column("id", style=MUTED, min_width=8, no_wrap=True)
     t.add_column("when", style=MUTED, min_width=8, no_wrap=True)
     t.add_column("title", overflow="ellipsis", no_wrap=True, max_width=room)
-    t.add_column("folder", style=MUTED, overflow="ellipsis", no_wrap=True, max_width=24)
-    t.add_column("msgs", justify="right", style=MUTED, min_width=4, no_wrap=True)
+    wide = console.width >= 72  # narrower than that, keep the # that /resume needs
+    if wide:
+        t.add_column("folder", style=MUTED, overflow="ellipsis", no_wrap=True, max_width=24)
+        t.add_column("msgs", justify="right", style=MUTED, min_width=4, no_wrap=True)
     for i, row in enumerate(rows, start=1):
         mark = " ◀" if row["id"] == current else ""
-        t.add_row(str(i), row["id"][:8], fmt_ago(row["updated_at"]), (row["title"] or "(untitled)") + mark,
-                  tail_path(row["cwd"], 24), str(row.get("messages", "")))
+        more = [tail_path(row["cwd"], 24), str(row.get("messages", ""))] if wide else []
+        t.add_row(str(i), row["id"][:8], fmt_ago(row["updated_at"]), (row["title"] or "(untitled)") + mark, *more)
     return t
 
 

@@ -18,7 +18,7 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
 
 /** The change an edit asked for, when no diff came with it (a conversation loaded from history). */
 export function argsDiff(step: ToolStep): string {
-  const lines = (value: unknown, sign: string): string[] => (typeof value === 'string' && value ? value.split('\n').map(l => sign + l) : [])
+  const lines = (value: unknown, sign: string): string[] => (typeof value === 'string' && value ? value.replace(/\r?\n$/, '').split('\n').map(l => sign + l) : [])
   if (step.name === 'edit_file') return [...lines(step.args.old_string, '-'), ...lines(step.args.new_string, '+')].join('\n')
   if (step.name === 'write_file') return lines(step.args.content, '+').slice(0, 400).join('\n')
   return ''

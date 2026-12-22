@@ -45,7 +45,7 @@ def load(vi: bool = False) -> tuple[dict[str, list[tuple[str, ...]]], list[str]]
     chosen: dict = {}
     problems: list[str] = []
     try:
-        data = json.loads(path().read_text(encoding="utf-8"))
+        data = json.loads(path().read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError("it must be a JSON object")
         chosen = data

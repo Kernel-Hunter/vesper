@@ -11,6 +11,7 @@ how to set a key instead.
 """
 
 from __future__ import annotations
+import http.client
 
 import html
 import json
@@ -114,10 +115,19 @@ def check_url(url: str) -> str:
     url = (url or "").strip()
     if "://" not in url:
         url = "https://" + url
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise WebError("Give a full http or https address.")
-    return url
+    try:
+        parts = urllib.parse.urlsplit(url)
+        parts.port  # noqa: B018 - a port that is not a number raises here
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise ValueError
+        netloc = parts.netloc
+        if not netloc.isascii():  # an international domain name
+            netloc = netloc.replace(parts.netloc.rsplit("@", 1)[-1].split(":")[0], parts.hostname.encode("idna").decode())
+    except (ValueError, UnicodeError):
+        raise WebError("Give a full http or https address.") from None
+    safe = "/:@!$&'()*+,;=-._~%?[]"  # spaces and non-English letters are percent-encoded
+    return urllib.parse.urlunsplit((parts.scheme, netloc, urllib.parse.quote(parts.path, safe=safe),
+                                    urllib.parse.quote(parts.query, safe=safe), ""))
 
 
 def _tls():
@@ -144,7 +154,7 @@ def _get(url: str, headers: dict | None = None, data: bytes | None = None) -> tu
             raw = resp.read(MAX_PAGE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         raise WebError(f"The server answered {exc.code} {exc.reason} for {url.split('?')[0]}.") from None
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError, http.client.HTTPException) as exc:
         raise WebError(f"Could not reach {url.split('?')[0]}: {getattr(exc, 'reason', exc)}") from None
     try:
         return kind, raw[:MAX_PAGE_BYTES].decode(charset, errors="replace")

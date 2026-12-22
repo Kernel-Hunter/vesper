@@ -106,11 +106,19 @@ def _app_mode_browser(url: str) -> bool:
 
     for exe in _browser_candidates():
         try:
+            env = {k: v for k, v in os.environ.items() if k != "__COMPAT_LAYER"}  # makes Edge relaunch itself
+            opened = time.monotonic()
             proc = subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={HOME / 'browser-profile'}",
-                                     "--window-size=1240,820"])
+                                     "--window-size=1240,820"], env=env)
         except OSError:
             continue
         proc.wait()
+        if time.monotonic() - opened < 8:  # it handed the window to another process: keep serving it
+            try:
+                while True:
+                    time.sleep(3600)
+            except KeyboardInterrupt:
+                pass
         return True
     return False
 
@@ -126,10 +134,35 @@ def _exit_when_stdin_closes(before_exit=None):
     except (OSError, ValueError):
         return
 
+    def wait_for_close_windows() -> bool:
+        """Poll the pipe instead of blocking in a read: on Windows a thread stuck in a synchronous read of
+        stdin makes another thread's first DLL load (numpy, in the first request) hang. False when stdin
+        is not a pipe, so the caller falls back to a plain read."""
+        import ctypes
+        import msvcrt
+        import time
+        from ctypes import wintypes
+
+        peek = ctypes.windll.kernel32.PeekNamedPipe
+        peek.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+        handle = msvcrt.get_osfhandle(fd)
+        available = wintypes.DWORD()
+        first = True
+        while True:
+            if not peek(handle, None, 0, None, ctypes.byref(available), None):
+                return not first  # the other end closed (or this is not a pipe at all)
+            first = False
+            if available.value:
+                os.read(fd, min(available.value, 4096))
+            else:
+                time.sleep(0.25)
+
     def watch():
         try:
-            while os.read(fd, 4096):
-                pass
+            if os.name != "nt" or not wait_for_close_windows():
+                while os.read(fd, 4096):
+                    pass
         except OSError:
             pass
         if before_exit is not None:

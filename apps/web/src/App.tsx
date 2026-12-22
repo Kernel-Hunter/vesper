@@ -29,7 +29,10 @@ import './packages/ui-theme/designs.css'
 export function App() {
   const sidebar = useStore(s => s.sidebar)
   const [dragging, setDragging] = useState(false)
-  const [environment, setEnvironment] = useState(() => { try { return localStorage.getItem('vesper.environment') !== '0' } catch { return true } })
+  const [environment, setEnvironment] = useState(() => {
+    // Below 1100px the panel lies over the conversation, so it starts closed there until someone opens it.
+    try { const saved = localStorage.getItem('vesper.environment'); return saved ? saved !== '0' : window.innerWidth > 1100 } catch { return true }
+  })
   const toggleEnvironment = (): void => setEnvironment(open => {
     try { localStorage.setItem('vesper.environment', open ? '0' : '1') } catch { /* private mode */ }
     return !open

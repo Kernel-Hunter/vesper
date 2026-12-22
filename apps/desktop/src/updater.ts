@@ -12,7 +12,7 @@
 
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { constants, createWriteStream } from 'node:fs'
+import { constants, createWriteStream, writeFileSync } from 'node:fs'
 import { access, chmod, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -171,10 +171,39 @@ export class Updater {
     if (!staged) return false
     this.staged = null
     if (process.platform === 'win32') {
-      // Wait a moment for this process to exit, then install silently over the installed copy.
-      const args = ['/S', '--updated', ...(relaunch ? ['--force-run'] : [])].join(' ')
-      spawn('cmd.exe', ['/d', '/c', `ping -n 4 127.0.0.1 >nul & "${staged.file}" ${args}`],
-        { detached: true, stdio: 'ignore', windowsHide: true }).unref()
+      // A small script waits until this app has really exited (the installer cannot replace files that
+      // are in use), then runs the silent installer over the installed copy and writes a log. It is a
+      // file because cmd.exe cannot be handed a quoted installer path on its command line reliably.
+      const log = join(tmpdir(), 'vesper-update.log')
+      const script = join(tmpdir(), 'vesper-update.cmd')
+      writeFileSync(script, [
+        '@echo off',
+        'chcp 65001 >nul',
+        'setlocal',
+        `set "PID=${process.pid}"`,
+        `set "SETUP=${staged.file}"`,
+        `set "DIR=${staged.dir}"`,
+        `set "LOG=${log}"`,
+        'echo [%date% %time%] waiting for Vesper (pid %PID%) to close > "%LOG%"',
+        'set N=0',
+        ':wait',
+        'tasklist /FI "PID eq %PID%" 2>nul | find "%PID%" >nul',
+        'if errorlevel 1 goto closed',
+        'set /a N+=1',
+        'if %N% gtr 60 goto closed',
+        'ping -n 2 127.0.0.1 >nul',
+        'goto wait',
+        ':closed',
+        'rem the engine ends when this app closes its input; make sure no copy of it is left holding files',
+        'taskkill /F /T /IM vesper-engine.exe >nul 2>&1',
+        'ping -n 3 127.0.0.1 >nul',
+        `"%SETUP%" /S --updated${relaunch ? ' --force-run' : ''} >> "%LOG%" 2>&1`,
+        'echo [%date% %time%] installer finished with exit code %ERRORLEVEL% >> "%LOG%"',
+        'rd /s /q "%DIR%" >nul 2>&1',
+        'exit /b 0',
+      ].join('\r\n') + '\r\n')
+      spawn('cmd.exe', ['/d', '/s', '/c', `"${script}"`],
+        { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref()
       return true
     }
     const script = [

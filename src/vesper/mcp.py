@@ -28,6 +28,7 @@ import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -74,7 +75,7 @@ def _read_servers(path: Path) -> tuple[dict, str | None]:
     if not path.is_file():
         return {}, None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as exc:
         return {}, f"{path}: not valid JSON ({exc})"
     servers = data.get("mcpServers", data.get("servers")) if isinstance(data, dict) else None
@@ -162,6 +163,8 @@ class _Stdio:
         log.mkdir(parents=True, exist_ok=True)
         self._stderr = open(log / f"mcp-{name}.log", "ab")  # noqa: SIM115 - closed in close()
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {"start_new_session": True}
+        # "npx" and "npm" are .cmd files on Windows: CreateProcess does not look for those by itself.
+        command[0] = shutil.which(command[0], path=env.get("PATH")) or command[0]
         try:
             self.proc = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self._stderr,
                                          cwd=_expand(spec.get("cwd")) or cwd, env=env, **flags)

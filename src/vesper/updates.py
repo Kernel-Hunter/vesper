@@ -60,14 +60,16 @@ def _cache() -> Path:
 def latest_tag(timeout: float = 5) -> str | None:
     """The newest release's tag, from the redirect of the releases/latest page."""
     request = urllib.request.Request(RELEASES_URL, method="HEAD", headers={"User-Agent": "vesper"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # a fixed https URL
+    from vesper.webtools import _tls  # certifi's list: the packaged app has no usable system one
+
+    with urllib.request.urlopen(request, timeout=timeout, context=_tls()) as response:  # a fixed https URL
         found = re.search(r"/releases/tag/([^/?#]+)", response.geturl())
     return found.group(1) if found else None
 
 
 def _read() -> dict:
     try:
-        data = json.loads(_cache().read_text())
+        data = json.loads(_cache().read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -90,7 +92,7 @@ def check(force: bool = False, fetch: bool = True) -> dict | None:
             pass
         try:
             _cache().parent.mkdir(parents=True, exist_ok=True)
-            _cache().write_text(json.dumps({"at": time.time(), "tag": tag}))
+            _cache().write_text(json.dumps({"at": time.time(), "tag": tag}), encoding="utf-8")
         except OSError:
             pass
     if not tag:
@@ -114,7 +116,8 @@ def install_command(tag: str) -> list[str] | None:
     if uv is None or getattr(sys, "frozen", False):
         return None
     try:
-        tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True, timeout=10, check=True).stdout.strip()
+        tools = subprocess.run([uv, "tool", "dir"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+                               timeout=10, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     if not tools or Path(sys.prefix).resolve().parent != Path(tools).resolve():
@@ -124,16 +127,69 @@ def install_command(tag: str) -> list[str] | None:
 
 
 MANUAL = ("This copy of Vesper was not installed with the install script, so it cannot update itself. "
-          "Update it the way you installed it, or run: curl -fsSL "
-          f"https://raw.githubusercontent.com/{REPO}/main/install.sh | bash")
+          "Update it the way you installed it, or run: "
+          + (f"irm https://raw.githubusercontent.com/{REPO}/main/install.ps1 | iex" if sys.platform == "win32"
+             else f"curl -fsSL https://raw.githubusercontent.com/{REPO}/main/install.sh | bash"))
+
+
+_helper: subprocess.Popen | None = None  # one install script per run, however many times the update is asked for
+
+
+def _windows_helper(command: list[str]) -> subprocess.Popen:
+    """Windows cannot replace vesper.exe (or the Scripts folder around it) while it runs, and a
+    failed attempt leaves the install half deleted. This detached script waits until this process
+    and its launcher are gone, then runs uv, trying again while a file is still locked."""
+    global _helper
+    if _helper is not None:
+        return _helper
+    cache = _cache().parent
+    cache.mkdir(parents=True, exist_ok=True)
+    script = cache / "update.cmd"
+    log = cache / "update.log"
+    lines = [
+        "@echo off",
+        "chcp 65001 >nul",  # the paths below are UTF-8 (a user folder with non-English letters)
+        "setlocal",
+        f"set PIDS={os.getpid()} {os.getppid()}",
+        "for %%P in (%PIDS%) do call :wait %%P",
+        "set N=0",
+        ":again",
+        f'{subprocess.list2cmdline(command)} >> "{log}" 2>&1',
+        "if not errorlevel 1 goto done",
+        "set /a N+=1",
+        "if %N% lss 30 (ping -n 3 127.0.0.1 >nul & goto again)",
+        f'echo Update failed after 30 tries. Run: uv tool install --force --python 3.12 "{command[-1]}" >> "{log}"',
+        "exit /b 1",
+        ":done",
+        f'echo Update finished. >> "{log}"',
+        "exit /b 0",
+        ":wait",
+        'tasklist /FI "PID eq %1" 2>nul | find "%1" >nul',
+        "if errorlevel 1 exit /b 0",
+        "ping -n 2 127.0.0.1 >nul",
+        "goto wait",
+    ]
+    script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
+    flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
+             | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+    _helper = subprocess.Popen(["cmd.exe", "/d", "/c", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+    return _helper
 
 
 def install(tag: str) -> tuple[bool, str]:
-    """Install `tag` now. Returns (ok, message)."""
+    """Install `tag`. Returns (ok, message). On Windows the install starts when Vesper closes."""
     command = install_command(tag)
     if command is None:
         return False, MANUAL
-    done = subprocess.run(command, capture_output=True, text=True, check=False)
+    if sys.platform == "win32":
+        try:
+            _windows_helper(command)
+        except OSError as exc:
+            return False, f"Could not start the update: {exc}"
+        return True, (f"Vesper {tag.lstrip('v')} will install in the background as soon as you close Vesper. "
+                      f"Wait a minute, then start vesper again. (Log: {_cache().with_name('update.log')})")
+    done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
     if done.returncode != 0:
         return False, (done.stderr or done.stdout).strip()[-1500:] or "uv failed."
     return True, f"Vesper {tag.lstrip('v')} is installed. Start vesper again to use it."
@@ -141,16 +197,22 @@ def install(tag: str) -> tuple[bool, str]:
 
 def install_after_exit(tag: str) -> bool:
     """Start the install in the background as this process ends, so files of the running copy
-    are not replaced under it. Not on Windows, where the running vesper.exe cannot be replaced."""
+    are not replaced under it."""
     command = install_command(tag)
-    if command is None or sys.platform == "win32":
+    if command is None:
         return False
     import atexit
 
     def start() -> None:
-        log = _cache().with_name("update.log")
-        with open(log, "ab") as out:
-            subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            if sys.platform == "win32":
+                _windows_helper(command)
+                return
+            log = _cache().with_name("update.log")
+            with open(log, "ab") as out:
+                subprocess.Popen(command, stdout=out, stderr=out, stdin=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            pass
 
     atexit.register(start)
     return True

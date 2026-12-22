@@ -60,6 +60,7 @@ def _fake_coli(monkeypatch, tmp_path, launcher: Path, setup_ok=True):
     """A fake `coli`: import writes config.json into --out; setup records setup.json like the real one,
     here with a prebuilt engine's own launcher (the no-compiler case)."""
     monkeypatch.setattr(lm, "MODELS_DIR", tmp_path / "colibri-models")
+    monkeypatch.setattr(lm, "_free_gb", lambda p: 500.0)  # the machine running the tests may have a full disk
     monkeypatch.setattr(lm, "SETUP_HOME", tmp_path / "setup-home")
     monkeypatch.setattr(lm, "_coli", lambda: str(tmp_path / "checkout" / "c" / "coli"))
     monkeypatch.setattr(lm, "_download", lambda url, dest, cb: dest.write_bytes(b"GGUF"))
@@ -80,6 +81,13 @@ def _fake_coli(monkeypatch, tmp_path, launcher: Path, setup_ok=True):
         class R: returncode = 0; stdout = ""; stderr = ""
         return R()
     monkeypatch.setattr(lm.subprocess, "run", fake_run)
+
+    def fake_stream(cmd, timeout, env=None):  # coli import / setup run through _stream (live output)
+        done = fake_run(cmd, env=env or {})
+        return done.returncode, ""
+        yield  # noqa: B901 - makes this a generator, like the real one
+
+    monkeypatch.setattr(lm, "_stream", fake_stream)
     return calls
 
 
@@ -131,7 +139,7 @@ def test_install_writes_cmd_script_on_windows(monkeypatch, tmp_path):
     kinds = [e for e, _ in lm.install("qwen3-14b-abliterated")]
     assert kinds[-1] == "done"
     script = (lm.MODELS_DIR / "start-qwen3-14b-abliterated.cmd").read_text()
-    assert "coli.cmd" in script and "serve" in script and 'set "COLI_VULKAN=1"' in script
+    assert "call " in script and "coli.cmd" in script and "serve" in script and 'set "COLI_VULKAN=1"' in script
     assert not (lm.MODELS_DIR / "start-qwen3-14b-abliterated.sh").exists()
 
 
@@ -191,3 +199,55 @@ def test_coli_honours_colibri_home(monkeypatch, tmp_path):
     monkeypatch.setattr(lm.shutil, "which", lambda name: None)
     monkeypatch.setenv("COLIBRI_HOME", str(home))
     assert lm._coli() == str(home / "c" / "coli")
+
+
+def test_models_dir_moves_to_the_roomiest_disk_when_home_is_full(monkeypatch, tmp_path):
+    full, roomy = tmp_path / "C", tmp_path / "G"
+    monkeypatch.setattr("vesper.providers.HOME", tmp_path / "vesper-home")
+    monkeypatch.setattr(lm, "MODELS_DIR", full / "colibri-models")
+    monkeypatch.setattr(lm, "_win", lambda: True)
+    monkeypatch.setattr(lm, "_fixed_drives", lambda: [full, roomy])
+    monkeypatch.setattr(lm, "_free_gb", lambda p: 13.0 if str(p).startswith(str(full)) else 181.0)
+    monkeypatch.setattr(lm, "drive_kind", lambda p: "ssd" if str(p).startswith(str(full)) else "hdd")
+    assert lm.models_dir(10) == full / "colibri-models"  # fits at home
+    chosen = lm.models_dir(26)
+    assert chosen == roomy / "colibri-models"
+    assert lm.models_dir(10) == chosen  # remembered in config.json
+    monkeypatch.setenv("VESPER_MODELS_DIR", str(tmp_path / "mine"))
+    assert lm.models_dir(26) == tmp_path / "mine"
+
+
+def test_download_resumes_a_partial_file(monkeypatch, tmp_path):
+    import io
+
+    data = b"0123456789" * 1000
+    dest = tmp_path / "m.gguf"
+    (tmp_path / "m.gguf.part").write_bytes(data[:4000])
+    seen = []
+
+    class Resp(io.BytesIO):
+        status = 206
+        headers = {"Content-Length": str(len(data) - 4000)}
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake_open(req, timeout=0, context=None):
+        seen.append(req.get_header("Range"))
+        return Resp(data[4000:])
+
+    monkeypatch.setattr(lm.urllib.request, "urlopen", fake_open)
+    lm._download("https://huggingface.co/x", dest, lambda m: None)
+    assert seen == ["bytes=4000-"] and dest.read_bytes() == data and not (tmp_path / "m.gguf.part").exists()
+
+
+def test_models_dir_prefers_a_solid_state_disk_over_a_roomier_hard_drive(monkeypatch, tmp_path):
+    home, hdd, ssd = tmp_path / "C", tmp_path / "G", tmp_path / "D"
+    monkeypatch.setattr("vesper.providers.HOME", tmp_path / "vesper-home")
+    monkeypatch.setattr(lm, "MODELS_DIR", home / "colibri-models")
+    monkeypatch.setattr(lm, "_win", lambda: True)
+    monkeypatch.setattr(lm, "_fixed_drives", lambda: [home, hdd, ssd])
+    free = {str(home): 13.0, str(hdd): 400.0, str(ssd): 60.0}
+    monkeypatch.setattr(lm, "_free_gb", lambda p: next(v for k, v in free.items() if str(p).startswith(k)))
+    monkeypatch.setattr(lm, "drive_kind", lambda p: "hdd" if str(p).startswith(str(hdd)) else "ssd")
+    assert lm.models_dir(500) == lm.MODELS_DIR  # nothing fits: the install then reports the missing space
+    assert lm.models_dir(26) == ssd / "colibri-models"

@@ -234,13 +234,14 @@ class Browser:
             with open(errors, "wb") as err:
                 self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                              start_new_session=posix,
+                                             env={k: v for k, v in os.environ.items() if k != "__COMPAT_LAYER"},
                                              **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}))
         except OSError as exc:
             raise BrowserError(f"could not start the browser: {exc.strerror or exc}") from None
         port_file = Path(self.profile) / "DevToolsActivePort"
         end = time.monotonic() + START_TIMEOUT_S
         exited = None
-        while not (port_file.is_file() and port_file.read_text().strip()):
+        while not (port_file.is_file() and port_file.read_text(encoding="utf-8").strip()):
             if self.proc.poll() is not None and exited is None:
                 exited = time.monotonic()  # a launcher may hand off to another process: give it a moment
             if time.monotonic() > end or (exited is not None and time.monotonic() - exited > 3):
@@ -250,7 +251,7 @@ class Browser:
                 detail = f" (exit code {code})" if code is not None else f" within {START_TIMEOUT_S} s"
                 raise BrowserError(f"the browser did not start{detail}" + (f": {why}" if why else ""))
             time.sleep(0.05)
-        port = int(port_file.read_text().split()[0])
+        port = int(port_file.read_text(encoding="utf-8").split()[0])
         targets = []
         while time.monotonic() < end and not targets:
             try:
@@ -267,6 +268,11 @@ class Browser:
             self.call(f"{domain}.enable")
 
     def close(self) -> None:
+        if self.ws is not None and not self.closed:
+            try:
+                self.call("Browser.close", timeout=3)  # also ends a browser its launcher handed off to
+            except (BrowserError, OSError):
+                pass
         self.closed = True
         if self.ws is not None:
             self.ws.close()
@@ -301,6 +307,7 @@ class Browser:
                 else:
                     self._event(msg.get("method", ""), msg.get("params") or {})
         except (BrowserError, OSError, ValueError, AttributeError):
+            self.closed = True  # the connection is gone, so the browser is
             for slot in list(self._waiting.values()):
                 slot["event"].set()
 
@@ -459,7 +466,7 @@ def get() -> Browser:
     """The running browser, started on first use."""
     global _browser
     with _browser_lock:
-        if _browser is None or _browser.closed or (_browser.proc is not None and _browser.proc.poll() is not None):
+        if _browser is None or _browser.closed:
             binary = find_binary()
             if binary is None:
                 raise BrowserError("no Chrome, Chromium, Edge or Brave is installed (or set VESPER_BROWSER)")

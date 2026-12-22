@@ -37,7 +37,7 @@ def home() -> Path:
 
 def load_config() -> dict:
     try:
-        data = json.loads((home() / "config.json").read_text())
+        data = json.loads((home() / "config.json").read_text(encoding="utf-8-sig"))
         return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -48,18 +48,14 @@ def save_config(patch: dict) -> None:
     folder.mkdir(parents=True, exist_ok=True)
     data = {**load_config(), **patch}
     tmp = folder / "config.json.tmp"
-    tmp.write_text(json.dumps(data, indent=2))
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(tmp, folder / "config.json")
 
 
 def ollama_running() -> bool:
-    import urllib.request
+    from vesper import providers as prov
 
-    try:
-        with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=0.6):
-            return True
-    except Exception:
-        return False
+    return prov.ollama_up()
 
 
 def provider_ready(pid: str) -> bool:
@@ -249,6 +245,8 @@ def pick_model(cfg: dict) -> bool:
     if p.key_env and not p.local and pid != "custom" and not prov._key(p) and not ask_key(pid):
         return False
     with console.status(Text("Fetching models…", style=MUTED), spinner="dots", spinner_style=ACCENT):
+        if pid == "ollama":
+            prov.start_ollama(wait=10)
         catalog = prov.model_catalog(pid)
     current = cfg.get("model") if pid == cfg.get("provider") else None
     model = choose_model(p, catalog, current)
@@ -263,6 +261,8 @@ def first_run(cfg: dict) -> bool:
     """Make sure a usable model is configured. Returns False if the user gave up."""
     from vesper import providers as prov
 
+    if cfg.get("provider") == "ollama":
+        prov.start_ollama(wait=10)
     if prov.fake_llm_enabled() or (cfg.get("provider") and provider_ready(cfg["provider"])):
         return True
     console.print(Panel(Text.assemble(
@@ -282,7 +282,7 @@ def trust_folder(root: Path) -> bool:
 
     path = home() / "trusted.json"
     try:
-        trusted = set(json.loads(path.read_text()))
+        trusted = set(json.loads(path.read_text(encoding="utf-8-sig")))
     except (OSError, ValueError, TypeError):
         trusted = set()
     if str(root) in trusted or str(settings_folder(root)) in trusted:  # a chat's worktree: its repository
@@ -302,7 +302,7 @@ def trust_folder(root: Path) -> bool:
     trusted.add(str(root))
     try:
         home().mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(sorted(trusted), indent=1))
+        path.write_text(json.dumps(sorted(trusted), indent=1), encoding="utf-8")
     except OSError:
         pass
     return True

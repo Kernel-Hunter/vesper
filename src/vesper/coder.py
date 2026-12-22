@@ -1110,7 +1110,9 @@ class Session:
 
         reason = fallback.classify(exc)
         p = prov.PROVIDERS.get(self.provider)
-        if reason is None and p is not None and p.local and fallback.offline(exc):
+        # a local model that is merely slow is not broken: never send the prompt elsewhere for a timeout
+        if (reason is None and p is not None and p.local and fallback.offline(exc)
+                and not re.search(r"timed? ?out|timeout", f"{type(exc).__name__}: {exc}", re.I)):
             # A local model whose server is down or crashed: a hosted model is not affected.
             reason = "broken"
         if (reason is None and self.switcher is not None and self.switcher.failed and self._stand_in_hops < 3

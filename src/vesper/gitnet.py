@@ -44,7 +44,7 @@ def set_enabled(root: str | Path, on: bool) -> None:
 def git(cwd: str | Path, *args: str, timeout: float = TIMEOUT_S, raw: bool = False) -> tuple[int, str]:
     """Runs git; (exit code, output). Never raises: no git, a timeout or a bad folder give 127, 124 or 1."""
     try:
-        proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True,
+        proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
                               timeout=timeout, stdin=subprocess.DEVNULL, errors="replace")
     except FileNotFoundError:
         return 127, "git is not installed"
@@ -179,7 +179,7 @@ def settings_folder(path: str | Path) -> Path:
         return p
     wt = home / rel.parts[0] / rel.parts[1]
     try:
-        line = (wt / ".git").read_text().strip()
+        line = (wt / ".git").read_text(encoding="utf-8").strip()
     except OSError:
         return p
     if not line.startswith("gitdir:"):

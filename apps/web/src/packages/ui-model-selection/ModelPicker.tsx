@@ -141,7 +141,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
               )}
               <span className="picker-unit" title="Price in US dollars per million input / output tokens">$ per 1M in / out</span>
             </div>
-            {catalog && !catalog.live && catalog.error && !provider?.local && (
+            {catalog && !catalog.live && catalog.error && (
               <div className="picker-note" role="status">
                 <span>{catalog.error}{catalog.models.length ? (catalog.fetched_at ? ' Showing the last list fetched.' : ' Showing suggested models.') : ''}</span>
                 <button type="button" onClick={() => setAttempt(a => a + 1)}>Retry</button>

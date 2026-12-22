@@ -236,5 +236,9 @@
 .is-desktop.is-mac .sidebar { padding-top: calc(var(--titlebar-h) + 6px); }
 .is-desktop.is-mac:not([data-theme="terminal"]) .sidebar { background: color-mix(in srgb, var(--bg-side) 72%, transparent); }
 .is-desktop.is-win .topbar { padding-right: 150px; }
+/* Windows draws its three window buttons over the top right corner. With the panel open that corner is the panel's
+   header, so its title row makes room for them, and the top bar no longer needs to. */
+.is-desktop.is-win .env-header { padding-right: 126px; }
+@media (min-width: 1101px) { .is-desktop.is-win .app:has(.environment) .topbar { padding-right: 12px; } }
 .is-desktop .drag { -webkit-app-region: drag; app-region: drag; }
 .is-desktop .drag button, .is-desktop .drag input, .is-desktop .drag a, .is-desktop .no-drag { -webkit-app-region: no-drag; app-region: no-drag; }
