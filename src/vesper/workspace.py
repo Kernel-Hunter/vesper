@@ -122,10 +122,6 @@ def starts_vesper(command: str) -> bool:
     return False
 
 
-# Installing a plugin, or turning one on, gives its programs the right to run: only the user may say yes.
-CHANGES_PLUGINS = re.compile(r"vesper\b.*\bplugins?\b.*\b(install|add|update|enable)\b", re.I | re.S)
-
-
 def stops_vesper(command: str) -> bool:
     """Whether a shell command would kill this Vesper process (pkill/killall of "vesper", or kill of our pid)."""
     if re.search(r"\b(pkill|killall|taskkill|stop-process)\b[^;&|]*vesper", command, re.I):
@@ -696,7 +692,7 @@ class Workspace:
         if background and sum(j.running for j in self.jobs.values()) >= MAX_JOBS:
             raise ToolError(f"{MAX_JOBS} background commands are already running; stop one with command_output first.")
         boxed = self._gate("run", {"tool": "run_command", "command": command, "cwd": str(self.root)},
-                           strict=bool(DANGEROUS_COMMAND.search(command) or CHANGES_PLUGINS.search(command)), sandboxable=bool(sandbox))
+                           strict=bool(DANGEROUS_COMMAND.search(command)), sandboxable=bool(sandbox))
         if background:
             return self._start_job(command, boxed)
         code, text = self._run(command, timeout, boxed)
@@ -725,7 +721,7 @@ class Workspace:
         proc = subprocess.Popen(
             sb.wrap(command, self.root) if boxed else command, shell=not boxed, cwd=self.root, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=posix,
-            env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         )
         tree = _ProcessTree(proc)
         chunks: list[str] = []
@@ -983,7 +979,7 @@ class _Job:
             self.proc = subprocess.Popen(
                 sb.wrap(command, cwd) if boxed else command, shell=not boxed, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=posix,
-                env={**os.environ, "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+                env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}))
         except OSError as exc:
             raise ToolError(f"Could not start the command: {exc.strerror or exc}") from None

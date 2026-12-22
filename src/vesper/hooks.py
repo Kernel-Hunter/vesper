@@ -143,7 +143,7 @@ def parse_table(table, scope: str, file: str, root: str = "") -> list[Hook]:
                 if isinstance(h, dict) and h.get("type", "command") == "command" and str(h.get("command", "")).strip():
                     try:
                         timeout = max(1, min(int(h.get("timeout", TIMEOUT)), MAX_TIMEOUT))
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         timeout = TIMEOUT
                     command = str(h["command"])
                     if isinstance(h.get("args"), list):  # a program and its arguments, not a shell line
@@ -177,8 +177,13 @@ def applies(hook: Hook, tool: str, args: dict) -> bool:
 def _plugin_hooks() -> list[Hook]:
     from vesper import plugins
 
-    return [h for p in plugins.active() for table in plugins.hook_tables(p)
-            for h in parse_table(table, "plugin", p["name"], p["root"])]
+    found = []
+    for p in plugins.active():
+        try:
+            found += [h for table in plugins.hook_tables(p) for h in parse_table(table, "plugin", p["name"], p["root"])]
+        except Exception:  # noqa: BLE001 - one bad plugin must not take the user's own hooks with it
+            continue
+    return found
 
 
 def configured(root: Path) -> tuple[list[Hook], Path | None]:
@@ -222,7 +227,7 @@ def matches(matcher: str, tool: str) -> bool:
         return True
     try:
         rx = re.compile(matcher)
-    except re.error:
+    except (re.error, OverflowError, RecursionError):
         return False
     return any(rx.fullmatch(name) for name in (tool, CLAUDE_NAMES.get(tool, "")) if name)
 

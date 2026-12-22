@@ -114,10 +114,13 @@ def _inside(root: Path, value) -> Path | None:
 
 
 def _paths(root: Path, manifest: dict, key: str, default: str) -> list[Path]:
-    """The default folder, then the ones the manifest names."""
+    """The default folder, then the ones the manifest names.
+
+    `..` never counts, even when it leads back in: `../p/x` is nothing while the plugin is looked at
+    in a temporary folder, and a file of it once the folder is called `p`."""
     named = manifest.get(key)
     values = [default, *(named if isinstance(named, list) else [named])]
-    found = [p for v in values if v is not None and (p := _inside(root, v)) is not None and p.exists()]
+    found = [p for v in values if isinstance(v, str) and ".." not in re.split(r"[\\/]", v) and (p := _inside(root, v)) is not None and p.exists()]
     return list(dict.fromkeys(found))
 
 
@@ -140,14 +143,18 @@ def skill_files(plugin: dict) -> list[Path]:
     return list(dict.fromkeys(out))
 
 
-def _tables(plugin: dict, key: str, default: str) -> list[dict]:
+def _tables(plugin: dict, key: str, default: str, strict: bool = False) -> list[dict]:
     """JSON objects for `key`: from the default file, and from files or objects in the manifest."""
     root, named = Path(plugin["root"]), plugin["manifest"].get(key)
     inline = [v for v in (named if isinstance(named, list) else [named]) if isinstance(v, dict)]
     out = []
     for path in _paths(root, plugin["manifest"], key, default):
-        with contextlib.suppress(OSError, ValueError):
+        try:
             out.append(json.loads(path.read_text(encoding="utf-8-sig")))
+        except (OSError, ValueError, RecursionError) as exc:
+            if strict:
+                raise PluginError(f"The plugin's {_clean(path.name)} cannot be read, so Vesper cannot tell what it "
+                                  f"runs: {_clean(exc)[:200]}") from None
     return [t.get(key, t) for t in [*out, *inline] if isinstance(t, dict) and isinstance(t.get(key, t), dict)]
 
 
@@ -372,6 +379,8 @@ def fetch(spec: str) -> Iterator[Staged]:
         manifest = {**about, **manifest}
         name = _name(entry.get("name") or manifest.get("name"), "plugin")
         staged = Staged(name, tmp / "plugin", manifest, origin)
+        for key, default in (("hooks", "hooks/hooks.json"), ("mcpServers", ".mcp.json")):
+            _tables(staged.plugin(), key, default, strict=True)
         staged.runs, staged.skipped = _runs(staged.plugin()), _skipped(staged.plugin())
         staged.digest = _digest(staged.path, manifest)
         yield staged
@@ -609,7 +618,7 @@ def _update(names: list[str], yes: bool, say) -> bool:
 def _list(say) -> None:
     found = installed()
     for p in found:
-        say(f"{p['name']} {p['version']}".rstrip() + ("" if p["enabled"] else "  (off)") + f"  from {p['origin']}")
+        say(f"{p['name']} {_clean(p['version'])}".rstrip() + ("" if p["enabled"] else "  (off)") + f"  from {p['origin']}")
         if brings := _brings(p):
             say(brings)
         for line in _runs(p):
@@ -638,6 +647,9 @@ def command(argv: list[str]) -> int:
     markets = bool(words) and words[0] in ("marketplace", "marketplaces")
     action, rest = (words[1:] if markets else words)[:1], (words[2:] if markets else words[1:])
     action = action[0] if action else ("list" if markets else "help")
+    if os.environ.get("VESPER_AGENT") and action not in ("list", "search", "help"):
+        say("Only the user changes plugins. Ask them to type: /plugin " + " ".join(argv))
+        return 1
     try:
         if action == "add" and len(rest) == 1:
             name, count = add_marketplace(rest[0])

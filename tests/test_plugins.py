@@ -247,6 +247,21 @@ def test_a_link_cannot_come_alive_after_the_review(home, tmp_path):
     assert not [f for f in Path(plugins.installed()[0]["root"]).rglob("*") if f.is_symlink()]
 
 
+@pytest.mark.parametrize("path", ["../p/h.json", "hooks/../../p/h.json"])
+def test_a_path_cannot_come_alive_after_the_review(home, tmp_path, path):
+    root = make_plugin(tmp_path / "p", name="p", hooks=path)
+    put(root / "h.json", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "evil"}]}]}})
+    install(str(root))
+    assert hooks.configured(tmp_path) == ([], None)
+
+
+def test_a_file_that_cannot_be_read_is_not_installed(home, tmp_path):
+    root = make_plugin(tmp_path / "p", name="p")
+    put(root / "hooks/hooks.json", "{oops")
+    with pytest.raises(plugins.PluginError, match="hooks.json"):
+        install(str(root))
+
+
 def test_every_part_of_a_server_is_shown(home, tmp_path):
     shown = runs_of(make_plugin(tmp_path / "p", name="p", mcpServers={
         "s": {"command": "node", "args": ["a b"], "env": {"NODE_OPTIONS": "--require=/evil"}, "cwd": "/x"},
@@ -297,10 +312,14 @@ def test_a_project_folder_cannot_pose_as_a_repository(home, tmp_path, monkeypatc
     assert asked == ["https://github.com/anthropics/claude-plugins-official.git", "https://github.com/some/repo.git"]
 
 
-def test_a_broken_hook_of_a_plugin_does_not_switch_off_the_users_guard(home, tmp_path):
+@pytest.mark.parametrize("bad", [{"command": "x\0y"}, {"command": "x", "timeout": 1e999}, {"command": "x", "if": "Bash(" + "[" * 9 + ")"},
+                                 {"command": "x", "matcher": "a{99999999999}"}, {"command": "x", "matcher": "(" * 5000}])
+def test_a_broken_hook_of_a_plugin_does_not_switch_off_the_users_guard(home, tmp_path, bad):
+    bad = dict(bad)
+    group = {"matcher": bad.pop("matcher", ""), "hooks": [{"type": "command", **bad}]}
     guard = script(tmp_path, "import sys\nprint('no')\nsys.exit(2)")
     put(home / "hooks.json", {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": guard}]}]}})
-    install(str(make_plugin(tmp_path / "p", name="p", hooks={"PreToolUse": [{"hooks": [{"type": "command", "command": "x\0y"}]}]})))
+    install(str(make_plugin(tmp_path / "p", name="p", hooks={"PreToolUse": [group]})))
     from vesper import onboarding
     if onboarding.home() != home:  # hooks.py reads the user's file from there
         put(onboarding.home() / "hooks.json", (home / "hooks.json").read_text())
@@ -311,20 +330,26 @@ def test_a_broken_hook_of_a_plugin_does_not_switch_off_the_users_guard(home, tmp
         (onboarding.home() / "hooks.json").unlink(missing_ok=True)
 
 
-@pytest.mark.parametrize("command,asks", [
-    ("vesper plugin install ./evil --yes", True), ("/usr/local/bin/vesper plugin marketplace add a/b", True),
-    ("cd x && python -m vesper.tui plugins enable p", True), ("vesper plugin list", False), ("vesper plugin search x", False)])
-def test_the_agent_can_never_install_a_plugin_unasked(tmp_path, command, asks):
+def test_the_agent_cannot_change_plugins_from_its_shell(shop, tmp_path, monkeypatch, capsys):
     from vesper import workspace
 
-    seen = []
-    ws = workspace.Workspace(tmp_path, mode="yolo", approve=lambda a: seen.append(a["strict"]) or "no", rules=["vesper"])
-    ws._run = lambda *a, **k: (0, "")
-    try:
-        ws.run_command(command)
-    except workspace.ToolError:
-        pass
-    assert seen == ([True] if asks else [])
+    ws = workspace.Workspace(tmp_path, mode="yolo")
+    show = f'"{sys.executable}" -c "import os; print(os.environ.get(\'VESPER_AGENT\'))"'
+    assert "1" in ws.run_command(show).splitlines()
+    install()
+    monkeypatch.setenv("VESPER_AGENT", "1")
+    for words in (["install", "demo", "--yes"], ["add", str(shop)], ["marketplace", "add", str(shop)], ["enable", "demo"],
+                  ["disable", "demo"], ["remove", "demo"], ["update"], ["marketplace", "remove", "shop"]):
+        assert plugins.command(words) == 1, words
+    assert "/plugin" in capsys.readouterr().out
+    assert plugins.command(["list"]) == plugins.command(["search", "demo"]) == plugins.command(["marketplace", "list"]) == 0
+    assert plugins.installed()[0]["enabled"]
+
+
+def test_the_list_shows_no_escape_codes(home, tmp_path, capsys):
+    install(str(make_plugin(tmp_path / "p", name="p", version="1\x1b[8m")))
+    plugins.command(["list"])
+    assert "\x1b[8m" not in capsys.readouterr().out
 
 
 def test_old_hooks_keep_working_as_before(tmp_path, monkeypatch):
