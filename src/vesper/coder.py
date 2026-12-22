@@ -45,6 +45,7 @@ from vesper.attachments import human_content, without_images
 from vesper.prompts import COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id
 from vesper.workspace import Workspace
+from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
 RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per question
@@ -1363,6 +1364,7 @@ class Session:
                 context = "\n\n".join(filter(None, (started_with, context)))
             if context:
                 text += f"\n\n<note>Context from a hook:\n{context}</note>"
+        text, shown = hide_keys(text), hide_keys(shown) if shown else shown  # an attached file can hold one
         new_chat = not self._saved
         self._ensure_saved(shown or text)
         self._log("prompt", detail={"text": shown or text})

@@ -29,6 +29,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+from vesper.providers import child_env
+
 HERE = Path(__file__).resolve().parent
 LABS_DIR = HERE / "labs"  # bundled lab definitions (in the wheel)
 DL_TIMEOUT = 600  # seconds per wordlist
@@ -117,7 +119,7 @@ def _which(name: str) -> bool:
 
 def _docker_image_present(image: str) -> bool:
     try:
-        r = subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=20)
+        r = subprocess.run(["docker", "image", "inspect", image], capture_output=True, timeout=20, env=child_env())
         return r.returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False
@@ -162,7 +164,7 @@ def _run(cmd: list[str], timeout: int = 1800) -> tuple[bool, str]:
     try:
         # UTF-8 with replacement: winget and docker print characters the Windows code page cannot decode.
         r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
-                           stdin=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, env=child_env(),
                            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         return r.returncode == 0, (r.stderr or r.stdout or "").strip()
     except FileNotFoundError:

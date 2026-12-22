@@ -117,3 +117,114 @@ def test_the_saved_conversation_and_events_have_no_key(keyed, monkeypatch):
     ws.on_output = lambda *a: lines.append(json.dumps(a, default=str))
     call(ws, "run_command", command=f'"{sys.executable}" -c "print(open(\'home/.env\').read())"')
     assert lines and KEY not in "".join(lines)
+
+
+# ---------------------------------------------------------------- found in review
+SANDBOXED = pytest.mark.skipif(sandbox.kind() is None, reason="no sandbox here")
+
+
+def in_sandbox(command, root):
+    return subprocess.run(sandbox.wrap(command, root), cwd=root, capture_output=True, text=True, timeout=20)
+
+
+@SANDBOXED
+def test_a_sandboxed_command_cannot_move_the_key_file_away_and_read_it(keyed):
+    """The project holds Vesper's folder when Vesper starts in the home folder."""
+    (keyed / "home/hooks.json").write_text("{}")
+    for command in ("mv home/.env k; cat k", "mv home h2; cat h2/.env", "cp home/.env k; cat k", "ln home/.env k; cat k",
+                    "echo '{\"x\":1}' > home/hooks.json", "rm -f home/.env"):
+        assert KEY not in in_sandbox(command, keyed).stdout, command
+    assert KEY in (keyed / "home/.env").read_text() and (keyed / "home/hooks.json").read_text() == "{}"
+    assert in_sandbox("echo ok > made.txt", keyed).returncode == 0 and (keyed / "made.txt").exists()
+
+
+@SANDBOXED
+def test_a_folder_above_it_cannot_be_moved_either(tmp_path, monkeypatch):
+    home = tmp_path / "a/b/home"
+    home.mkdir(parents=True)
+    (home / ".env").write_text(f"GROQ_API_KEY={KEY}\n")
+    monkeypatch.setattr(prov, "HOME", home)
+    monkeypatch.setattr(prov, "USER_ENV", home / ".env")
+    in_sandbox("mv a c", tmp_path)
+    assert (home / ".env").exists()
+
+
+@SANDBOXED
+def test_a_project_inside_vespers_folder_can_still_be_written(keyed):
+    """`/git worktree` keeps its copies in ~/.vesper/worktrees."""
+    copy = keyed / "home/worktrees/app-1/fix"
+    copy.mkdir(parents=True)
+    assert in_sandbox("echo ok > made.txt && cat made.txt", copy).stdout == "ok\n"
+    assert KEY not in in_sandbox("cat ../../../.env; mv ../../../.env k; cat k", copy).stdout
+
+
+def test_scheduled_runs_start_without_the_saved_keys(keyed, monkeypatch):
+    from vesper import schedules
+
+    seen = {}
+    monkeypatch.setattr(schedules, "log_path", lambda: keyed / "s.log")
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: seen.update(kw) or type("P", (), {"pid": 1})())
+    schedules._spawn("x")
+    assert "GROQ_API_KEY" not in seen["env"] and seen["env"]["PATH"]
+
+
+def test_every_program_vesper_starts_gets_a_chosen_environment():
+    """A new Popen without env= would hand the saved keys on again."""
+    import ast
+    from pathlib import Path
+
+    fixed = {"taskkill", "sysctl", "nvidia-smi", "powershell", "textutil", "open"}  # the system's own tools
+    bad = []
+    for path in Path(workspace.__file__).parent.glob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not (isinstance(node, ast.Call) and ast.unparse(node.func) in ("subprocess.Popen", "subprocess.run")):
+                continue
+            if "BWRAP" in ast.unparse(node):  # the probe: runs `true`
+                continue
+            first = node.args[0].elts[0] if node.args and isinstance(node.args[0], ast.List) else None
+            if isinstance(first, ast.Constant) and first.value in fixed:
+                continue
+            if not any(k.arg == "env" for k in node.keywords):
+                bad.append(f"{path.name}:{node.lineno}")
+    assert bad == []
+
+
+def test_attached_files_and_hook_context_are_blanked(keyed, monkeypatch):
+    from vesper import attachments as att
+    from vesper.coder import Session
+
+    monkeypatch.setenv("VESPER_FAKE_LLM", "1")
+    ws = workspace.Workspace(keyed, mode="yolo")
+    (keyed / "conf.py").write_text(f"K = '{KEY}'")
+    session = Session(prov.get_llm(), ws, None)
+    out = att.attach(ws, ["conf.py"])
+    list(session.ask(out.message("look"), shown="look"))
+    assert KEY not in str(session.history) and "[hidden key]" in str(session.history[0].content)
+    say = f'"{sys.executable}" -c "print(\'{KEY}\')"'
+    assert KEY not in "".join(hooks.run(hooks.Hook("Stop", "", say, 20, "user", ""), {}, keyed)[1:])
+
+
+def test_the_key_file_is_known_by_what_it_is_not_by_its_name(keyed):
+    ws = workspace.Workspace(keyed, mode="yolo")
+    os.link(keyed / "home/.env", keyed / "notes.txt")
+    assert "holds secrets" in call(ws, "read_file", path="notes.txt")
+
+
+def test_the_saved_key_is_hidden_when_the_shell_has_another(keyed, monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk-from-the-shell")
+    assert prov.hide_keys(f"{KEY} gsk-from-the-shell") == "[hidden key] [hidden key]"
+    (keyed / "home/.env").write_text("GROQ_API_KEY=gsk-the-new-one\n")  # replaced while the old one is still in a file
+    os.utime(keyed / "home/.env", (1, 1))
+    assert prov.hide_keys(f"{KEY} gsk-the-new-one") == "[hidden key] [hidden key]"
+
+
+def test_the_placeholder_never_overwrites_a_real_key(keyed):
+    ws = workspace.Workspace(keyed, mode="yolo")
+    conf = keyed / "conf.ini"
+    conf.write_text(f"port=1\nkey={KEY}\n")
+    seen = "port=2\nkey=[hidden key]\n"
+    assert "hidden" in call(ws, "write_file", path="conf.ini", content=seen)
+    assert "hidden" in call(ws, "edit_file", path="conf.ini", old_string="port=1", new_string="port=1\nkey=[hidden key]")
+    assert conf.read_text() == f"port=1\nkey={KEY}\n"
+    call(ws, "edit_file", path="conf.ini", old_string="port=1", new_string="port=2")
+    assert conf.read_text() == f"port=2\nkey={KEY}\n"

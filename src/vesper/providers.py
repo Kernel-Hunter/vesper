@@ -42,6 +42,10 @@ _FROM_SHELL = frozenset(_SHELL)
 _env_state: dict = {"mtime": None, "keys": set()}
 
 
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+_seen: set[str] = set()  # every secret value read from that file since Vesper started, also replaced ones
+
+
 def refresh_keys() -> None:
     """Pick up keys another Vesper process saved (the terminal app or the desktop app)."""
     try:
@@ -51,6 +55,7 @@ def refresh_keys() -> None:
     if mtime == _env_state["mtime"]:
         return
     values = {k: v for k, v in (dotenv_values(USER_ENV) if mtime is not None else {}).items() if v}
+    _seen.update(v for k, v in values.items() if SECRET_NAME.search(k))
     for key in _env_state["keys"] - set(values):  # removed from the file since the last read
         if key not in _FROM_SHELL:
             os.environ.pop(key, None)
@@ -190,7 +195,7 @@ def context_tokens(provider: str | None, model: str | None = None) -> int:
     return context_window(provider, model)[0]
 
 
-SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+HIDDEN = "[hidden key]"
 MIN_SECRET = 8  # shorter values are words like "none"; hiding them would garble ordinary text
 
 
@@ -215,11 +220,12 @@ def key_hider():
     in many ways, so this sits between all of them and the model."""
     names = _saved_secrets() | {n for p in PROVIDERS.values() if p.key_env
                                 for n in (p.key_env, *(f"{p.key_env}_{i}" for i in range(2, MAX_KEYS + 1)))}
-    values = sorted({v for n in names if len(v := os.environ.get(n, "")) >= MIN_SECRET}, key=len, reverse=True)
+    found = _seen | {os.environ.get(n, "") for n in names}
+    values = sorted((v for v in found if len(v) >= MIN_SECRET), key=len, reverse=True)
 
     def hide(text: str) -> str:
         for value in values:
-            text = text.replace(value, "[hidden key]")
+            text = text.replace(value, HIDDEN)
         return text
 
     return hide
@@ -306,7 +312,7 @@ def start_ollama(wait: float = 25) -> bool:
               | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {"start_new_session": True})
     try:
         host = base.split("://", 1)[1].split("/", 1)[0]  # serve on the port Vesper will ask
-        subprocess.Popen([exe, "serve"], env={**os.environ, "OLLAMA_HOST": host}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        subprocess.Popen([exe, "serve"], env=child_env(OLLAMA_HOST=host), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, **group)
     except OSError:
         return False

@@ -26,6 +26,7 @@ from vesper.ui import (
     gradient,
     short_path,
 )
+from vesper.providers import child_env
 
 
 # ---------------------------------------------------------------- config.json
@@ -314,19 +315,19 @@ def open_app() -> None:
         found = next((c for c in (Path("/Applications/Vesper.app"), Path.home() / "Applications" / "Vesper.app")
                       if c.exists()), None)
         if found:
-            subprocess.Popen(["open", str(found)])
+            subprocess.Popen(["open", str(found)], env=child_env())
     elif os.name == "nt":
         exe = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Vesper" / "Vesper.exe"
         if exe.exists():
             found = exe
-            subprocess.Popen([str(exe)])
+            subprocess.Popen([str(exe)], env=child_env())
     else:
         img = Path.home() / ".local" / "share" / "vesper" / "Vesper.AppImage"
         if img.exists():
             found = img
-            subprocess.Popen([str(img)], start_new_session=True)
+            subprocess.Popen([str(img)], start_new_session=True, env=child_env())
     if found:
         console.print(Text("  Opening the Vesper app…", style=MUTED))
         return
     console.print(Text("  The desktop app is not installed; opening the same interface in your browser…", style=MUTED))
-    subprocess.Popen([sys.executable, "-m", "vesper.desktop"], start_new_session=True)
+    subprocess.Popen([sys.executable, "-m", "vesper.desktop"], start_new_session=True, env=child_env())

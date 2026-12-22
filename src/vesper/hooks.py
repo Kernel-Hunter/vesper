@@ -38,7 +38,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from vesper.providers import child_env
+from vesper.providers import child_env, hide_keys
 
 EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart")
 TIMEOUT = 60          # seconds, unless a hook sets its own
@@ -286,7 +286,7 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     def text(b: bytes) -> str:
         from vesper.workspace import decode_output
 
-        s = decode_output(b or b"").strip()
+        s = hide_keys(decode_output(b or b"").strip())
         limit = MAX_JSON if s.startswith("{") else MAX_OUTPUT
         return s if len(s) <= limit else s[:limit] + "\n... (cut)"
 

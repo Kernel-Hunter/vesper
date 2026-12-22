@@ -19,6 +19,7 @@ import time
 import urllib.request
 
 from vesper import providers as prov
+from vesper.providers import child_env
 
 READY_TIMEOUT = 600  # seconds; a big model loads from disk on its first start
 
@@ -76,7 +77,7 @@ def use(provider: str | None, model: str | None, notify=None) -> None:
             command = f'"{command}"'  # a script in a folder with a space in its name (C:\Users\Jo Smith\...)
         with open(log_path, "ab") as log:
             proc = subprocess.Popen(command, shell=True, stdout=log, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, **group)
+                                    stdin=subprocess.DEVNULL, env=child_env(), **group)
         _state.update(proc=proc, key=key)
         deadline = time.monotonic() + READY_TIMEOUT
         while not _serving(base, model or ""):

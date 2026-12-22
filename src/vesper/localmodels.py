@@ -29,6 +29,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from vesper.providers import child_env
+
 HF = "https://huggingface.co"
 MODELS_DIR = Path.home() / "colibri-models"
 ENGINE_DIR = Path.home() / ".vesper" / "colibri"  # where "Set up Colibri" clones Colibri
@@ -380,7 +382,7 @@ def _clone_colibri():
     ENGINE_DIR.parent.mkdir(parents=True, exist_ok=True)
     try:
         r = subprocess.run([git, "clone", "--depth", "1", COLIBRI_REPO, str(ENGINE_DIR)],
-                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800)
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800, env=child_env())
     except (OSError, subprocess.SubprocessError) as exc:
         yield _ev("error", f"git clone failed: {str(exc)[:160]}")
         return
@@ -459,7 +461,7 @@ def _stream(cmd: list[str], timeout: int, env: dict | None = None):
     two seconds). Returns (exit code or None after a timeout, last lines of output)."""
     try:
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, encoding="utf-8", errors="replace", env=env,
+                                text=True, encoding="utf-8", errors="replace", env=env or child_env(),
                                 **({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if _win() else {}))
     except OSError as exc:
         return 127, str(exc)
@@ -636,7 +638,7 @@ def install_engine():
         return
     try:  # the launcher is a Python 3.10+ script; confirm it runs before we call it an install
         ok = subprocess.run([coli, "--version"], capture_output=True, text=True, encoding="utf-8", errors="replace",
-                            timeout=120).returncode == 0
+                            timeout=120, env=child_env()).returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
     if not ok:
