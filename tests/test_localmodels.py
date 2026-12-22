@@ -61,6 +61,8 @@ def _fake_coli(monkeypatch, tmp_path, launcher: Path, setup_ok=True):
     here with a prebuilt engine's own launcher (the no-compiler case)."""
     monkeypatch.setattr(lm, "MODELS_DIR", tmp_path / "colibri-models")
     monkeypatch.setattr(lm, "_free_gb", lambda p: 500.0)  # the machine running the tests may have a full disk
+    monkeypatch.setattr(lm, "_fixed_drives", lambda: [])  # tests that pretend to be Windows also run on Linux and macOS
+    monkeypatch.setattr(lm, "drive_kind", lambda p: "unknown")
     monkeypatch.setattr(lm, "SETUP_HOME", tmp_path / "setup-home")
     monkeypatch.setattr(lm, "_coli", lambda: str(tmp_path / "checkout" / "c" / "coli"))
     monkeypatch.setattr(lm, "_download", lambda url, dest, cb: dest.write_bytes(b"GGUF"))
