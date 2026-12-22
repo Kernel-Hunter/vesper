@@ -6,7 +6,7 @@ const count = (n: number, word: string): string | null => (n ? `${n} ${word}${n 
 
 function Installed({ p, busy, onChange }: { p: PluginInfo; busy: boolean; onChange: (action: 'enable' | 'disable' | 'remove') => void }) {
   const [open, setOpen] = useState(false)
-  const brings = [count(p.commands.length, 'command'), count(p.skills.length, 'skill'), p.runs.length ? 'runs programs or servers' : null].filter(Boolean).join(' · ')
+  const brings = [count(p.commands.length, 'command'), count(p.skills.length, 'skill'), p.runs.length ? 'runs programs' : null].filter(Boolean).join(' · ')
   return (
     <div className="mcp-row">
       <button type="button" className="mcp-main" onClick={() => setOpen(!open)} aria-expanded={open}>
