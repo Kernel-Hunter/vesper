@@ -2024,13 +2024,28 @@ def attach_mentions(workspace, text: str, out_console) -> tuple[str, list[dict]]
     return out.message(text), out.images
 
 
+def duration(text: str) -> float:
+    """"90", "90s", "10m" or "1.5h" in seconds."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", text.strip().lower())
+    if m is None or not float(m[1]):
+        raise ValueError(text)
+    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
+
+
+def dollars(text: str) -> float:
+    if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", text.strip()) or not float(text):
+        raise ValueError(text)
+    return float(text)
+
+
 def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resume: dict | None = None,
-               json_out: bool = False) -> int:
+               json_out: bool = False, limits=None) -> int:
     """`vesper "question"`: the answer on stdout, tool activity on stderr, no prompts.
 
     Nobody can answer an approval prompt here, so in "ask" mode edits and commands are refused.
     With `json_out` (`--json`), stdout gets one JSON object per event instead, for scripts and CI:
     {"type": "token" | "tool_start" | "tool_end" | ..., ...} and a last {"type": "result", ...}.
+    Returns the exit code: 0 done, 1 an error, 2 wrong use, 3 a limit was reached, 130 stopped.
     """
     def emit(kind: str, data: dict) -> None:
         print(json.dumps({"type": kind, **data}, ensure_ascii=False, default=str), flush=True)
@@ -2058,13 +2073,17 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                           source="schedule" if os.environ.get("VESPER_SOURCE") == "schedule" else "print",
                           provider=cfg.get("provider", ""), model=cfg.get("model", ""),
                           context_tokens=context_tokens(cfg))
+        session.limits = limits
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
         message, images = attach_mentions(ws, expand(root, question) or question, err_console)
         shown = question if message != question else None
         usage: dict = {}
+        limit = ""
         for event, data in session.ask(message, shown=shown, images=images or None):
+            if event == "notice" and data.get("limit"):
+                limit = data["text"]
             if json_out:
                 if event == "usage":
                     usage = data
@@ -2099,11 +2118,11 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
     finally:
         signal.signal(signal.SIGINT, previous)
     if json_out:
-        emit("result", {"ok": True, "text": "".join(answer).strip(), "session": session.id,
+        emit("result", {"ok": not limit, **({"error": limit} if limit else {}), "text": "".join(answer).strip(), "session": session.id,
                         "usage": {k: usage.get(k) for k in ("input", "output", "cached", "cost", "seconds", "tools")}})
-        return 0
+        return 3 if limit else 0
     print("".join(answer).strip())
-    return 0
+    return 3 if limit else 0
 
 
 # ---------------------------------------------------------------- `vesper sessions` and `vesper logs`
@@ -2399,6 +2418,9 @@ def _dispatch(argv: list[str]) -> int:
     ap.add_argument("--mode", choices=list(MODES), help="ask (default), auto-edit, yolo or plan")
     ap.add_argument("--model", help="provider/model, e.g. openai/gpt-4.1-mini or ollama/llama3.2")
     ap.add_argument("--json", action="store_true", help="with a prompt: print one JSON object per event (for scripts and CI)")
+    ap.add_argument("--max-turns", type=positive, metavar="N", help="with a prompt: stop after N calls of the model")
+    ap.add_argument("--max-time", type=duration, metavar="TIME", help="with a prompt: stop after this long, e.g. 90s, 10m or 1h")
+    ap.add_argument("--max-cost", type=dollars, metavar="DOLLARS", help="with a prompt: stop when it cost this much at list prices")
     ap.add_argument("-v", "--version", action="version", version=f"vesper {__version__}")
     args = ap.parse_args(argv)
 
@@ -2423,6 +2445,21 @@ def _dispatch(argv: list[str]) -> int:
         piped = piped[:MAX_PIPED_CHARS] + "\n[... input cut off]"
     one_shot = bool(args.prompt or piped)
 
+    limits = None
+    if args.max_turns or args.max_time or args.max_cost:
+        from vesper import providers as prov
+        from vesper.coder import Limits
+
+        if not one_shot:
+            err_console.print("--max-turns, --max-time and --max-cost need a question: vesper --max-turns 20 \"fix the tests\"", style=ERR)
+            return 2
+        pid = cfg.get("provider") or ""
+        model = cfg.get("model") or (prov.PROVIDERS[pid].chat_model if pid in prov.PROVIDERS else "")
+        if args.max_cost and prov.known_price(pid, model) is None:
+            err_console.print("The price of this model is not known, so --max-cost cannot be kept. Use --max-turns or --max-time.", style=ERR)
+            return 2
+        limits = Limits(args.max_turns, args.max_time, args.max_cost)
+
     store = open_store()
     resume = None
     if args.cont or args.resume is not None:
@@ -2439,7 +2476,7 @@ def _dispatch(argv: list[str]) -> int:
         question = " ".join(args.prompt)
         if piped:  # `git diff | vesper "write a commit message"`: the piped text comes with the question
             question = f"{question}\n\n<stdin>\n{piped}\n</stdin>" if question else piped
-        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json)
+        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits)
 
     console.print()
     if not trust_folder(root):

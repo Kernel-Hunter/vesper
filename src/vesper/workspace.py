@@ -59,6 +59,8 @@ MAX_TASKS = 20
 
 READ_ONLY = {"list_files", "read_file", "glob", "grep"}          # same call, same answer
 CHANGES_THINGS = {"write_file", "edit_file", "run_command", "change_directory", "call_mcp"}  # after these, read again
+CIRCLE_NUDGE = ("\n[You made the same call again and got the same result. Repeating it will not change that: try "
+                "something else, or tell the user what blocks you.]")
 REPEATED = ("You already made this exact call in this turn and nothing has changed since. "
             "Use the result you have; do not call it again.")
 PLAN_REFUSAL = ("Plan mode is on: files are not changed and commands are not run yet. "
@@ -157,6 +159,7 @@ class Workspace:
     hosts: list[str] = field(default_factory=list)      # web hosts that never ask
     tasks: list[dict] = field(default_factory=list)     # [{"text", "status": pending | active | done}]
     images: list[dict] = field(default_factory=list)    # images a tool produced, shown to the model next (coder.py)
+    _recent: list = field(default_factory=list, repr=False)  # the last calls with their results, to notice circles
     _seen: set = field(default_factory=set, repr=False)  # read-only calls already answered this turn
     _running: list = field(default_factory=list, repr=False)  # stop functions of commands in progress
     waited: float = 0.0  # seconds spent waiting for the user to answer approvals
@@ -849,6 +852,19 @@ class Workspace:
         for job in list(self.jobs.values()):
             job.stop()
 
+    def note_call(self, name: str, args: tuple, result: str) -> bool:
+        """Remember a call and its result. True when the same few calls keep giving the same results."""
+        if name != "command_output":  # waiting for a background command looks the same each time
+            self._recent = [*self._recent, hash((name, repr(args), result))][-12:]
+            last = self._recent
+            return len(last) >= 3 and (len(set(last[-3:])) == 1 or len(last) >= 6 and len(set(last[-6:])) <= 2)
+        return False
+
+    def in_circles(self) -> bool:
+        """Pointing it out did not help: the turn should end before it burns more tokens."""
+        last = self._recent
+        return len(last) >= 8 and len(set(last[-8:])) == 1 or len(last) >= 12 and len(set(last)) <= 2
+
     def cancel(self) -> None:
         """The user pressed Ctrl+C or Stop: end running commands and let no new tool start.
 
@@ -895,6 +911,8 @@ class Workspace:
 
         def safe(fn, *args):
             result = checked(fn, *args)
+            if isinstance(result, str) and result != REPEATED and ws.note_call(fn.__name__, args, result):
+                result += CIRCLE_NUDGE
             if isinstance(result, str):
                 return hide_keys(result)
             if isinstance(result, list):
@@ -910,6 +928,7 @@ class Workspace:
                     return "Error: the user stopped this request. Do not continue; wait for the next message."
                 name, key = fn.__name__, (fn.__name__, args)
                 if key in ws._seen:  # a model going in circles: answer in a few tokens, not the whole file again
+                    ws.note_call(name, args, REPEATED)
                     return REPEATED
                 if name in CHANGES_THINGS:
                     ws._seen.clear()

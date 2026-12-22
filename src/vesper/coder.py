@@ -26,6 +26,7 @@ import math
 import re
 import sys
 import threading
+from dataclasses import dataclass
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -449,6 +450,73 @@ def repair_history(messages: list[BaseMessage]) -> list[BaseMessage]:
     return out
 
 
+@dataclass
+class Limits:
+    turns: int | None = None      # calls of the model for one message
+    seconds: float | None = None
+    cost: float | None = None     # dollars, at list prices
+
+
+class Spent:
+    """What one turn has used so far, held against its limits."""
+
+    def __init__(self, limits: Limits | None, session: Session) -> None:
+        self.limits, self.session = limits or Limits(), session
+        self.turns, self.cost, self.late, self.unpriced = 0, 0.0, False, False
+        self._timer = None
+        if self.limits.seconds:
+            self._timer = threading.Timer(self.limits.seconds, self._time_is_up)
+            self._timer.daemon = True
+            self._timer.start()
+
+    def _time_is_up(self) -> None:
+        self.late = True
+        self.session.workspace.cancel()  # a running command ends now, the turn at its next step
+
+    def end(self) -> None:
+        if self._timer is not None:
+            self._timer.cancel()
+
+    def add(self, reply: AIMessage, sent: list[BaseMessage]) -> None:
+        self.turns += 1
+        if self.limits.cost is None:
+            return
+        from vesper import providers as prov
+
+        provider = prov.PROVIDERS.get(self.session.provider)
+        price = prov.known_price(self.session.provider, self.session.model or (provider.chat_model if provider else ""))
+        if price is None:
+            self.unpriced = True
+            return
+        used = reply.usage_metadata or {}
+        read = used.get("input_tokens") or sum(map(_size, sent)) / CHARS_PER_TOKEN
+        wrote = used.get("output_tokens") or _size(reply) / CHARS_PER_TOKEN
+        with self.session._helper_lock:  # helpers are added to the turn's total when it ends
+            read, wrote = read + self._helped("input"), wrote + self._helped("output")
+        self.cost += (read * price["input"] + wrote * price["output"]) / 1_000_000
+
+    def _helped(self, kind: str) -> int:
+        """Tokens helpers used since the last look."""
+        now, before = self.session._helper_tokens[kind], getattr(self, "_" + kind, 0)
+        setattr(self, "_" + kind, now)
+        return max(0, now - before)
+
+    def reason(self) -> str:
+        """Why the turn must end here, or ""."""
+        limit = self.limits
+        if self.late:
+            return f"Stopped: the time limit of {limit.seconds:g} s is reached."
+        if limit.turns and self.turns >= limit.turns:
+            return f"Stopped: the limit of {limit.turns} model calls is reached."
+        if limit.cost is not None and self.unpriced:
+            return "Stopped: the price of this model is not known, so the cost limit cannot be kept."
+        if limit.cost is not None and self.cost >= limit.cost:
+            return f"Stopped: this cost about ${self.cost:.4f}, and the limit is ${limit.cost:g}."
+        if self.session.workspace.in_circles():
+            return "Stopped: the agent went in circles, with the same calls and the same results. Give it a hint, or try another model."
+        return ""
+
+
 class Session:
     """One conversation with the agent. Starts in `workspace.root`; the agent may move from there."""
 
@@ -472,6 +540,7 @@ class Session:
         self._saved = False                     # a row exists in the store
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._llm = llm
+        self.limits: Limits | None = None           # for runs nobody watches (`--max-turns` and friends)
         self.small_llm = None                       # cheaper model for summaries and titles (None: use the main one)
         self.switcher = None                        # fallback.Switcher when automatic switching is on
         self.key_index = 0                          # which of the provider's keys is in use (rotation)
@@ -1367,6 +1436,7 @@ class Session:
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
         self._stand_in_hops, self._nudged = 0, False
         self.workspace._seen.clear()
+        self.workspace._recent.clear()
         if self.workspace.hooks is not None:  # UserPromptSubmit hooks may block the message or add context
             blocked, context = self.workspace.hooks.prompt(self.workspace.root, shown or text)
             yield from self._drain()
@@ -1453,13 +1523,20 @@ class Session:
         tools = 0
         splitter = ThinkSplitter()
         drafts: dict[int, dict] = {}  # tool calls the model is still writing, by position
+        spent = Spent(self.limits, self)
+        reached = ""
+        steps = None
         try:
-            for mode, chunk in self._agent_for_cwd().stream(
+            steps = self._agent_for_cwd().stream(
                 {"messages": messages},
                 {"recursion_limit": RECURSION_LIMIT},
                 stream_mode=["messages", "updates", "values"],
-            ):
+            )
+            for mode, chunk in steps:
                 yield from self._drain()
+                if spent.late:
+                    reached = spent.reason()
+                    break
                 if mode == "messages":
                     msg, meta = chunk
                     if meta.get("langgraph_node") == "model" and isinstance(msg, AIMessageChunk):
@@ -1499,6 +1576,7 @@ class Session:
                                     if answer and (node != "model" or "token" not in streamed_model):
                                         yield "token", {"text": answer}
                                 if node == "model":
+                                    spent.add(m, final or messages)
                                     streamed_model.clear()
                                     partial = ""
                                 for call in m.tool_calls or []:
@@ -1528,6 +1606,8 @@ class Session:
                     final = chunk.get("messages")
                     if final:
                         keep(final)  # every finished step is saved, so a crash or force quit loses little
+                        if isinstance(final[-1], ToolMessage) and (reached := spent.reason()):
+                            break
             yield from self._drain()
         except BaseException as exc:
             failed = isinstance(exc, Exception)
@@ -1537,9 +1617,16 @@ class Session:
                 self._log("interrupt")
             raise
         finally:
+            spent.end()
+            if reached:
+                steps.close()
             # Keep what happened even if the turn was stopped or failed half way.
             unused = self._end_steering()
-            keep(final or messages, partial, failed)
+            keep(final or messages, partial or reached, failed)
+        if reached:
+            self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
+            self._log("interrupt", detail={"reason": reached})
+            yield "notice", {"text": reached, "limit": True}
         if repo is not None and not self.workspace.stopped:
             event = self._commit_turn(repo, turn_start, pre_dirty, shown or text)
             if event is not None:

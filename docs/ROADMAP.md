@@ -36,6 +36,9 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Repo map** (0.43.0): the first message carries a ranked outline of the project (about 1,500 tokens): the files most other files use, with their top-level classes and functions, so the agent knows where things are before it searches. Built in milliseconds without a parser; `"repo_map": false` in config.json turns it off.
 - **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
 - **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
+- **Limits for unattended runs** (0.50.0): `--max-turns`, `--max-time` and `--max-cost` stop a one-shot run between two steps and keep its work; an agent that goes in circles is told, then stopped.
+- **Your own rules** (0.50.0): `/permissions never git push` and `/permissions ask npm publish`, for commands, files, sites and MCP servers, count in every mode. `cd web && npm test` no longer asks when each part is allowed.
+- **Everyday commands** (0.50.0): `/copy`, `/diff`, `/context`, `/btw`, `/fork`, `/init`, `/sound`, `/compact` with what to keep, and Ctrl+G for your editor.
 - **Keys stay with Vesper** (0.50.0): commands, hooks and MCP servers no longer inherit the API keys saved in `~/.vesper/.env`, the sandbox cannot read that file, and a key in any tool output is blanked before the model sees it.
 - **Claude Code plugins** (0.49.0): `vesper plugin`, `/plugin` and Settings, Plugins install plugins from the official marketplace, any other, a repository or a folder. Commands, skills, hooks (with `SessionStart`, `if` filters and JSON answers) and MCP servers work; what a plugin runs is shown and approved first.
 - **A general agent again** (0.42.0): the class-project limits from 0.40 to 0.41.1 are gone: no software-only refusals, no `/search`-only web. The agent has `web_search` and `web_fetch` again and the browser opens any site (it asks per site). LangSearch stays as a search backend when `LANGSEARCH_API_KEY` is set.
@@ -81,30 +84,24 @@ Claude Code, Codex, Gemini CLI, Copilot, Qwen Code, Kimi, Vibe, OpenCode, Crush,
 Pi, Amp, Droid, Cline, Kilo Code, Cursor, Zed, Antigravity, Kiro, Warp, Junie, Augment, Devin,
 OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the work it takes.
 
-**1. Everyday commands in the terminal.** `/copy`, `/diff`, `/context`, `/init`, `/fork`, a side
-question that stays out of the conversation (`/btw`), the message box in your own editor, a sound
-when an answer ends or waits, and `/compact` with a note on what to keep.
+**1. Instructions everywhere.** A global instruction file, nested ones for subfolders, and
+imports. `.gitignore` respected in searches.
 
-**2. Rules you can trust.** Commands, files and sites that are never allowed or always ask, in
-every mode. Each part of `cd x && npm test` is checked, so it stops asking for what is allowed.
-A global instruction file, nested ones, and imports. `.gitignore` respected in searches.
+**2. Work that runs without you.** Dropped connections are retried; `/goal` works on until a second
+model says it is done; answers that match a JSON schema. Then the **GitHub Action** on pull requests
+and `@vesper` comments, and waiting for a limit to reset.
 
-**3. Work that runs without you.** Limits on turns, cost and time; an agent that goes in circles is
-stopped; dropped connections are retried; `/goal` works on until a second model says it is done;
-answers that match a JSON schema. Then the **GitHub Action** on pull requests and `@vesper`
-comments, and waiting for a limit to reset.
-
-**4. The agent asks.** A question with options you click or pick, in the terminal, the app, Telegram
+**3. The agent asks.** A question with options you click or pick, in the terminal, the app, Telegram
 and editors, instead of a guess.
 
-**5. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;
+**4. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;
 review of a branch or pull request on request; commit, push and open a pull request from the app.
 
-**6. The desktop app.** The `@` picker, a live preview where you click an element and say what to
+**5. The desktop app.** The `@` picker, a live preview where you click an element and say what to
 change, a terminal, notifications that open the right conversation, schedules, setup scripts for
 worktrees, the same request on several models with the best one kept.
 
-**7. Reach.** Signing in to hosted MCP servers, your own agents from files (and the ones in
+**6. Reach.** Signing in to hosted MCP servers, your own agents from files (and the ones in
 plugins), definitions and references from the language server, registries the sandbox may reach,
 helpers that edit in their own worktree, a status line of your own, typing while it works in the
 terminal.

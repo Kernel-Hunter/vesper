@@ -24,6 +24,8 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 - [ ] `cd web && git status` runs without a question in ask mode; `git status & del x` asks.
 - [ ] `/copy` with an answer that has é, 你 and an emoji: paste it in Notepad. `Ctrl+G` opens Notepad,
       and the text is back in the message box after closing it. `/sound on` plays a sound.
+- [ ] `vesper --max-time 5 --mode yolo "run: ping -n 60 127.0.0.1"` ends after about 5 seconds, no
+      `ping.exe` is left, and `echo %ERRORLEVEL%` says 3.
 - [ ] Two changes at once: run `vesper plugin install superpowers --yes` in one window while you
       turn another plugin off in the app. Both changes must be there afterwards.
 

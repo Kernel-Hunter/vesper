@@ -507,6 +507,20 @@ commands there. Pass `--mode auto-edit` or `--mode yolo` when you want them.
 vesper --json --mode auto-edit "fix the failing test" | jq -c 'select(.type == "result")'
 ```
 
+A run nobody watches can have limits. It stops between two steps, keeps the work done so far
+and exits with code 3 (0 is done, 1 an error, 2 wrong use):
+
+```bash
+vesper --max-turns 30 --max-time 15m --max-cost 0.50 --mode auto-edit "fix the failing test"
+```
+
+`--max-turns` counts calls of the model. `--max-time` also ends a command that is still running.
+`--max-cost` uses list prices, so it needs a model whose price is known. The last step can go a
+little over a limit.
+
+In every mode, an agent that repeats the same calls with the same results is told so, and
+stopped when that does not help.
+
 ## Pick up an earlier conversation
 
 Press **Ctrl+R** at the prompt, or type `/resume`. A list of your conversations opens,
