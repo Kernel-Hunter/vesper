@@ -133,7 +133,7 @@ def stops_vesper(command: str) -> bool:
 
 def _refuse_hidden(new: str, old: str) -> None:
     """The model sees `[hidden key]` where a file holds one of the user's keys; saving that would lose the key."""
-    if new.count(HIDDEN) > old.count(HIDDEN):
+    if hide_keys(old) != old and new.count(HIDDEN) > old.count(HIDDEN):
         raise ToolError(f"{HIDDEN} stands for an API key of the user that is hidden from you, so writing it would "
                         "destroy or break the key. Change only the other lines with edit_file, or read the key from "
                         "an environment variable.")
@@ -547,7 +547,6 @@ class Workspace:
             raise ToolError("old_string is empty. Use write_file to replace a whole file.")
         if old_string == new_string:
             raise ToolError("old_string and new_string are the same.")
-        _refuse_hidden(new_string, old_string)
         if old_string not in text and "\\n" in old_string and "\n" not in old_string:
             # Small models sometimes escape the newlines twice: "\\n" arrives as backslash + n.
             old_string, new_string = _unescape(old_string), _unescape(new_string)
@@ -571,6 +570,7 @@ class Workspace:
             start, end = blocks[0]
             new_text = text[:start] + _fit_block(text[start:end], old_string, new_string) + text[end:]
             hits, how = 1, "; matched ignoring indentation"
+        _refuse_hidden(new_text, text)
         check = diagnostics.start(p, original) if self.mode != "plan" else None
         self._gate("edit", {"tool": "edit_file", "path": self.rel(p), "diff": _diff(self.rel(p), text, new_text)},
                    strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
