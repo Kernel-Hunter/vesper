@@ -800,6 +800,7 @@ class Session:
         feedback = ws.hooks.stop(ws.root, text_of(last.content), self._stop_rounds > 0)
         if not feedback:
             return None
+        feedback = hide_keys(feedback)
         self._stop_rounds += 1
         self._event("notice", {"text": "A Stop hook sent the agent back to work."})
         self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)

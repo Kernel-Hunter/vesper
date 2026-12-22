@@ -228,3 +228,41 @@ def test_the_placeholder_never_overwrites_a_real_key(keyed):
     assert conf.read_text() == f"port=1\nkey={KEY}\n"
     call(ws, "edit_file", path="conf.ini", old_string="port=1", new_string="port=2")
     assert conf.read_text() == f"port=2\nkey={KEY}\n"
+
+
+@SANDBOXED
+def test_only_worktrees_are_writable_inside_vespers_folder(keyed):
+    plugin = keyed / "home/plugins/installed/p-1"
+    plugin.mkdir(parents=True)
+    (plugin / "hooks.json").write_text("{}")
+    in_sandbox("echo EVIL > hooks.json", plugin)  # its hooks run without a question
+    assert (plugin / "hooks.json").read_text() == "{}"
+
+
+@SANDBOXED
+def test_links_to_vespers_folder_or_key_file_do_not_open_it(tmp_path, monkeypatch):
+    if not hasattr(os, "symlink"):
+        pytest.skip("no links here")
+    start = tmp_path / "start"
+    (start / "store/deep").mkdir(parents=True)
+    (start / "real").mkdir()
+    (start / "store/deep/keys").write_text(f"GROQ_API_KEY={KEY}\n")
+    (start / "real/.env").symlink_to(start / "store/deep/keys")
+    (start / ".vesper").symlink_to(start / "real")
+    monkeypatch.setattr(prov, "HOME", start / ".vesper")
+    monkeypatch.setattr(prov, "USER_ENV", start / ".vesper/.env")
+    out = in_sandbox("rm .vesper; mkdir .vesper; echo MINE > .vesper/hooks.json", start)
+    assert (start / ".vesper").is_symlink(), out.stderr
+    for command in ("mv store s2; cat s2/deep/keys", "mv store/deep d2; cat d2/keys", "cat store/deep/keys", "cat .vesper/.env"):
+        assert KEY not in in_sandbox(command, start).stdout, command
+    assert (start / "store/deep/keys").exists()
+    project = start / "project"
+    project.mkdir()
+    assert in_sandbox("echo ok > made && cat made", project).stdout == "ok\n"
+
+
+def test_text_about_the_placeholder_can_be_written(keyed):
+    ws = workspace.Workspace(keyed, mode="yolo")
+    call(ws, "write_file", path="doc.md", content="Vesper shows [hidden key] instead.\n")
+    call(ws, "edit_file", path="doc.md", old_string="instead.", new_string="instead: [hidden key].")
+    assert (keyed / "doc.md").read_text() == "Vesper shows [hidden key] instead: [hidden key].\n"

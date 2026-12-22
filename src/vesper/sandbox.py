@@ -110,9 +110,17 @@ def _above(path: str) -> list[str]:
 
 
 def _inside_own(root: Path) -> str | None:
-    """The project when it lies in Vesper's folder, as the copies of `/git worktree` do."""
+    """The project when it is one of the copies `/git worktree` keeps in Vesper's folder. Nothing
+    else there may be written: plugins bring hooks, which run without a question."""
     project = Path(root).resolve()
-    return str(project) if Path(_own_folder()) in project.parents else None
+    return str(project) if Path(_own_folder(), "worktrees") in project.parents else None
+
+
+def _names() -> list[str]:
+    """Vesper's folder and key file as they are named, which can be links to somewhere else."""
+    from vesper import providers
+
+    return [str(p.parent.resolve() / p.name) for p in (providers.HOME, providers.USER_ENV)]
 
 
 def _quote(path: str) -> str:
@@ -122,7 +130,8 @@ def _quote(path: str) -> str:
 def seatbelt_profile(root: Path) -> str:
     folders = " ".join(f"(subpath {_quote(p)})" for p in writable(root))
     inside = _inside_own(root)
-    fixed = " ".join(f"(literal {_quote(p)})" for p in sorted({_own_folder(), _key_file(), *_above(_own_folder()), *_above(_key_file())}))
+    fixed = " ".join(f"(literal {_quote(p)})" for p in sorted(
+        {q for p in (_own_folder(), _key_file(), *_names()) for q in (p, *_above(p))}))
     return f"""(version 1)
 (allow default)
 (deny file-write*)
@@ -150,13 +159,28 @@ def wrap(command: str, root: Path) -> list[str]:
     if which == "bubblewrap":
         args = list(BWRAP)
         folders = writable(root)
-        for folder in folders:
-            args += ["--bind", folder, folder]
         own = _own_folder()
-        if os.path.isdir(own):
-            for folder in _above(own):  # a mount point cannot be moved
-                if any(Path(f) in Path(folder).parents for f in folders):
-                    args += ["--bind", folder, folder]
+        if not os.path.isdir(own):
+            for folder in folders:
+                args += ["--bind", folder, folder]
+        else:
+            above = [Path(p) for p in sorted({*_above(own), *_above(_key_file())})]
+
+            def open_up(folder: str) -> None:
+                nonlocal args
+                args += ["--bind", folder, folder]
+                for p in above:  # a mount point cannot be moved
+                    if Path(folder) in p.parents:
+                        args += ["--bind", str(p), str(p)]
+
+            for folder in folders:
+                open_up(folder)
+            for link in filter(os.path.islink, _names()):  # a link can only be kept by closing its folder
+                holder = os.path.dirname(link)
+                args += ["--ro-bind", holder, holder]
+                for folder in folders:
+                    if Path(holder) in Path(folder).parents:
+                        open_up(folder)
             args += ["--ro-bind", own, own]
             if inside := _inside_own(root):
                 args += ["--bind", inside, inside]
