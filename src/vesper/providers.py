@@ -37,8 +37,13 @@ USER_ENV = HOME / ".env"
 # Only the app's own key file. A .env in whatever folder Vesper runs in belongs to that project.
 # Variables set in the shell win over the file. The terminal and the desktop app both write
 # this file, so it is read again whenever it changes (see refresh_keys).
-_FROM_SHELL = frozenset(os.environ)
+_SHELL = dict(os.environ)
+_FROM_SHELL = frozenset(_SHELL)
 _env_state: dict = {"mtime": None, "keys": set()}
+
+
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+_seen: set[str] = set()  # every secret value read from that file since Vesper started, also replaced ones
 
 
 def refresh_keys() -> None:
@@ -50,6 +55,7 @@ def refresh_keys() -> None:
     if mtime == _env_state["mtime"]:
         return
     values = {k: v for k, v in (dotenv_values(USER_ENV) if mtime is not None else {}).items() if v}
+    _seen.update(v for k, v in values.items() if SECRET_NAME.search(k))
     for key in _env_state["keys"] - set(values):  # removed from the file since the last read
         if key not in _FROM_SHELL:
             os.environ.pop(key, None)
@@ -189,6 +195,46 @@ def context_tokens(provider: str | None, model: str | None = None) -> int:
     return context_window(provider, model)[0]
 
 
+HIDDEN = "[hidden key]"
+MIN_SECRET = 8  # shorter values are words like "none"; hiding them would garble ordinary text
+
+
+def _saved_secrets() -> set[str]:
+    refresh_keys()
+    return {k for k in _env_state["keys"] if SECRET_NAME.search(k)}
+
+
+def child_env(**extra: str) -> dict[str, str]:
+    """The environment for a program Vesper starts: without the keys saved in ~/.vesper/.env, which
+    are for Vesper alone. What the user set in the shell that started Vesper stays."""
+    env = dict(os.environ)
+    for name in _saved_secrets():
+        env.pop(name, None)
+        if name in _SHELL:
+            env[name] = _SHELL[name]
+    return {**env, **extra}
+
+
+def key_hider():
+    """A function that blanks every key Vesper knows in a text. Files and commands can show one
+    in many ways, so this sits between all of them and the model."""
+    names = _saved_secrets() | {n for p in PROVIDERS.values() if p.key_env
+                                for n in (p.key_env, *(f"{p.key_env}_{i}" for i in range(2, MAX_KEYS + 1)))}
+    found = _seen | {os.environ.get(n, "") for n in names}
+    values = sorted((v for v in found if len(v) >= MIN_SECRET), key=len, reverse=True)
+
+    def hide(text: str) -> str:
+        for value in values:
+            text = text.replace(value, HIDDEN)
+        return text
+
+    return hide
+
+
+def hide_keys(text: str) -> str:
+    return key_hider()(text)
+
+
 MAX_KEYS = 9  # GROQ_API_KEY, then GROQ_API_KEY_2 ... GROQ_API_KEY_9
 
 
@@ -266,7 +312,7 @@ def start_ollama(wait: float = 25) -> bool:
               | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if os.name == "nt" else {"start_new_session": True})
     try:
         host = base.split("://", 1)[1].split("/", 1)[0]  # serve on the port Vesper will ask
-        subprocess.Popen([exe, "serve"], env={**os.environ, "OLLAMA_HOST": host}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        subprocess.Popen([exe, "serve"], env=child_env(OLLAMA_HOST=host), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          close_fds=True, **group)
     except OSError:
         return False

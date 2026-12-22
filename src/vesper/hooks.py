@@ -38,6 +38,8 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
+from vesper.providers import child_env, hide_keys
+
 EVENTS = ("PreToolUse", "PostToolUse", "UserPromptSubmit", "Stop", "SessionStart")
 TIMEOUT = 60          # seconds, unless a hook sets its own
 MAX_TIMEOUT = 600
@@ -249,8 +251,7 @@ def matches(matcher: str, tool: str) -> bool:
 def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     """Run one hook. (exit code, stdout, stderr); the code is None if it could not finish."""
     posix = os.name == "posix"
-    env = {**os.environ, "VESPER_PROJECT_DIR": str(cwd), "CLAUDE_PROJECT_DIR": str(cwd),
-           "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    env = child_env(VESPER_PROJECT_DIR=str(cwd), CLAUDE_PROJECT_DIR=str(cwd), PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
     command = hook.command
     if hook.root:
         from vesper.plugins import fill
@@ -285,7 +286,7 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     def text(b: bytes) -> str:
         from vesper.workspace import decode_output
 
-        s = decode_output(b or b"").strip()
+        s = hide_keys(decode_output(b or b"").strip())
         limit = MAX_JSON if s.startswith("{") else MAX_OUTPUT
         return s if len(s) <= limit else s[:limit] + "\n... (cut)"
 

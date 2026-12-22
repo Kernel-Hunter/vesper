@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 from vesper import onboarding
+from vesper.providers import child_env
 
 TIMEOUT_S = 20
 
@@ -45,7 +46,7 @@ def git(cwd: str | Path, *args: str, timeout: float = TIMEOUT_S, raw: bool = Fal
     """Runs git; (exit code, output). Never raises: no git, a timeout or a bad folder give 127, 124 or 1."""
     try:
         proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                              timeout=timeout, stdin=subprocess.DEVNULL, errors="replace")
+                              timeout=timeout, stdin=subprocess.DEVNULL, errors="replace", env=child_env())
     except FileNotFoundError:
         return 127, "git is not installed"
     except subprocess.TimeoutExpired:

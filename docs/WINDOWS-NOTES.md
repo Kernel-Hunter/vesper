@@ -13,6 +13,11 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       no command sandbox on this system, with no advice to install bubblewrap.
 - [ ] * The marks at the start of each line show as signs, not as boxes or question marks.
 - [ ] `vesper doctor --json | python -m json.tool` works, and exits with 1 with a wrong API key.
+- [ ] Saved keys stay with Vesper: with a key saved through `/key`, ask Vesper in yolo mode to run
+      `set` and `powershell -c "Get-ChildItem Env:"`. No saved key may show. A variable you set
+      with `$env:NAME` before starting Vesper must still show.
+- [ ] The desktop app: when an approval card appears while you type a message, Enter must not
+      approve it.
 - [ ] Two changes at once: run `vesper plugin install superpowers --yes` in one window while you
       turn another plugin off in the app. Both changes must be there afterwards.
 

@@ -37,6 +37,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from vesper.providers import child_env
+
 PROTOCOL = "2025-06-18"
 START_TIMEOUT_S = 60.0      # `npx -y package` downloads the server the first time
 CALL_TIMEOUT_S = 120.0
@@ -174,7 +176,7 @@ class _Stdio:
 
     def __init__(self, name: str, spec: dict, cwd: str):
         command = [_expand(spec["command"]), *[str(a) for a in _expand(spec.get("args") or [])]]
-        env = {**os.environ, **{str(k): str(v) for k, v in _expand(spec.get("env") or {}).items()}}
+        env = {**child_env(), **{str(k): str(v) for k, v in _expand(spec.get("env") or {}).items()}}
         log = _home() / "logs"
         log.mkdir(parents=True, exist_ok=True)
         self._stderr = open(log / f"mcp-{name}.log", "ab")  # noqa: SIM115 - closed in close()
