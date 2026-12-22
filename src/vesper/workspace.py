@@ -36,6 +36,7 @@ from pathlib import Path
 from langchain.tools import tool
 
 from vesper import diagnostics, hooks, permissions
+from vesper.providers import child_env, hide_keys, key_hider
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".mypy_cache",
@@ -206,10 +207,11 @@ class Workspace:
 
     @staticmethod
     def _is_secret(p: Path) -> bool:
-        home = Path.home()
+        from vesper import providers
+
         if SECRET_NAMES.match(p.name):
             return True
-        return p.name == ".env" and p.parent.name == ".vesper" and p.parent.parent == home
+        return p in (providers.USER_ENV, providers.USER_ENV.resolve(), Path.home() / ".vesper" / ".env")
 
     @staticmethod
     def _is_credential_path(p: Path) -> bool:
@@ -721,14 +723,16 @@ class Workspace:
         proc = subprocess.Popen(
             sb.wrap(command, self.root) if boxed else command, shell=not boxed, cwd=self.root, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=posix,
-            env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+            env=child_env(VESPER_AGENT="1", PAGER="cat", GIT_PAGER="cat", TERM="dumb", PYTHONUTF8="1", PYTHONIOENCODING="utf-8"),
         )
         tree = _ProcessTree(proc)
         chunks: list[str] = []
 
+        hide = key_hider()
+
         def pump() -> None:
             for raw in iter(proc.stdout.readline, b""):
-                line = decode_output(raw)
+                line = hide(decode_output(raw))
                 chunks.append(line)
                 if self.on_output is not None:
                     try:
@@ -850,6 +854,15 @@ class Workspace:
         ws = self
 
         def safe(fn, *args):
+            result = checked(fn, *args)
+            if isinstance(result, str):
+                return hide_keys(result)
+            if isinstance(result, list):
+                return [{**part, "text": hide_keys(part["text"])} if isinstance(part, dict) and isinstance(part.get("text"), str)
+                        else part for part in result]
+            return result
+
+        def checked(fn, *args):
             # One tool at a time, in the order the model asked: a model may call several at
             # once, and "go to folder" next to "edit file" must not race.
             with ws._turn:
@@ -979,7 +992,7 @@ class _Job:
             self.proc = subprocess.Popen(
                 sb.wrap(command, cwd) if boxed else command, shell=not boxed, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT, start_new_session=posix,
-                env={**os.environ, "VESPER_AGENT": "1", "PAGER": "cat", "GIT_PAGER": "cat", "TERM": "dumb", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+                env=child_env(VESPER_AGENT="1", PAGER="cat", GIT_PAGER="cat", TERM="dumb", PYTHONUTF8="1", PYTHONIOENCODING="utf-8"),
                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}))
         except OSError as exc:
             raise ToolError(f"Could not start the command: {exc.strerror or exc}") from None
@@ -988,8 +1001,9 @@ class _Job:
         threading.Thread(target=self._pump, daemon=True, name=f"job-{number}").start()
 
     def _pump(self) -> None:
+        hide = key_hider()
         for raw in iter(self.proc.stdout.readline, b""):
-            line = decode_output(raw)
+            line = hide(decode_output(raw))
             with self._lock:
                 self._buf.append(line)
                 self._size += len(line)

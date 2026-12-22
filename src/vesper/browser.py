@@ -32,6 +32,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from vesper.providers import child_env
+
 START_TIMEOUT_S = 30
 LOAD_TIMEOUT_S = 15
 SETTLE_S = 0.6           # after a load, for pages that keep rendering with JavaScript
@@ -234,7 +236,7 @@ class Browser:
             with open(errors, "wb") as err:
                 self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=err,
                                              start_new_session=posix,
-                                             env={k: v for k, v in os.environ.items() if k != "__COMPAT_LAYER"},
+                                             env={k: v for k, v in child_env().items() if k != "__COMPAT_LAYER"},
                                              **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}))
         except OSError as exc:
             raise BrowserError(f"could not start the browser: {exc.strerror or exc}") from None

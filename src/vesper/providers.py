@@ -37,7 +37,8 @@ USER_ENV = HOME / ".env"
 # Only the app's own key file. A .env in whatever folder Vesper runs in belongs to that project.
 # Variables set in the shell win over the file. The terminal and the desktop app both write
 # this file, so it is read again whenever it changes (see refresh_keys).
-_FROM_SHELL = frozenset(os.environ)
+_SHELL = dict(os.environ)
+_FROM_SHELL = frozenset(_SHELL)
 _env_state: dict = {"mtime": None, "keys": set()}
 
 
@@ -187,6 +188,45 @@ def _served_window(provider: str, model: str) -> int | None:
 def context_tokens(provider: str | None, model: str | None = None) -> int:
     """The documented, requested or assumed context window for this model."""
     return context_window(provider, model)[0]
+
+
+SECRET_NAME = re.compile(r"KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
+MIN_SECRET = 8  # shorter values are words like "none"; hiding them would garble ordinary text
+
+
+def _saved_secrets() -> set[str]:
+    refresh_keys()
+    return {k for k in _env_state["keys"] if SECRET_NAME.search(k)}
+
+
+def child_env(**extra: str) -> dict[str, str]:
+    """The environment for a program Vesper starts: without the keys saved in ~/.vesper/.env, which
+    are for Vesper alone. What the user set in the shell that started Vesper stays."""
+    env = dict(os.environ)
+    for name in _saved_secrets():
+        env.pop(name, None)
+        if name in _SHELL:
+            env[name] = _SHELL[name]
+    return {**env, **extra}
+
+
+def key_hider():
+    """A function that blanks every key Vesper knows in a text. Files and commands can show one
+    in many ways, so this sits between all of them and the model."""
+    names = _saved_secrets() | {n for p in PROVIDERS.values() if p.key_env
+                                for n in (p.key_env, *(f"{p.key_env}_{i}" for i in range(2, MAX_KEYS + 1)))}
+    values = sorted({v for n in names if len(v := os.environ.get(n, "")) >= MIN_SECRET}, key=len, reverse=True)
+
+    def hide(text: str) -> str:
+        for value in values:
+            text = text.replace(value, "[hidden key]")
+        return text
+
+    return hide
+
+
+def hide_keys(text: str) -> str:
+    return key_hider()(text)
 
 
 MAX_KEYS = 9  # GROQ_API_KEY, then GROQ_API_KEY_2 ... GROQ_API_KEY_9

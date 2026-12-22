@@ -99,6 +99,7 @@ from vesper.ui import (
     tool_start_line,
     turn_footer,
 )
+from vesper.providers import child_env
 
 __all__ = ["main", "App", "console", "banner", "TOOL_LABELS", "summarize_args", "summarize_output",
            "ACCENT", "MUTED", "OK", "ERR", "WARN", "load_config"]
@@ -1686,7 +1687,7 @@ class App:
             self.cd(moved.group("to") or "~")
             return
         try:
-            proc = subprocess.run(command, shell=True, cwd=self.root)
+            proc = subprocess.run(command, shell=True, cwd=self.root, env=child_env())
             if proc.returncode:
                 note(f"exit code {proc.returncode}", WARN)
         except KeyboardInterrupt:

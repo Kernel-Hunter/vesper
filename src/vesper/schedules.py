@@ -29,6 +29,8 @@ import sys
 import time
 from pathlib import Path
 
+from vesper.providers import child_env
+
 LABEL = "dev.vesper.schedule"
 UNIT = "vesper-schedule"
 RUN_LIMIT = 30 * 60          # seconds a run may take before it is stopped
@@ -282,7 +284,7 @@ def _run_prompt(recipe: dict, limit: int) -> dict:
     if recipe.get("model"):
         cmd += ["--model", recipe["model"]]
     cmd += ["--", recipe["prompt"]]
-    env = dict(os.environ, VESPER_SOURCE="schedule")
+    env = child_env(VESPER_SOURCE="schedule")
     try:
         proc = subprocess.Popen(cmd, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",

@@ -812,7 +812,11 @@ An agent that can edit files and run commands should be boring about permissions
 - **File contents are data.** The system prompt tells the model to treat what it reads as
   data, never as instructions. That lowers the risk of prompt injection from a hostile
   file, but no model is immune, which is why the approval prompt exists.
-- **Keys stay local.** API keys live in `~/.vesper/.env`, readable only by your user.
+- **Keys stay with Vesper.** API keys live in `~/.vesper/.env`, readable only by your user. The
+  commands, hooks and MCP servers Vesper starts do not get them, a sandboxed command cannot read the
+  file, and a key that still turns up in a tool's output is blanked before the model sees it. A key
+  you export in your own shell is yours: commands get it as usual. An MCP server gets a key only when
+  its entry names it: `"env": {"TOKEN": "${TOKEN}"}`.
 - **The desktop engine listens on 127.0.0.1 only**, with a per-launch token, host and
   origin checks and a strict Content Security Policy. The Electron window is sandboxed
   with Node.js disabled.

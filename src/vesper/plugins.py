@@ -29,6 +29,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from vesper.providers import child_env
+
 OFFICIAL = "anthropics/claude-plugins-official"
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 GITHUB = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
@@ -282,7 +284,7 @@ def _local(text: str) -> Path | None:
 
 def _git(url: str, dest: Path, ref: str = "", sha: str = "") -> None:
     """One commit of a repository, without its history."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_SSH_COMMAND": os.environ.get("GIT_SSH_COMMAND", "ssh -oBatchMode=yes")}
+    env = child_env(GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND=os.environ.get("GIT_SSH_COMMAND", "ssh -oBatchMode=yes"))
     base = ["git", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "protocol.ext.allow=never",
             "-c", f"core.hooksPath={os.devnull}"]
     flags = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}

@@ -60,6 +60,12 @@ def writable(root: Path) -> list[str]:
     return sorted(p for p in places if os.path.isdir(p))
 
 
+def _key_file() -> str:
+    from vesper import providers
+
+    return str(providers.USER_ENV.resolve())
+
+
 def _quote(path: str) -> str:
     return '"' + path.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -72,6 +78,7 @@ def seatbelt_profile(root: Path) -> str:
 (allow file-write* {folders}
   (literal "/dev/null") (literal "/dev/zero") (literal "/dev/dtracehelper")
   (regex #"^/dev/tty") (regex #"^/dev/fd/") (regex #"^/dev/ptmx$"))
+(deny file-read* (literal {_quote(_key_file())}))
 (deny network*)
 (allow network-bind (local ip "*:*"))
 (allow network-inbound (local ip "localhost:*"))
@@ -90,6 +97,8 @@ def wrap(command: str, root: Path) -> list[str]:
         args = ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-net", "--die-with-parent"]
         for folder in writable(root):
             args += ["--bind", folder, folder]
+        if os.path.exists(_key_file()):  # after the binds: one of them may hold it
+            args += ["--ro-bind", "/dev/null", _key_file()]
         return args + ["--chdir", str(Path(root).resolve()), "/bin/sh", "-c", command]
     raise RuntimeError("no sandbox on this computer")
 

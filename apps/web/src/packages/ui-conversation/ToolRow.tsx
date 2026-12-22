@@ -119,7 +119,7 @@ function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msg
       {waiting
         ? (
           <div className="approval-actions">
-            <button type="button" className="btn primary" disabled={a.sending} onClick={() => answer('yes')} autoFocus>Allow</button>
+            <button type="button" className="btn primary" disabled={a.sending} onClick={() => answer('yes')}>Allow</button>
             {a.strict
               ? <span className="dim">Needs a yes every time.</span>
               : (

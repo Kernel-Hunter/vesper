@@ -27,6 +27,8 @@ from pathlib import Path
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
 
+from vesper.providers import child_env
+
 FIRST_WAIT = 8.0   # seconds for a server that is still starting (startup plus the first analysis)
 WAIT = 3.0         # seconds for a server already running
 SETTLE = 0.15      # after the first report, how long to wait for a later one that replaces it
@@ -182,7 +184,7 @@ class Server:
         self._reports: dict[str, tuple[int, int | None, list]] = {}  # path key: (count, version, diagnostics)
         self.proc = subprocess.Popen(
             command, cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            env={**os.environ, "NO_COLOR": "1"},
+            env=child_env(NO_COLOR="1"),
             **({"start_new_session": True} if os.name == "posix" else
                {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}))
         threading.Thread(target=self._read, daemon=True, name=f"lsp-{spec.name}").start()
