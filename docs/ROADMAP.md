@@ -35,6 +35,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Subagents** (0.28.0): a `subagent` tool hands a self-contained question to a helper with a fresh context and read-only tools (files and the web); only its findings come back. Up to four run at once, their steps show live, their tokens count toward the answer, and stopping the answer stops them.
 - **Repo map** (0.43.0): the first message carries a ranked outline of the project (about 1,500 tokens): the files most other files use, with their top-level classes and functions, so the agent knows where things are before it searches. Built in milliseconds without a parser; `"repo_map": false` in config.json turns it off.
 - **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
+- **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
 - **Claude Code plugins** (0.49.0): `vesper plugin`, `/plugin` and Settings, Plugins install plugins from the official marketplace, any other, a repository or a folder. Commands, skills, hooks (with `SessionStart`, `if` filters and JSON answers) and MCP servers work; what a plugin runs is shown and approved first.
 - **A general agent again** (0.42.0): the class-project limits from 0.40 to 0.41.1 are gone: no software-only refusals, no `/search`-only web. The agent has `web_search` and `web_fetch` again and the browser opens any site (it asks per site). LangSearch stays as a search backend when `LANGSEARCH_API_KEY` is set.
 - **Sandboxed commands** (0.39.0): in `auto-edit` mode a command no rule covers runs without asking inside Seatbelt (macOS) or bubblewrap (Linux): writes only in the project and temp folders, no internet, servers on localhost still reachable. A command that fails there can be run outside after a yes.
@@ -78,5 +79,5 @@ Picked from a look at Claude Code, Codex, OpenCode, Aider, DeepSeek Harness and 
 (December 2026), ranked by what moves coding quality and adoption most.
 
 1. **GitHub Action.** Run Vesper on pull requests and on `@vesper` comments in issues, with its answer posted back.
-2. **Status line and `/doctor`.** A configurable status line and a command that checks keys, models, MCP servers and the sandbox.
+2. **Status line.** Your own line of text or command output under the prompt.
 3. **Schedules in the desktop app.** List, add and pause recipes, and open their runs.
