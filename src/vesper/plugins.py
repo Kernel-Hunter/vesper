@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -73,8 +74,14 @@ def _load() -> dict:
 
 def _save(data: dict) -> None:
     folder().mkdir(parents=True, exist_ok=True)
+    try:
+        json.loads((folder() / "plugins.json").read_text(encoding="utf-8"))
+    except OSError:
+        pass
+    except ValueError:  # somebody's edit went wrong: keep what they had
+        os.replace(folder() / "plugins.json", folder() / "plugins.json.broken")
     tmp = folder() / f"plugins.json.{os.getpid()}.tmp"
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
     os.replace(tmp, folder() / "plugins.json")
 
 
@@ -161,18 +168,40 @@ def fill(value, root: str):
     return value
 
 
+def _server(spec) -> dict | None:
+    """`spec` with only the fields `mcp.py` uses, each of its type, so that what is shown is what runs."""
+    if not isinstance(spec, dict) or "\\u0000" in json.dumps(spec):
+        return None
+    kinds = {"type": str, "command": str, "args": list, "env": dict, "cwd": str, "url": str, "headers": dict}
+    good = {k: spec[k] for k in kinds if spec.get(k) is not None}
+    if any(not isinstance(v, kinds[k]) for k, v in good.items()) or not ("command" in good or "url" in good):
+        return None
+    if "args" in good:
+        good["args"] = [str(a) for a in good["args"]]
+    return good | {k: spec[k] for k in ("timeout", "startup_timeout", "disabled")
+                   if isinstance(spec.get(k), (int, float))}
+
+
 def mcp_servers(plugin: dict) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for table in _tables(plugin, "mcpServers", ".mcp.json"):
         for name, spec in table.items():
-            if isinstance(spec, dict):
+            if (spec := _server(spec)) is not None:
                 out.setdefault(name, fill(spec, plugin["root"]))
     return out
 
 
+def quoted(words: list[str]) -> str:
+    return subprocess.list2cmdline(words) if os.name == "nt" else shlex.join(words)
+
+
 def _clean(text) -> str:
-    """One visible line: an escape code in a plugin's file must not hide what it runs."""
-    return "".join(c if c.isprintable() else " " for c in str(text))
+    """One line where every character shows: a line break or an escape code must not hide what runs."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape", "surrogatepass").decode() for c in str(text))
+
+
+def _about(text) -> str:
+    return _clean(" ".join(str(text or "").split()))
 
 
 def _runs(plugin: dict) -> list[str]:
@@ -181,11 +210,14 @@ def _runs(plugin: dict) -> list[str]:
 
     out = []
     for table in hook_tables(plugin):
-        out += [f"hook, {h.event}{f' ({h.matcher})' if h.matcher else ''}: {h.command}"
+        out += [f"hook, {h.event}{f' ({h.condition or h.matcher})' if h.condition or h.matcher else ''}: {h.command}"
                 for h in hooks.parse_table(table, "plugin", "")]
     for name, spec in mcp_servers(plugin).items():
-        args = spec.get("args") if isinstance(spec.get("args"), list) else []
-        out.append(f"MCP server {name}: {spec.get('url') or ' '.join(map(str, [spec.get('command'), *args]))}")
+        what = [spec["url"]] if "url" in spec else []
+        what += [quoted([spec["command"], *spec.get("args", [])])] if "command" in spec else []
+        what += [f"{label} {k}={v}" for label, key in (("with", "env"), ("sends", "headers")) for k, v in spec.get(key, {}).items()]
+        what += [f"in {spec['cwd']}"] if "cwd" in spec else []
+        out.append(f"MCP server {name}: {', '.join(what)}")
     return [_clean(line) for line in out]
 
 
@@ -207,6 +239,15 @@ def git_url(text: str) -> str | None:
     if GITHUB.fullmatch(text):
         return f"https://github.com/{text.removesuffix('.git')}.git"
     return text if REMOTE.fullmatch(text) else None
+
+
+def _local(text: str) -> Path | None:
+    """The folder `text` names. Only a path that looks like one counts: a project may hold a folder
+    called `owner/repo`, and must not pass for the repository."""
+    if not text.startswith((".", "/", "~", "\\")) and not re.match(r"[A-Za-z]:[\\/]", text):
+        return None
+    path = Path(text).expanduser()
+    return path if path.is_dir() else None
 
 
 def _git(url: str, dest: Path, ref: str = "", sha: str = "") -> None:
@@ -232,23 +273,19 @@ def _git(url: str, dest: Path, ref: str = "", sha: str = "") -> None:
 
 
 def _copy(src: Path, dst: Path) -> None:
+    """Copy a plugin without links: one could point out of it, or somewhere else once it is moved.
+    A link to a file of the plugin becomes a copy of that file; other links are left out."""
     root = src.resolve()
 
     def ignore(where: str, names: list[str]) -> list[str]:
-        drop = [".git"] if ".git" in names else []
-        for name in names:
-            path = Path(where, name)
-            if path.is_symlink():
-                target = path.resolve()
-                if root not in target.parents or os.path.isabs(os.readlink(path)) or not target.exists():
-                    drop.append(name)
-        return drop
+        return [n for n in names if n == ".git" or (p := Path(where, n)).is_symlink()
+                and not (p.is_file() and root in p.resolve().parents and ".git" not in p.resolve().relative_to(root).parts)]
 
-    shutil.copytree(src, dst, symlinks=True, ignore=ignore)
+    shutil.copytree(src, dst, ignore=ignore)
 
 
-def _digest(root: Path) -> str:
-    out = hashlib.sha256()
+def _digest(root: Path, manifest: dict) -> str:
+    out = hashlib.sha256(json.dumps(manifest, sort_keys=True).encode())
     for path in sorted(p for p in root.rglob("*") if p.is_file()):
         out.update(path.relative_to(root).as_posix().encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
     return out.hexdigest()
@@ -317,8 +354,7 @@ def fetch(spec: str) -> Iterator[Staged]:
     tmp = Path(tempfile.mkdtemp(prefix="vesper-plugin-"))
     try:
         entry: dict = {}
-        local = Path(spec).expanduser()
-        if any(c in spec for c in "/\\") and local.is_dir():
+        if local := _local(spec):
             source, origin = local, str(local.resolve())
         elif url := git_url(spec):
             _git(url, tmp / "clone")
@@ -326,7 +362,8 @@ def fetch(spec: str) -> Iterator[Staged]:
         else:
             entry, market, market_name = _find(spec)
             source, origin = _download(entry.get("source"), market, tmp), f"{entry['name']}@{market_name}"
-        manifest = _json(source / ".claude-plugin/plugin.json")
+        _copy(source, tmp / "plugin")
+        manifest = _json(tmp / "plugin/.claude-plugin/plugin.json")
         if not entry and not manifest:
             if (source / ".claude-plugin/marketplace.json").is_file():
                 raise PluginError(f"This is a marketplace. Add it with: vesper plugin add {spec}")
@@ -334,10 +371,9 @@ def fetch(spec: str) -> Iterator[Staged]:
         about = {k: v for k, v in entry.items() if k not in ("name", "source", "strict")}
         manifest = {**about, **manifest}
         name = _name(entry.get("name") or manifest.get("name"), "plugin")
-        _copy(source, tmp / "plugin")
         staged = Staged(name, tmp / "plugin", manifest, origin)
         staged.runs, staged.skipped = _runs(staged.plugin()), _skipped(staged.plugin())
-        staged.digest = _digest(staged.path)
+        staged.digest = _digest(staged.path, manifest)
         yield staged
     except OSError as exc:
         raise PluginError(f"Could not read or copy the plugin: {exc}") from None
@@ -347,6 +383,9 @@ def fetch(spec: str) -> Iterator[Staged]:
 
 def commit(staged: Staged) -> dict:
     """Install a fetched plugin, in place of an older copy. The caller has shown what it runs."""
+    for other in _load()["plugins"]:
+        if other != staged.name and other.lower() == staged.name.lower():
+            raise PluginError(f"{other} is installed, and {staged.name} would use the same folder. Remove {other} first.")
     place = folder() / "installed" / staged.name
     place.parent.mkdir(parents=True, exist_ok=True)
     old = place.with_name(f".{staged.name}.old")
@@ -396,9 +435,8 @@ def _market_root(name: str, info: dict) -> Path:
 
 def add_marketplace(text: str) -> tuple[str, int]:
     """(its name, how many plugins it has)"""
-    local = Path(text).expanduser()
     data = _load()
-    if local.is_dir():
+    if local := _local(text):
         market = _json(local / ".claude-plugin/marketplace.json")
         name = _market_name(market)
         data["marketplaces"][name] = {"source": text, "folder": str(local.resolve())}
@@ -480,7 +518,7 @@ def _find(spec: str) -> tuple[dict, Path, str]:
 def overview() -> list[dict]:
     """What Settings, Plugins shows."""
     return [{"name": p["name"], "version": _clean(p["version"])[:40], "enabled": p["enabled"], "origin": p["origin"],
-             "description": _clean(p["manifest"].get("description") or "")[:300],
+             "description": _about(p["manifest"].get("description"))[:300],
              "commands": ["/" + n for n, _ in command_files(p)],
              "skills": [f"/{p['name']}:{f.parent.name}" for f in skill_files(p)], "runs": _runs(p)} for p in installed()]
 
@@ -489,7 +527,7 @@ def offers(query: str) -> dict:
     hits = _matching(query.split())
     have = {p["name"] for p in installed()}
     return {"total": len(hits), "plugins": [
-        {"id": f"{e['name']}@{m}", "name": _clean(e["name"]), "description": _clean(e.get("description") or "")[:300],
+        {"id": f"{e['name']}@{m}", "name": _clean(e["name"]), "description": _about(e.get("description"))[:300],
          "installed": e["name"] in have} for e, m in hits[:40]]}
 
 
@@ -533,7 +571,7 @@ def _install(spec: str, yes: bool, say) -> bool:
         if any(p["name"] == staged.name and p["digest"] == staged.digest for p in installed()):
             say(f"{title} is already the newest version.")
             return True
-        say(f"{title}  {_clean(staged.manifest.get('description') or '')[:200]}")
+        say(f"{title}  {_about(staged.manifest.get('description'))[:200]}")
         if staged.runs:
             say("  It runs these programs with your rights, or connects to these servers:")
             for line in staged.runs:
@@ -585,7 +623,7 @@ def _search(words: list[str], say) -> None:
     hits = _matching(words)
     for entry, market in hits[:40]:
         mark = " (installed)" if entry["name"] in have else ""
-        say(f"{_clean(entry['name'])}@{market}{mark}  {_clean(entry.get('description') or '')[:140]}")
+        say(f"{_clean(entry['name'])}@{market}{mark}  {_about(entry.get('description'))[:140]}")
     say(f"{len(hits)} plugins" + (", first 40 shown. Add a word to narrow it down." if len(hits) > 40 else "."))
 
 

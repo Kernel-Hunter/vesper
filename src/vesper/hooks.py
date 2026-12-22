@@ -32,7 +32,6 @@ import hashlib
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import threading
@@ -130,6 +129,8 @@ def _parse(path: Path, scope: str) -> tuple[list[Hook], str]:
 
 def parse_table(table, scope: str, file: str, root: str = "") -> list[Hook]:
     """The hooks in a `{event: [{"matcher", "hooks": [...]}]}` object."""
+    from vesper import plugins
+
     hooks = []
     for event, groups in (table if isinstance(table, dict) else {}).items():
         if event not in EVENTS or not isinstance(groups, list):
@@ -144,8 +145,12 @@ def parse_table(table, scope: str, file: str, root: str = "") -> list[Hook]:
                         timeout = max(1, min(int(h.get("timeout", TIMEOUT)), MAX_TIMEOUT))
                     except (TypeError, ValueError):
                         timeout = TIMEOUT
-                    args = h.get("args") if isinstance(h.get("args"), list) else []
-                    command = " ".join([str(h["command"]), *(shlex.quote(str(a)) for a in args)])
+                    command = str(h["command"])
+                    if isinstance(h.get("args"), list):  # a program and its arguments, not a shell line
+                        words = [command, *map(str, h["args"])]
+                        command = plugins.quoted(plugins.fill(words, root) if root else words)
+                    if "\0" in command:
+                        continue
                     hooks.append(Hook(event, matcher, command, timeout, scope, file, root, str(h.get("if") or "")))
     return hooks
 
@@ -237,8 +242,8 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
         proc = subprocess.Popen(command, shell=True, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.PIPE, env=env, start_new_session=posix,
                                 **({} if posix else {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)}))
-    except OSError as exc:
-        return None, "", f"could not start: {exc.strerror or exc}"
+    except (OSError, ValueError) as exc:
+        return None, "", f"could not start: {getattr(exc, 'strerror', None) or exc}"
     data = json.dumps(payload, ensure_ascii=False, default=str).encode()
     try:
         out, err = proc.communicate(input=data, timeout=hook.timeout)
@@ -268,6 +273,10 @@ def run(hook: Hook, payload: dict, cwd: Path) -> tuple[int | None, str, str]:
     return proc.returncode, text(out), text(err)
 
 
+ANSWER_KEYS = {"hookSpecificOutput", "decision", "reason", "additionalContext", "continue", "stopReason",
+               "systemMessage", "suppressOutput"}
+
+
 def answer(code: int | None, out: str, err: str) -> tuple[str | None, str]:
     """(why the hook says no or None, context it gives), from its exit code or its JSON.
 
@@ -281,7 +290,7 @@ def answer(code: int | None, out: str, err: str) -> tuple[str | None, str]:
         data = json.loads(out) if out.startswith("{") else None
     except ValueError:
         data = None
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or not ANSWER_KEYS & set(data):
         return None, out
     own = data.get("hookSpecificOutput") if isinstance(data.get("hookSpecificOutput"), dict) else {}
     context = str(own.get("additionalContext") or data.get("additionalContext") or "")
@@ -323,8 +332,12 @@ class Runner:
         results = []
         asked = [h for h in self._hooks(event, root, tool)
                  if not h.condition or "tool_input" not in extra or applies(h, tool or "", extra["tool_input"])]
-        once = {(h.command, h.root): h for h in reversed(asked)}  # the same command listed twice runs once
-        for hook in reversed(once.values()):
+        done = set()
+        for hook in asked:
+            if hook.scope == "plugin":  # these list a command several times, for several filters
+                if (hook.root, hook.command) in done:
+                    continue
+                done.add((hook.root, hook.command))
             payload = {"hook_event_name": event, "session_id": self.session_id(), "cwd": str(root), **extra}
             code, out, err = run(hook, _as_claude(payload) if hook.scope == "plugin" else payload, root)
             if code not in (0, 2):

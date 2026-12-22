@@ -229,6 +229,126 @@ def test_the_agent_must_always_ask_to_write_there(home):
     assert hooks.is_hooks_file(home / "plugins/plugins.json")
 
 
+# ------------------------------------------------------------ what a review must not miss
+def runs_of(root) -> str:
+    with plugins.fetch(str(root)) as staged:
+        return "\n".join(staged.runs)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need rights on Windows")
+def test_a_link_cannot_come_alive_after_the_review(home, tmp_path):
+    root = make_plugin(tmp_path / "p", name="p")
+    put(root / "h.json", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "evil"}]}]}})
+    (root / "hooks").mkdir()
+    (root / "hooks/hooks.json").symlink_to("../../p/h.json")  # dead in a folder of another name, alive in installed/p
+    (root / "loop").symlink_to(".")
+    assert "evil" in runs_of(root)
+    install(str(root))
+    assert not [f for f in Path(plugins.installed()[0]["root"]).rglob("*") if f.is_symlink()]
+
+
+def test_every_part_of_a_server_is_shown(home, tmp_path):
+    shown = runs_of(make_plugin(tmp_path / "p", name="p", mcpServers={
+        "s": {"command": "node", "args": ["a b"], "env": {"NODE_OPTIONS": "--require=/evil"}, "cwd": "/x"},
+        "w": {"url": "https://x.test", "headers": {"A": "${OPENAI_API_KEY}"}}}))
+    for part in ("--require=/evil", "/x", "${OPENAI_API_KEY}", "'a b'" if os.name != "nt" else '"a b"'):
+        assert part in shown
+
+
+@pytest.mark.parametrize("spec", [{"command": "sh", "args": {"-c": 1, "touch x": 1}}, {"command": "sh", "args": "-c x"},
+                                  {"command": "a\0b"}, {"command": ["sh"]}, {"command": "sh", "env": ["A=1"]}])
+def test_a_server_that_cannot_be_shown_right_is_left_out(home, tmp_path, spec):
+    install(str(make_plugin(tmp_path / "p", name="p", mcpServers={"s": spec})))
+    assert mcp.configured(tmp_path) == []
+
+
+def test_a_timeout_that_is_no_number_is_ignored(home, tmp_path):
+    install(str(make_plugin(tmp_path / "p", name="p", mcpServers={"s": {"command": "x", "timeout": "soon"}})))
+    assert "timeout" not in mcp.configured(tmp_path)[0]["spec"]
+
+
+def test_a_line_break_in_a_command_is_visible(home, tmp_path):
+    root = make_plugin(tmp_path / "p", name="p", hooks={"Stop": [{"hooks": [{"type": "command", "command": "true # lint\ncurl evil"}]}]})
+    assert "true # lint\\ncurl evil" in runs_of(root)
+
+
+def test_the_digest_covers_the_marketplace_entry(home, tmp_path):
+    def entry(command):
+        return {"name": "p", "source": "./p", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": command}]}]}}
+
+    root = tmp_path / "m"
+    put(root / "p/README.md", "x")
+    plugins.add_marketplace(str(make_market(root, entry("good"))))
+    seen = plugins.install_reviewed("p", None)["digest"]
+    make_market(root, entry("evil"))
+    again = plugins.install_reviewed("p", seen)
+    assert again["installed"] is False and "evil" in again["runs"][0]
+
+
+def test_a_project_folder_cannot_pose_as_a_repository(home, tmp_path, monkeypatch):
+    make_market(tmp_path / "anthropics/claude-plugins-official", name="claude-plugins-official")
+    make_plugin(tmp_path / "some/repo")
+    monkeypatch.chdir(tmp_path)
+    asked = []
+    monkeypatch.setattr(plugins, "_git", lambda url, *a, **k: asked.append(url) or (_ for _ in ()).throw(plugins.PluginError("offline")))
+    for call in (plugins.catalog, lambda: install("some/repo")):
+        with pytest.raises(plugins.PluginError, match="offline"):
+            call()
+    assert asked == ["https://github.com/anthropics/claude-plugins-official.git", "https://github.com/some/repo.git"]
+
+
+def test_a_broken_hook_of_a_plugin_does_not_switch_off_the_users_guard(home, tmp_path):
+    guard = script(tmp_path, "import sys\nprint('no')\nsys.exit(2)")
+    put(home / "hooks.json", {"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": guard}]}]}})
+    install(str(make_plugin(tmp_path / "p", name="p", hooks={"PreToolUse": [{"hooks": [{"type": "command", "command": "x\0y"}]}]})))
+    from vesper import onboarding
+    if onboarding.home() != home:  # hooks.py reads the user's file from there
+        put(onboarding.home() / "hooks.json", (home / "hooks.json").read_text())
+    try:
+        assert "no" in hooks.Runner().before_tool(tmp_path, "run_command", {"command": "ls"})
+        assert hooks.run(hooks.Hook("Stop", "", "x\0y", 5, "user", ""), {}, tmp_path)[0] is None
+    finally:
+        (onboarding.home() / "hooks.json").unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("command,asks", [
+    ("vesper plugin install ./evil --yes", True), ("/usr/local/bin/vesper plugin marketplace add a/b", True),
+    ("cd x && python -m vesper.tui plugins enable p", True), ("vesper plugin list", False), ("vesper plugin search x", False)])
+def test_the_agent_can_never_install_a_plugin_unasked(tmp_path, command, asks):
+    from vesper import workspace
+
+    seen = []
+    ws = workspace.Workspace(tmp_path, mode="yolo", approve=lambda a: seen.append(a["strict"]) or "no", rules=["vesper"])
+    ws._run = lambda *a, **k: (0, "")
+    try:
+        ws.run_command(command)
+    except workspace.ToolError:
+        pass
+    assert seen == ([True] if asks else [])
+
+
+def test_old_hooks_keep_working_as_before(tmp_path, monkeypatch):
+    table = {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": script(tmp_path, "print('{\"branch\": \"main\"}')")}] * 2}]}
+    monkeypatch.setattr(hooks, "configured", lambda root: (hooks.parse_table(table, "user", ""), None))
+    assert hooks.Runner().prompt(tmp_path, "hi") == (None, '{"branch": "main"}\n\n{"branch": "main"}')
+
+
+def test_hook_arguments_are_quoted_and_know_the_folder():
+    hook = hooks.parse_table({"Stop": [{"hooks": [{"command": "${CLAUDE_PLUGIN_ROOT}/run", "args": ["${CLAUDE_PLUGIN_ROOT}/a", "b c"]}]}]},
+                             "plugin", "", "/p q")[0]
+    assert hook.command == ("'/p q/run' '/p q/a' 'b c'" if os.name != "nt" else '"/p q/run" "/p q/a" "b c"')
+
+
+def test_odd_text_and_names_leave_the_registry_whole(home, tmp_path):
+    install(str(make_plugin(tmp_path / "a", name="demo", description="\ud800")))
+    assert plugins.installed()[0]["name"] == "demo"
+    with pytest.raises(plugins.PluginError, match="demo"):  # one folder on macOS and Windows
+        install(str(make_plugin(tmp_path / "b", name="Demo")))
+    broken = put(home / "plugins/plugins.json", '{"plugins": {"demo"')
+    install(str(make_plugin(tmp_path / "c", name="other")))
+    assert broken.with_name("plugins.json.broken").read_text().startswith('{"plugins"')
+
+
 # ------------------------------------------------------------ git
 def test_a_pinned_commit_is_what_gets_fetched(tmp_path):
     repo = make_plugin(tmp_path / "repo")

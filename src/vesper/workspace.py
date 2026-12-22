@@ -122,6 +122,10 @@ def starts_vesper(command: str) -> bool:
     return False
 
 
+# Installing a plugin, or turning one on, gives its programs the right to run: only the user may say yes.
+CHANGES_PLUGINS = re.compile(r"vesper\b.*\bplugins?\b.*\b(install|add|update|enable)\b", re.I | re.S)
+
+
 def stops_vesper(command: str) -> bool:
     """Whether a shell command would kill this Vesper process (pkill/killall of "vesper", or kill of our pid)."""
     if re.search(r"\b(pkill|killall|taskkill|stop-process)\b[^;&|]*vesper", command, re.I):
@@ -692,7 +696,7 @@ class Workspace:
         if background and sum(j.running for j in self.jobs.values()) >= MAX_JOBS:
             raise ToolError(f"{MAX_JOBS} background commands are already running; stop one with command_output first.")
         boxed = self._gate("run", {"tool": "run_command", "command": command, "cwd": str(self.root)},
-                           strict=bool(DANGEROUS_COMMAND.search(command)), sandboxable=bool(sandbox))
+                           strict=bool(DANGEROUS_COMMAND.search(command) or CHANGES_PLUGINS.search(command)), sandboxable=bool(sandbox))
         if background:
             return self._start_job(command, boxed)
         code, text = self._run(command, timeout, boxed)
