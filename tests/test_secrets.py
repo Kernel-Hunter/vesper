@@ -95,6 +95,7 @@ def test_short_and_plain_values_are_left_alone(keyed):
     assert prov.hide_keys("none of it is in /opt/colibri") == "none of it is in /opt/colibri"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="these sandboxes are for macOS and Linux")
 def test_the_sandbox_cannot_read_the_key_file(keyed, monkeypatch):
     path = str((keyed / "home/.env").resolve())
     assert f'(deny file-read* (literal "{path}"))' in sandbox.seatbelt_profile(keyed)
