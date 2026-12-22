@@ -666,7 +666,7 @@ class Session:
             # A long turn can outgrow the window on its own (many files read in one go).
             messages, cut = fit_history(request.messages, session._budget())
             if cut:
-                session.workspace._seen.clear()  # trimmed results may need to be read again
+                session.workspace.forget_reads()  # trimmed results may need to be read again
                 request = request.override(messages=messages)
             healed = switched = 0
             while True:
@@ -686,7 +686,7 @@ class Session:
                         # The stand-in may have a smaller window: fit the history to it again.
                         messages, cut = fit_history(request.messages, session._budget())
                         if cut:
-                            session.workspace._seen.clear()
+                            session.workspace.forget_reads()
                             request = request.override(messages=messages)
                         continue
                     raise
@@ -963,6 +963,7 @@ class Session:
         self.tokens["output"] += used.get("output_tokens", 0)
         self.tokens["context"] = int(sum(map(_size, self.history)) / CHARS_PER_TOKEN)
         self._log("compact", detail={"before": int(before / CHARS_PER_TOKEN), "after": self.tokens["context"]})
+        self.workspace.forget_reads()
         self._start_source = "compact"  # what a SessionStart hook gave was summarized away
         self._save()
         return True
@@ -1064,7 +1065,7 @@ class Session:
         self._copies = [r for r in self._copies if r[0] != turn]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints(self.id, turn)
-        self.workspace._seen.clear()
+        self.workspace.forget_reads()
         self._undone += paths
         self.undo_note = ""
         made = [c for c in self._commits if c["turn"] <= turn]  # the commit of the turn just undone
@@ -1138,7 +1139,7 @@ class Session:
         self._copies = [r for r in self._copies if r[1] != path]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_for_path(self.id, path)
-        self.workspace._seen.clear()
+        self.workspace.forget_reads()
         self._undone.append(path)
         self._log("undo", detail={"paths": [path], "file": True})
         return True
@@ -1349,7 +1350,7 @@ class Session:
         self._copies = [r for r in self._copies if r[0] < turn]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_since(self.id, turn)
-        self.workspace._seen.clear()
+        self.workspace.forget_reads()
         return list(first)
 
     def checkpoints(self) -> list[dict]:

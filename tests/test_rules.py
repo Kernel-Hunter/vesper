@@ -207,3 +207,56 @@ def test_the_permissions_command(tmp_path, monkeypatch, capsys):
     assert perm.guards("deny") == ["file secrets"]
     app.command("/permissions never")
     assert "/permissions never" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- found in review
+@pytest.mark.parametrize("rule,command", [
+    ("git push --force", "git push -f"), ("git push --force", "git push origin main --force-with-lease"),
+    ("git push --force", "git push --force=x"), ("rm -rf", "rm -fr x"), ("rm -rf", "rm -r -f x"), ("rm -rf", "rm --recursive -f x"),
+    ("rm -rf", "rm -vrf x"), ("pip install", "python3 -m pip install x"), ("pip install", "sudo python -m pip install x"),
+    ("git push", "git \\\n  push"), ("git push", 'echo "$(git push)"'), ("git push", 'echo "`git push`"'), ("git push", 'bash -c "true; git push"'),
+    ("git push", "git 'pu'sh"), ("git push", 'eval "git push"'), ("git push", "git push 'unclosed"),
+])
+def test_other_spellings_are_found(rule, command):
+    perm.add_guard("deny", rule)
+    assert perm.guard("deny", "run", command, windows=False) == rule
+
+
+@pytest.mark.parametrize("rule,command", [
+    ("git push", 'git commit -m "docs: build; git push is manual"'), ("git push", "git commit -m 'explain (git push) flow'"),
+    ("git push", "git --no-pager log push"), ("git push --force", "git push -u origin main"), ("rm -rf", "rm -r x"), ("rm -rf", "rm -f x"),
+    ("git push", 'grep -rn "a|git push" docs'),
+])
+def test_ordinary_commands_are_not_refused(rule, command):
+    perm.add_guard("deny", rule)
+    assert perm.guard("deny", "run", command, windows=False) is None
+
+
+def test_a_closed_file_is_not_searched_by_name_or_shown_from_git(ws, tmp_path):
+    (tmp_path / "secrets").mkdir()
+    (tmp_path / "secrets/a.txt").write_text("needle")
+    assert perm.is_safe("git show HEAD") and perm.is_safe("git diff")
+    perm.add_guard("deny", "file secrets")
+    with pytest.raises(ToolError, match="rule"):
+        ws.grep("needle", "secrets/a.txt")
+    for command in ("git show HEAD", "git diff", "git log -p", "git blame secrets/a.txt", "cd x && git show HEAD"):
+        assert not perm.is_safe(command), command
+    assert perm.is_safe("git log --oneline") and perm.is_safe("git status")
+
+
+@pytest.mark.parametrize("command", [
+    "git remote -v remove origin", "cd x && git remote -v set-url origin y", 'git log "--output=F" --pretty=format:TEXT', "git log --out\\put=F",
+    "git diff --outp=F", "git log '--output' F", "git branch --show-current -D main",
+])
+def test_commands_that_only_look_read_only_ask(command):
+    assert not perm.is_safe(command, windows=False)
+
+
+def test_settings_that_cannot_be_read_at_the_start_make_everything_ask(ws):
+    perm._config_path().parent.mkdir(parents=True, exist_ok=True)
+    perm._config_path().write_text('{"deny_rules": ["git push"')
+    with pytest.raises(ToolError, match="declined"):
+        ws.run_command("npm test")
+    assert ws.asked and perm.unreadable()
+    perm._config_path().write_text("{}")
+    assert not perm.unreadable()

@@ -685,9 +685,15 @@ be continued in the app and the other way round, and one deleted or renamed in e
 is gone or renamed in the other. Inside a session, `/sessions rm N` and
 `/sessions rename N title` do the same.
 
-A project can tell Vesper how to work in it. If the working directory has a `VESPER.md`,
-`AGENTS.md`, `CLAUDE.md` or `.cursorrules` file, the first one found is added to the
-system prompt.
+A project can tell Vesper how to work in it, with a `VESPER.md`, `AGENTS.md`, `CLAUDE.md` or
+`.cursorrules` file (the first one found in a folder counts; `/init` writes one):
+
+- `~/.vesper/AGENTS.md` is yours and counts in every project.
+- In a git repository, the files from its top folder down to the working directory all count.
+- The file of a subfolder is added when Vesper first reads something in it.
+- A line with only `@docs/style.md` takes in that file, if it belongs to the same project.
+
+Searches leave out what `.gitignore` leaves out. To search an ignored folder, name it.
 
 ## Desktop app
 

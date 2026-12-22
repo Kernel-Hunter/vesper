@@ -51,7 +51,8 @@ SAFE_COMMANDS = (
     "git status", "git diff", "git log", "git show", "git rev-parse", "git blame", "git ls-files",
     "git stash list", "git branch --show-current", "git remote -v",
 )
-WRITES_A_FILE = re.compile(r"(^|\s)(-o|--output)(\s|=|$)")  # `git diff --output=file`
+EXACT = {"git remote -v", "git branch --show-current"}  # another word after these can change the repository
+WRITES_A_FILE = re.compile(r"(^|\s)(-o|--o(u(t(p(u(t)?)?)?)?)?)(\s|=|$)")  # `git diff --output=file`, or shorter
 OPERATORS = re.compile(r"[;&|<>`\n]|\$\(|\$\{")
 MAX_RULES = 200
 
@@ -132,9 +133,19 @@ def _every_part(command: str, fine, windows: bool) -> bool:
     return bool(checked) and all(fine(re.sub(r"[;&|]", " ", p)) for p in checked)  # operators left here are quoted text
 
 
+def _only_reads(command: str) -> bool:
+    if not any(command.split() == safe.split() if safe in EXACT else matches(command, safe) for safe in SAFE_COMMANDS):
+        return False
+    if WRITES_A_FILE.search(re.sub(r"[\"'\\]", "", command)):
+        return False
+    # git shows what is in files, also in ones the user closed
+    shows = re.match(r"git\s+(diff|show|blame)\b|git\s+log\b.*\s[\"']?(-p|-u|-L|-c|-m|--patch|--cc)", command)
+    return not (shows and any(rule.startswith("file ") for rule in guards("deny")))
+
+
 def is_safe(command: str, windows: bool = os.name == "nt") -> bool:
     """Read-only commands that never need a yes."""
-    return _every_part(command, lambda c: any(matches(c, safe) for safe in SAFE_COMMANDS) and not WRITES_A_FILE.search(c), windows)
+    return _every_part(command, _only_reads, windows)
 
 
 def allowed(command: str, rules, windows: bool = os.name == "nt") -> bool:
@@ -177,6 +188,14 @@ def guards(effect: str) -> list[str]:
     return list(_guards[effect])
 
 
+def unreadable() -> bool:
+    """The settings cannot be read and never could be since Vesper started: rules may be missing, so
+    everything asks."""
+    guards("deny")
+    path = _config_path()
+    return (not _guards["seen"] or _guards["seen"][0] != str(path)) and path.exists()
+
+
 def add_guard(effect: str, rule: str) -> str:
     """Save a rule: "git push", "file secrets", "site example.com", "mcp linear". Returns it as saved."""
     rule = " ".join(rule.split())
@@ -205,13 +224,36 @@ def _program(word: str) -> str:
     return re.sub(r"\.(exe|cmd|bat|com)$", "", re.split(r"[\\/]", word)[-1].lower())
 
 
+def _pieces(command: str, windows: bool) -> list[str]:
+    """The text cut at operators, but not inside quotes, plus what `$(...)` and backticks run inside double quotes."""
+    out, quote, start, i = [], "", 0, 0
+    while i < len(command):
+        c = command[i]
+        if c == "\\" and not windows and quote != "'":
+            i += 1
+        elif quote:
+            if c == quote:
+                quote = ""
+            elif quote == '"' and not windows and (c == "`" or command[i:i + 2] == "$("):
+                out += _pieces(re.split(r"`" if c == "`" else r"\)(?=[^)]*$)", command[i + 1 + (c == "$"):], maxsplit=1)[0], windows)
+        elif c == '"' or (c == "'" and not windows):
+            quote = c
+        elif c in ";&|<>\n`(){}":
+            out.append(command[start:i])
+            start = i + 1
+        i += 1
+    if quote:  # never closed: look at everything
+        return re.split(r"[;&|<>\n`(){}\"']", command)
+    return [*out, command[start:]]
+
+
 def _spoken(command: str, windows: bool) -> list[list[str]]:
     """Every command in the text, as its words."""
     out = []
-    for piece in re.split(r"[;&|<>\n`(){}]", command):
+    for piece in _pieces(re.sub(r"[\\^`]\r?\n", " ", command), windows):  # a line that goes on in the next
         try:
             words = shlex.split(piece, posix=not windows)
-        except ValueError:  # a quote opened in another piece
+        except ValueError:
             words = piece.split()
         words = [w.strip("\"'") for w in words]
         while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0], re.S):
@@ -219,28 +261,53 @@ def _spoken(command: str, windows: bool) -> list[list[str]]:
         if not words:
             continue
         out.append(words)
-        if _program(words[0]) in STARTERS:
-            out += [words[i:] for i in range(1, len(words)) if words[i]]
+        name = _program(words[0])
+        if name in STARTERS:
+            for i in range(1, len(words)):
+                if words[i]:
+                    out += [words[i:], *_module(words[i:])]
             for w in words[1:]:
                 if " " in w:
                     out += _spoken(w, windows)
+        out += _module(words)
     return out
+
+
+def _module(words: list[str]) -> list[list[str]]:
+    """`python -m pip install x` is `pip install x`."""
+    if re.fullmatch(r"py|python[\d.]*", _program(words[0])) and "-m" in words[:-1]:
+        return [words[words.index("-m") + 1:]]
+    return []
+
+
+def _has_option(words: list[str], option: str) -> bool:
+    """`--force` is also `-f` and `--force-with-lease`; `-rf` is also `-fr`, `-r -f` and `--recursive --force`."""
+    letters = {c for w in words if re.fullmatch(r"-[A-Za-z]+", w) for c in w[1:]}
+    long = [w for w in words if w.startswith("--")]
+    if option.startswith("--"):
+        return any(w.startswith(option) for w in long) or option[2:3] in letters
+    if option in words:
+        return True
+    return bool(re.fullmatch(r"-[A-Za-z]+", option)) and all(c in letters or any(w[2:3] == c for w in long) for c in option[1:])
+
+
+GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"}  # git's options with a word after them
 
 
 def _says(words: list[str], rule: list[str]) -> bool:
     """`git -C x push --force` says "git push" and "git push --force", but not "git pull"."""
-    if _program(words[0]) != _program(rule[0]):
-        return False
-    options = [w for w in rule[1:] if w.startswith("-")]
-    if any(o not in words[1:] for o in options):
+    program = _program(words[0])
+    if program != _program(rule[0]) or any(w.startswith("-") and not _has_option(words[1:], w) for w in rule[1:]):
         return False
     at = 1
     for want in (w for w in rule[1:] if not w.startswith("-")):
         while at < len(words) and words[at] != want:
-            if not words[at].startswith("-"):
+            option = words[at]
+            if not option.startswith("-"):
                 return False
-            at += 1  # an option, and its value when that is not the word itself
-            if at < len(words) and words[at] != want and not words[at].startswith("-"):
+            at += 1
+            value = option in GIT_VALUES if program == "git" else "=" not in option
+            if value and at < len(words) and words[at] != want and not words[at].startswith("-"):
                 at += 1
         if at >= len(words):
             return False
