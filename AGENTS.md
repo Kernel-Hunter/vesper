@@ -81,3 +81,4 @@ VESPER_FAKE_LLM=1 vesper  # try the terminal app with the offline demo model
 - Tests must not touch the real home folder. `conftest.py` points `HOME` and `VESPER_HOME` at temporary folders; use absolute paths under `tmp_path`.
 - Keep tests offline. Use fake chat models (`FakeListChatModel`, `GenericFakeChatModel`), never a real API in `tests/`.
 - One task per branch, one PR per task. Small PRs.
+- No AI co-author trailers and no "Generated with" lines in commit messages or PR descriptions.
