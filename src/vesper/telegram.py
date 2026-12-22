@@ -1036,6 +1036,7 @@ class Bot:
             folder = Path(self.settings().get("folder") or self.folder)
             chat.workspace = Workspace(
                 folder if folder.is_dir() else self.folder, approve=lambda action: self.approve(chat, action),
+                ask=lambda action: self.question(chat, action),
                 mode=self.settings().get("mode") or "ask",
                 on_auto=lambda action: chat.turn and chat.turn.event("auto", action),
                 on_output=lambda line: chat.turn and chat.turn.event("output", {"line": line}),
@@ -1127,11 +1128,69 @@ class Bot:
             self.send_or_edit(chat.id, slot["message"], body + f"\n\n<b>{label}</b>")
         return answer
 
+    def question(self, chat: Chat, action: dict) -> str:
+        """The agent's question with a button per option; a typed message is an answer too. "" when skipped."""
+        options, multiple = action["options"], action["multiple"]
+        aid = secrets.token_hex(6)
+        slot = {"event": threading.Event(), "answer": "", "chat": chat.id, "question": action, "picked": []}
+
+        def buttons() -> list:
+            rows = [[{"text": (("☑ " if i in slot["picked"] else "☐ ") if multiple else "") + o[:60],
+                      "callback_data": f"qa:{aid}:{i}"}] for i, o in enumerate(options)]
+            last = [{"text": "✅ Done", "callback_data": f"qa:{aid}:done"}] if multiple else []
+            return [*rows, [*last, {"text": "Skip", "callback_data": f"qa:{aid}:skip"}]]
+
+        listed = "".join(f"\n{i}. {esc(o)}" for i, o in enumerate(options, start=1))
+        body = f"❓ <b>{esc(action['question'])}</b>" + (f"\n{listed}" if listed else "") + "\n\n<i>Tap an answer or write your own.</i>"
+        slot["redraw"] = lambda: self.send_or_edit(chat.id, slot["message"], body, buttons())
+        self.approvals[aid] = slot
+        if chat.turn:
+            chat.turn.wait_for_user(True)
+        self.feed.write(chat.id, "ask", name=chat.name, action=action)
+        answered = False
+        try:
+            slot["message"] = self.send(chat.id, body, buttons(), silent=False)
+            answered = slot["event"].wait(APPROVAL_TIMEOUT_S)
+        except TelegramError as e:
+            self.log_error(f"Could not ask a question: {e}")
+        self.approvals.pop(aid, None)
+        if chat.turn:
+            chat.turn.wait_for_user(False)
+        answer = slot["answer"] if answered and not chat.stop.is_set() else ""
+        self.feed.write(chat.id, "answered", name=chat.name, question=True, answer=answer or "Skipped")
+        if slot.get("message") is not None:
+            with contextlib.suppress(TelegramError):
+                self.send_or_edit(chat.id, slot["message"],
+                                  f"❓ <b>{esc(action['question'])}</b>\n\n<b>{esc(answer[:500]) or 'Skipped'}</b>")
+        return answer
+
+    def question_button(self, slot: dict, key: str) -> None:
+        options, multiple, picked = slot["question"]["options"], slot["question"]["multiple"], slot["picked"]
+        if key.isdigit() and int(key) < len(options):
+            if multiple:
+                picked.remove(int(key)) if int(key) in picked else picked.append(int(key))
+                with contextlib.suppress(TelegramError):
+                    slot["redraw"]()
+                return
+            slot["answer"] = options[int(key)]
+        elif key == "done" and multiple:
+            slot["answer"] = ", ".join(options[i] for i in sorted(picked))
+        elif key != "skip":
+            return
+        slot["event"].set()
+
     def typed_answer(self, chat: Chat, text: str) -> bool:
         """"yes" / "no" / "always" typed while a question is open answers it."""
+        from vesper.workspace import pick
+
+        asked = [s for s in self.approvals.values() if s["chat"] == chat.id and "question" in s]
+        if asked and text.strip():
+            asked[-1]["answer"] = pick(text, asked[-1]["question"]["options"], asked[-1]["question"]["multiple"])
+            asked[-1]["event"].set()
+            return True
         word = text.lower().strip(" .!")
         answer = {"yes": "yes", "y": "yes", "ok": "yes", "no": "no", "n": "no", "always": "always"}.get(word)
-        slots = [s for s in self.approvals.values() if s["chat"] == chat.id]
+        slots = [s for s in self.approvals.values() if s["chat"] == chat.id and "question" not in s]
         if not answer or not slots:
             return False
         slots[-1]["answer"] = answer
@@ -1152,11 +1211,18 @@ class Bot:
         if kind == "ap":
             aid, _, answer = rest.partition(":")
             slot = self.approvals.get(aid)
-            if slot is not None and slot["chat"] == chat_id and answer in ("yes", "always", "no"):
+            if slot is not None and slot["chat"] == chat_id and "question" not in slot and answer in ("yes", "always", "no"):
                 slot["answer"] = answer
                 slot["event"].set()
             elif slot is None:
                 self.send(chat_id, "That question is closed already.")
+        elif kind == "qa":
+            aid, _, key = rest.partition(":")
+            slot = self.approvals.get(aid)
+            if slot is None:
+                self.send(chat_id, "That question is closed already.")
+            elif slot["chat"] == chat_id and "question" in slot:
+                self.question_button(slot, key)
         elif kind == "rs":
             self.resume(self.chat(chat_id), rest)
         elif kind == "md":

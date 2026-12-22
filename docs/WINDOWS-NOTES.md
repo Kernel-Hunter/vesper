@@ -26,6 +26,8 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       and the text is back in the message box after closing it. `/sound on` plays a sound.
 - [ ] `vesper --max-time 5 --mode yolo "run: ping -n 60 127.0.0.1"` ends after about 5 seconds, no
       `ping.exe` is left, and `echo %ERRORLEVEL%` says 3.
+- [ ] Questions: say "ask me which database to use, with three options". In the terminal a number, own words
+      and Enter (skip) each work; in the app a click, own words and Skip; in Telegram a button and a typed answer.
 - [ ] Instructions: a `web\AGENTS.md` below the project is shown to Vesper when it first reads a file in
       `web`. A search leaves out what `.gitignore` leaves out, also with a `\`-path given.
 - [ ] Two changes at once: run `vesper plugin install superpowers --yes` in one window while you

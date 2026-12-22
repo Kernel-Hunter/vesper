@@ -563,10 +563,13 @@ class Engine:
             return
 
         def approve(action: dict) -> str:
+            from vesper.workspace import no_answer
+
+            none = no_answer(action)
             if closed.is_set():
-                return "no"
+                return none
             aid = secrets.token_hex(8)
-            slot = {"event": threading.Event(), "answer": "no"}
+            slot = {"event": threading.Event(), "answer": none, "question": action["kind"] == "question"}
             self._approvals[aid] = slot
             mine.append(aid)
             events.put(("approval", {"id": aid, **action}))
@@ -576,9 +579,9 @@ class Engine:
             self._approvals.pop(aid, None)
             if not answered:
                 events.put(("approval_done", {"id": aid, "answer": "no", "timeout": True}))
-            return slot["answer"] if answered and not closed.is_set() else "no"
+            return slot["answer"] if answered and not closed.is_set() else none
 
-        session.workspace.approve = approve
+        session.workspace.approve = session.workspace.ask = approve
         # Shown live by the app: output of a running command, and edits that needed no approval.
         session.workspace.on_output = lambda line: events.put(("output", {"line": line[:2000]}))
         session.workspace.on_auto = lambda action: events.put(("auto", action))
@@ -722,6 +725,10 @@ class Engine:
                 if entry["session"].id == session_id:
                     entry["session"].title = title
         db.update_session(session_id, title=title)
+
+    def asks(self, aid: str) -> bool:
+        """The waiting request is a question, which takes any text for an answer."""
+        return bool((self._approvals.get(aid) or {}).get("question"))
 
     def answer_approval(self, aid: str, answer: str) -> bool:
         slot = self._approvals.get(aid)
@@ -1058,7 +1065,9 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         body = await json_body(request)
         aid = body.get("id") if isinstance(body, dict) else None
         answer = body.get("answer") if isinstance(body, dict) else None
-        if not isinstance(aid, str) or answer not in ("yes", "always", "no"):
+        if not isinstance(aid, str) or not isinstance(answer, str) or len(answer) > 4000:
+            raise HTTPException(400, "Send an id and an answer of at most 4000 characters.")
+        if answer not in ("yes", "always", "no") and not engine.asks(aid):
             raise HTTPException(400, "Send an id and an answer: yes, always or no.")
         if not engine.answer_approval(aid, answer):
             raise HTTPException(404, "That request is no longer waiting.")

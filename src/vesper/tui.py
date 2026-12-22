@@ -290,7 +290,7 @@ class App:
         from vesper.workspace import Workspace
 
         self.workspace = Workspace(
-            self._start_root, approve=self._approve_from_tool, mode=self.mode,
+            self._start_root, approve=self._approve_from_tool, ask=self._approve_from_tool, mode=self.mode,
             on_auto=lambda action: self._events.put(("auto", action)),
             on_output=lambda line: self._events.put(("output", {"line": line})),
             rules=permissions.load_rules("allow_commands"), hosts=permissions.load_rules("allow_hosts"),
@@ -312,13 +312,40 @@ class App:
     # ----- approvals -----
     def _approve_from_tool(self, action: dict) -> str:
         """Called by a tool, in the agent's thread: hand the question to the main thread and wait."""
+        from vesper.workspace import no_answer
+
         if self._stop.is_set():
-            return "no"
+            return no_answer(action)
         reply: queue.Queue = queue.Queue(maxsize=1)
         self._events.put(("approval", {"action": action, "reply": reply}))
         return reply.get()
 
+    def question(self, action: dict) -> str:
+        """The agent's question, with its options numbered; "" when the user skips it."""
+        from vesper.workspace import pick
+
+        self.renderer.stop()
+        self.ring()
+        options, multiple = action["options"], action["multiple"]
+        body = Text(action["question"], style=f"bold {TEXT}")
+        for i, option in enumerate(options, start=1):
+            body.append("\n" if i > 1 else "\n\n")
+            body.append_text(keycap(str(i), ACCENT))
+            body.append(f" {option}", style=TEXT)
+        console.print(Panel(body, title="Vesper asks", title_align="left", border_style=ACCENT, box=box.ROUNDED))
+        how = ("numbers, like 1, 3, or your own words" if multiple else "a number, or your own words") if options else "your answer"
+        try:
+            console.print(Text(f"  {how}, enter = skip  › ", style=MUTED), end="")
+            return pick(input(), options, multiple)
+        except (KeyboardInterrupt, EOFError):
+            console.print()
+            return ""
+        finally:
+            self.renderer.restart("Working")
+
     def approve(self, action: dict) -> str:
+        if action["kind"] == "question":
+            return self.question(action)
         self.renderer.stop()
         self.ring()
         strict, kind, rule = action.get("strict"), action["kind"], action.get("rule")
@@ -500,7 +527,9 @@ class App:
                 except queue.Empty:
                     continue
                 if event == "approval":
-                    data["reply"].put("no")
+                    from vesper.workspace import no_answer
+
+                    data["reply"].put(no_answer(data["action"]))
 
     def show_error(self, exc: BaseException) -> None:
         error_panel(friendly(exc, self.cfg), "/model switches provider or model · /key sets the API key")

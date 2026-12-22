@@ -36,6 +36,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Repo map** (0.43.0): the first message carries a ranked outline of the project (about 1,500 tokens): the files most other files use, with their top-level classes and functions, so the agent knows where things are before it searches. Built in milliseconds without a parser; `"repo_map": false` in config.json turns it off.
 - **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
 - **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
+- **The agent asks** (0.51.0): one question with options, answered with a click, a number or your own words, in the terminal, the app, Telegram and editors.
 - **Instructions everywhere** (0.50.0): your own `~/.vesper/AGENTS.md`, one file per folder of a repository, `@file` imports, and searches that follow `.gitignore`.
 - **Limits for unattended runs** (0.50.0): `--max-turns`, `--max-time` and `--max-cost` stop a one-shot run between two steps and keep its work; an agent that goes in circles is told, then stopped.
 - **Your own rules** (0.50.0): `/permissions never git push` and `/permissions ask npm publish`, for commands, files, sites and MCP servers, count in every mode. `cd web && npm test` no longer asks when each part is allowed.
@@ -89,17 +90,14 @@ OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the wo
 model says it is done; answers that match a JSON schema. Then the **GitHub Action** on pull requests
 and `@vesper` comments, and waiting for a limit to reset.
 
-**2. The agent asks.** A question with options you click or pick, in the terminal, the app, Telegram
-and editors, instead of a guess.
-
-**3. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;
+**2. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;
 review of a branch or pull request on request; commit, push and open a pull request from the app.
 
-**4. The desktop app.** The `@` picker, a live preview where you click an element and say what to
+**3. The desktop app.** The `@` picker, a live preview where you click an element and say what to
 change, a terminal, notifications that open the right conversation, schedules, setup scripts for
 worktrees, the same request on several models with the best one kept.
 
-**5. Reach.** Signing in to hosted MCP servers, your own agents from files (and the ones in
+**4. Reach.** Signing in to hosted MCP servers, your own agents from files (and the ones in
 plugins), definitions and references from the language server, registries the sandbox may reach,
 helpers that edit in their own worktree, a status line of your own, typing while it works in the
 terminal.

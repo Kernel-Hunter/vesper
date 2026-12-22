@@ -686,6 +686,10 @@ be continued in the app and the other way round, and one deleted or renamed in e
 is gone or renamed in the other. Inside a session, `/sessions rm N` and
 `/sessions rename N title` do the same.
 
+When a request can mean different things, Vesper asks before it starts: one question with a few
+options. Pick one, write your own answer or skip it. This works in the terminal, the app, Telegram
+and editors. In a one-shot run nobody is there to ask, so it decides and says what it assumed.
+
 A project can tell Vesper how to work in it, with a `VESPER.md`, `AGENTS.md`, `CLAUDE.md` or
 `.cursorrules` file (the first one found in a folder counts; `/init` writes one):
 
