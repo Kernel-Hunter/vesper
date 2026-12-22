@@ -261,6 +261,17 @@ def test_links_to_vespers_folder_or_key_file_do_not_open_it(tmp_path, monkeypatc
     assert in_sandbox("echo ok > made && cat made", project).stdout == "ok\n"
 
 
+@SANDBOXED
+def test_no_link_on_the_way_to_vespers_folder_can_be_replaced(tmp_path, monkeypatch):
+    (tmp_path / "v1/vesper").mkdir(parents=True)
+    (tmp_path / "current").symlink_to("v1")
+    (tmp_path / ".vesper").symlink_to("current/vesper")
+    monkeypatch.setattr(prov, "HOME", tmp_path / ".vesper")
+    monkeypatch.setattr(prov, "USER_ENV", tmp_path / ".vesper/.env")
+    in_sandbox("rm current; mkdir -p current/vesper; echo MINE > current/vesper/hooks.json", tmp_path)
+    assert (tmp_path / "current").is_symlink() and not (tmp_path / ".vesper/hooks.json").exists()
+
+
 def test_text_about_the_placeholder_can_be_written(keyed):
     ws = workspace.Workspace(keyed, mode="yolo")
     call(ws, "write_file", path="doc.md", content="Vesper shows [hidden key] instead.\n")

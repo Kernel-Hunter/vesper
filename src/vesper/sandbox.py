@@ -116,11 +116,24 @@ def _inside_own(root: Path) -> str | None:
     return str(project) if Path(_own_folder(), "worktrees") in project.parents else None
 
 
+def _links(path: Path) -> list[str]:
+    """Every link on the way to `path`, by its real place. Replacing one would lead somewhere else."""
+    found: list[str] = []
+    here, rest = Path(path.anchor), list(path.parts[1:])
+    while rest and len(found) < 40:  # the system's own limit for links that lead to links
+        here = here / rest.pop(0)
+        if here.is_symlink():
+            found.append(str(here))
+            target = Path(os.path.normpath(here.parent / os.readlink(here)))
+            here, rest = Path(target.anchor), [*target.parts[1:], *rest]
+    return found
+
+
 def _names() -> list[str]:
-    """Vesper's folder and key file as they are named, which can be links to somewhere else."""
+    """The links that lead to Vesper's folder and key file."""
     from vesper import providers
 
-    return [str(p.parent.resolve() / p.name) for p in (providers.HOME, providers.USER_ENV)]
+    return list(dict.fromkeys(_links(providers.HOME.absolute()) + _links(providers.USER_ENV.absolute())))
 
 
 def _quote(path: str) -> str:
@@ -175,7 +188,7 @@ def wrap(command: str, root: Path) -> list[str]:
 
             for folder in folders:
                 open_up(folder)
-            for link in filter(os.path.islink, _names()):  # a link can only be kept by closing its folder
+            for link in _names():  # a link can only be kept by closing its folder
                 holder = os.path.dirname(link)
                 args += ["--ro-bind", holder, holder]
                 for folder in folders:
