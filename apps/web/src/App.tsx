@@ -7,6 +7,7 @@ import { Composer } from './packages/ui-input/Composer'
 import { Sidebar } from './packages/ui-layout/Sidebar'
 import { Topbar } from './packages/ui-layout/Topbar'
 import { Environment } from './packages/ui-layout/Environment'
+import { useWatchAround } from './packages/ui-layout/useAround'
 import { Review } from './packages/ui-layout/Review'
 import { Thread } from './packages/ui-conversation/Thread'
 import { Presence } from './packages/ui-primitives/Motion'
@@ -41,6 +42,7 @@ export function App() {
     try { localStorage.setItem('vesper.environment', open ? '0' : '1') } catch { /* private mode */ }
     return !open
   })
+  useWatchAround(environment)
   const [review, setReview] = useState(false)
   const depth = useRef(0)
 

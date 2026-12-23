@@ -36,7 +36,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
     const onDown = (e: PointerEvent): void => {
       const el = ref.current
       const t = e.target as Node
-      if (el && !el.contains(t) && !(t instanceof Element && t.closest('.chip-btn'))) onClose()
+      if (el && !el.contains(t) && !(t instanceof Element && t.closest('.model-chip'))) onClose()
     }
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
     document.addEventListener('pointerdown', onDown)

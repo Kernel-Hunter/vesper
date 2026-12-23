@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { tokenCount } from '../ui-layout/context'
-import {
+import { type PullRequest, type Surroundings,
   api, ApiError, type AgentMode, type ApprovalAnswer, type ApprovalRequest, type ImageUpload, type SavedSession, type Undone,
   type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
 } from '../connection/api'
@@ -116,6 +116,9 @@ export interface State {
   newDraftId: string
   /** The context of a chat that has not started yet. */
   freshContext: ContextReport | null
+  /** The folder of the open chat as it is now, and the pull request of its branch. */
+  around: Surroundings | null
+  pull: PullRequest | null
   streamingIds: string[]
   appearance: Appearance
   settings: { open: boolean; tab: SettingsTab; focusProvider: string | null }
@@ -159,6 +162,8 @@ let state: State = {
   currentId: null,
   newDraftId: firstDraftId,
   freshContext: null,
+  around: null,
+  pull: null,
   streamingIds: [],
   appearance: loadAppearance(),
   settings: { open: false, tab: 'models', focusProvider: null },
@@ -1005,6 +1010,9 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
   else setDraft(result.text)
   return true
 }
+
+export const noteAround = (around: Surroundings | null): void => set({ around })
+export const notePull = (pull: PullRequest | null): void => set({ pull })
 
 export function noteContext(chatId: string, contextReport: ContextReport): void {
   if (!chatId) set({ freshContext: contextReport })

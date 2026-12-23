@@ -30,3 +30,21 @@ export function changeStats(messages: Msg[]): Map<string, { add: number; del: nu
   }
   return out
 }
+
+export interface EditedFile { path: string; add: number; del: number }
+
+/** The files one answer edited with its tools, each once, the most changed first. A path under `folder` counts the same with and without it. */
+export function editedFiles(message: Msg, folder: string): EditedFile[] {
+  const short = (path: string): string => {
+    const clean = path.replaceAll('\\', '/').replace(/^\.\//, '')
+    const root = `${folder.replaceAll('\\', '/').replace(/\/$/, '')}/`
+    return folder && clean.startsWith(root) ? clean.slice(root.length) : clean
+  }
+  const stats = changeStats([message])
+  const out = new Map<string, EditedFile>()
+  for (const [path] of conversationChanges([message])) {
+    const key = short(path), before = out.get(key), now = stats.get(path)
+    out.set(key, { path: key, add: (before?.add ?? 0) + (now?.add ?? 0), del: (before?.del ?? 0) + (now?.del ?? 0) })
+  }
+  return [...out.values()].sort((a, b) => b.add + b.del - a.add - a.del)
+}

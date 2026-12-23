@@ -230,8 +230,8 @@ export function Sidebar() {
     <div className="side-heading">
       {view.archived ? <button type="button" className="side-back" onClick={() => change({ archived: false })}><Icon name="chevron" size={13} />Archived</button>
         : <span>{view.here ? `Chats in ${folderName(project)}` : 'Chats'}</span>}
-      <button type="button" className={`icon-btn sm${changed ? ' on' : ''}`} aria-label="Group and sort" title="Group and sort" aria-haspopup="menu"
-        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setFilter({ x: r.right - 205, y: r.bottom + 4 }) }}><Icon name="filter" size={15} /></button>
+      <button type="button" className={`icon-btn sm${changed ? ' on' : ''}`} aria-label="Group and sort" title="Group and sort" aria-haspopup="menu" aria-expanded={!!filter}
+        onClick={e => { if (filter) return closeFilter(); const r = e.currentTarget.getBoundingClientRect(); setFilter({ x: r.right - 205, y: r.bottom + 4 }) }}><Icon name="filter" size={15} /></button>
     </div>
     {filter && <Menu label="Group and sort" x={filter.x} y={filter.y} onClose={closeFilter} sections={[
       { heading: 'Group by', items: ([['folder', 'Folder'], ['date', 'Date'], ['status', 'Status'], ['none', 'Nothing']] as const).map(([id, label]) =>

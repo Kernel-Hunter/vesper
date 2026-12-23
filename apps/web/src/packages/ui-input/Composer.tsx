@@ -1,20 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent } from 'react'
 import {
-  attachFiles, COMMANDS, currentAttachments, currentBusy, currentChat, currentDraft, currentRemoteBusy, isDesktop, openSettings, pickAttachFolder, pickAttachments, pickFolder, removeAttachment,
-  currentQueue, runCommand, steerMessage, saveSettings, send, setDraft, stop, togglePlan, unqueue, useStore,
+  attachFiles, COMMANDS, currentAttachments, currentBusy, currentChat, currentDraft, currentRemoteBusy, isDesktop, pickAttachFolder, pickAttachments, pickFolder, removeAttachment,
+  currentQueue, runCommand, steerMessage, send, setDraft, stop, unqueue, useStore,
 } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
-import { ContextRing } from '../ui-layout/ContextPanel'
+import { ComposerFoot } from './ComposerFoot'
 import { ModelPicker } from '../ui-model-selection/ModelPicker'
-import { effortLabel, effortSupport } from '../ui-model-selection/effort'
-import { api, type FileHit, type Thinking } from '../connection/api'
+import { api, type FileHit } from '../connection/api'
 import { useDictation } from './useDictation'
 import { formatBytes } from './dictationProgress'
 import { firstChoice, mentionAt, withMention } from './mention'
 
 const MAX_LEN = 100_000
-const MODE_LABEL = { ask: 'Ask first', 'auto-edit': 'Auto-edit', yolo: 'Full access', plan: 'Read only' } as const
 
 function AddMenu({ onClose }: { onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
@@ -55,7 +53,6 @@ export function Composer() {
   const streaming = useStore(currentBusy)
   const remoteBusy = useStore(currentRemoteBusy)
   const settings = useStore(s => s.server?.settings)
-  const providers = useStore(s => s.server?.providers)
   const attachments = useStore(currentAttachments)
   const queue = useStore(currentQueue)
   const chatId = useStore(s => currentChat(s)?.id ?? null)
@@ -65,13 +62,6 @@ export function Composer() {
     setText(previous => previous + (previous && !/\s$/.test(previous) ? ' ' : '') + spoken)
     ref.current?.focus()
   })
-
-  const provider = providers?.find(p => p.id === settings?.provider)
-  const model = settings?.model || provider?.chat_model || ''
-  const live = useStore(s => currentChat(s)?.liveModel)
-  const switched = live && (live.provider !== settings?.provider || live.model !== model) ? live : null
-  const mode = settings?.agent_mode ?? 'ask'
-  const effort = effortSupport(settings?.provider ?? '', model)
 
   // Slash commands: suggestions while the message is a single /word, the project's own commands included.
   const [custom, setCustom] = useState<{ name: string; hint: string }[]>([])
@@ -261,7 +251,28 @@ export function Composer() {
             ))}
           </div>
         )}
-        {theme === 'terminal' && <span className="composer-prompt" aria-hidden="true">$</span>}
+        {dictation.phase === 'transcribing' && dictation.progress?.phase === 'loading' && (
+          dictation.progress.downloaded < dictation.progress.total ? (
+            <div className="dictation-download" role="status">
+              <span>Downloading speech model · {formatBytes(dictation.progress.downloaded)} / {formatBytes(dictation.progress.total)}
+                {' '}({Math.floor(100 * dictation.progress.downloaded / dictation.progress.total)}%)
+                {' '}· {dictation.speed === null ? 'Calculating speed…' : `~${formatBytes(dictation.speed)}/s`}
+              </span>
+              <progress aria-label="Speech model download" value={dictation.progress.downloaded} max={dictation.progress.total} />
+              <span>Estimated download speed; the first download may take a few minutes.</span>
+            </div>
+          ) : <div className="dictation-status" role="status">Loading speech model…</div>
+        )}
+        {remoteBusy && <div className="dictation-status" role="status">This conversation is working in another window. You can send when it finishes.</div>}
+        {dictation.phase !== 'idle' && dictation.progress?.phase !== 'loading' && <span className="dictation-status" role="status">
+              {dictation.phase === 'recording' ? 'Recording · click mic to finish' : dictation.phase === 'requesting' ? 'Opening microphone…' : dictation.progress?.phase === 'transcribing' ? 'Transcribing locally…' : 'Preparing dictation…'}
+            </span>}
+        <div className="composer-bar">
+            <button type="button" className={`icon-btn add-btn${adding ? ' on' : ''}`} onClick={() => setAdding(a => !a)}
+              aria-haspopup="menu" aria-expanded={adding} aria-label="Add files, a folder or images" title="Add files, a folder or images">
+              <Icon name="plus" size={17} />
+            </button>
+          {theme === 'terminal' && <span className="composer-prompt" aria-hidden="true">$</span>}
         <textarea
           ref={ref}
           rows={1}
@@ -277,57 +288,7 @@ export function Composer() {
           aria-label="Message"
           spellCheck
         />
-        {dictation.phase === 'transcribing' && dictation.progress?.phase === 'loading' && (
-          dictation.progress.downloaded < dictation.progress.total ? (
-            <div className="dictation-download" role="status">
-              <span>Downloading speech model · {formatBytes(dictation.progress.downloaded)} / {formatBytes(dictation.progress.total)}
-                {' '}({Math.floor(100 * dictation.progress.downloaded / dictation.progress.total)}%)
-                {' '}· {dictation.speed === null ? 'Calculating speed…' : `~${formatBytes(dictation.speed)}/s`}
-              </span>
-              <progress aria-label="Speech model download" value={dictation.progress.downloaded} max={dictation.progress.total} />
-              <span>Estimated download speed; the first download may take a few minutes.</span>
-            </div>
-          ) : <div className="dictation-status" role="status">Loading speech model…</div>
-        )}
-        {remoteBusy && <div className="dictation-status" role="status">This conversation is working in another window. You can send when it finishes.</div>}
-        <div className="composer-bar">
-          <div className="composer-left">
-            <button type="button" className={`icon-btn add-btn${adding ? ' on' : ''}`} onClick={() => setAdding(a => !a)}
-              aria-haspopup="menu" aria-expanded={adding} aria-label="Add files, a folder or images" title="Add files, a folder or images">
-              <Icon name="plus" size={17} />
-            </button>
-            <button type="button" className="chip-btn" onClick={() => setPicker(p => !p)} aria-haspopup="dialog" aria-expanded={picker}
-              title={switched ? (switched.why === 'route'
-                ? `Routing picked ${switched.provider} · ${switched.model} for this request. Click to change.`
-                : `Switched automatically to ${switched.provider} · ${switched.model} after ${model} hit a limit. Click to change.`)
-                : provider ? `${provider.label} · ${model}. Click to change.` : 'Choose a model'}>
-              <span className="chip-label">{switched ? `↻ ${switched.model.split('/').pop()}` : provider ? model.split('/').pop() : 'Choose model'}</span>
-              <Icon name="chevron" size={12} />
-            </button>
-            {effort !== 'unavailable' && <label className="effort-control" title={`${effortLabel[effort]}. ${effort === 'unknown' ? 'You can try a level, but the provider may reject or ignore it.' : 'Changes the global setting for future requests.'}`}>
-              <Icon name="spark" size={13} />
-              <select aria-label={`Reasoning effort: ${effortLabel[effort]}`} value={settings?.thinking ?? 'off'}
-                disabled={!settings || streaming}
-                onChange={e => void saveSettings({ thinking: e.target.value as Thinking })}>
-                <option value="off">Default effort</option><option value="low">Low</option>
-                <option value="medium">Medium</option><option value="high">High</option>
-              </select>
-            </label>}
-            <button type="button" className={`chip-btn${mode === 'yolo' ? ' warn' : ''}`} onClick={() => openSettings('agent')} title="What Vesper may do without asking">
-              <Icon name={mode === 'yolo' ? 'warn' : 'shield'} size={13} />
-              <span className="chip-label">{MODE_LABEL[mode]}</span>
-            </button>
-            <button type="button" className={`chip-btn toggle${mode === 'plan' ? ' on' : ''}`} onClick={() => void togglePlan()}
-              aria-pressed={mode === 'plan'} disabled={streaming}
-              title="Plan mode: Vesper reads and proposes a plan, and changes nothing until you approve it">
-              <Icon name="list" size={13} /> Plan
-            </button>
-          </div>
           <div className="composer-right">
-            {dictation.phase !== 'idle' && dictation.progress?.phase !== 'loading' && <span className="dictation-status" role="status">
-              {dictation.phase === 'recording' ? 'Recording · click mic to finish' : dictation.phase === 'requesting' ? 'Opening microphone…' : dictation.progress?.phase === 'transcribing' ? 'Transcribing locally…' : 'Preparing dictation…'}
-            </span>}
-            <ContextRing />
             <button type="button" className={`mic-btn${dictation.phase === 'recording' ? ' recording' : ''}`}
               onClick={() => void dictation.toggle()} disabled={streaming || (dictation.phase !== 'idle' && dictation.phase !== 'recording')}
               aria-label={dictation.phase === 'recording' ? 'Finish dictation' : 'Dictate a message'}
@@ -349,6 +310,7 @@ export function Composer() {
         <Presence open={picker}><ModelPicker onClose={() => setPicker(false)} /></Presence>
         <Presence open={adding}><AddMenu onClose={() => setAdding(false)} /></Presence>
       </form>
+      <ComposerFoot picker={picker} onPicker={() => setPicker(p => !p)} />
     </div>
   )
 }

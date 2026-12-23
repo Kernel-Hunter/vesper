@@ -8,6 +8,8 @@ import { Presence } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { LogoMark } from '../ui-primitives/Logo'
 import { changedFiles } from './diffStats'
+import { EditedFiles } from './EditedFiles'
+import { editedFiles } from '../ui-layout/changes'
 import { onCodeCopy, renderMarkdown } from './markdown'
 import { tokenCount as count } from '../ui-layout/context'
 const seconds = (s: number): string => (s < 60 ? `${s < 10 ? s.toFixed(1) : Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`)
@@ -145,6 +147,8 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
   const planning = useStore(s => s.server?.settings.agent_mode === 'plan')
   const busy = useStore(s => s.streamingIds.includes(chatId))
   const edited = !msg.undone && msg.tools.some(changedFiles)
+  const folder = useStore(s => s.chats.find(c => c.id === chatId)?.cwd ?? s.server?.settings.workspace ?? '')
+  const files = useMemo(() => msg.streaming ? [] : editedFiles(msg, folder), [msg, folder])
   // Text, thinking and tool calls in the order they happened.
   const parts = useMemo(() => {
     type Part = { kind: 'text'; html: string; key: string } | { kind: 'tool'; index: number; key: string }
@@ -229,11 +233,12 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
             <span className="dim">or say what to change. Nothing has been changed yet.</span>
           </div>
         )}
+        {files.length > 0 && <EditedFiles files={files} undo={last && edited && !busy} />}
         {!msg.streaming && (
           <div className={`actions${last || msg.undone ? ' show' : ''}`}>
             {msg.text && <button type="button" className="icon-btn sm" onClick={copy} title="Copy" aria-label="Copy answer"><Icon name="copy" size={15} /></button>}
             {last && !busy && <button type="button" className="icon-btn sm" onClick={() => void retry(chatId, msg.id)} title="Ask again" aria-label="Ask again"><Icon name="retry" size={15} /></button>}
-            {last && edited && !busy && (
+            {last && edited && !busy && !files.length && (
               <button type="button" className="icon-btn sm" onClick={() => void undoChanges()} title="Undo the file changes of this answer" aria-label="Undo file changes"><Icon name="undo" size={15} /></button>
             )}
             {msg.undone && <span className="undone">{msg.undone === 'partly' ? 'Undo left some files as they are' : 'Changes undone'}</span>}

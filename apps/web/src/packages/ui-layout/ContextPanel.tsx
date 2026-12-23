@@ -104,8 +104,8 @@ function ContextDetails({ report }: { report: ContextReport }) {
   </>
 }
 
-/** Beside the message box: a ring that fills with the context, and its details on a click. */
-export function ContextRing() {
+/** Under the message box: a bar that fills with the context, and its details on a click. */
+export function ContextMeter() {
   useFreshContext()
   const report = useContextReport()
   const [open, setOpen] = useState(false)
@@ -122,11 +122,9 @@ export function ContextRing() {
   if (!report) return null
   const share = Math.min(100, report.used / Math.max(1, contextSize(report)) * 100)
   const says = `Context ${percent(report.used, contextSize(report))} used`
-  return <div className="context-ring" ref={box}>
-    <button type="button" className="mic-btn" aria-label={says} title={says} aria-expanded={open} onClick={() => setOpen(!open)}>
-      <svg viewBox="0 0 20 20" width="17" height="17" className={isLow(report) ? 'low' : ''} aria-hidden="true">
-        <circle cx="10" cy="10" r="7.5" /><circle cx="10" cy="10" r="7.5" pathLength="100" strokeDasharray={`${share} 100`} /></svg>
-    </button>
+  return <div className="context-meter" ref={box}>
+    <button type="button" className={`context-pill${isLow(report) ? ' low' : ''}`} aria-label={says} title={says} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span><span style={{ transform: `scaleX(${share / 100})` }} /></span></button>
     <Presence open={open}><section className="context-pop" aria-label="Context">
       <h2>Context</h2>
       <ContextDetails report={report} /></section></Presence>

@@ -6,17 +6,20 @@ export interface MenuItem { label: string; onSelect: () => void; checked?: boole
 export type MenuSection = { heading?: string; items: MenuItem[] }
 
 /** A small menu at a point of the window. Arrow keys move, Escape and a click elsewhere close it. */
-export function Menu({ label, x, y, sections, onClose }: { label: string; x: number; y: number; sections: MenuSection[]; onClose: () => void }) {
+export function Menu({ label, x, y, above, sections, onClose }: { label: string; x: number; y: number; /** `y` is where the menu ends, not where it starts. */ above?: boolean; sections: MenuSection[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null)
   const from = useRef(document.activeElement as HTMLElement | null)
   const [at, setAt] = useState({ left: x, top: y })
   useLayoutEffect(() => {
     const box = ref.current!.getBoundingClientRect()
-    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(y, window.innerHeight - box.height - 8)) })
-  }, [x, y])
+    setAt({ left: Math.max(8, Math.min(x, window.innerWidth - box.width - 8)), top: Math.max(8, Math.min(above ? y - box.height : y, window.innerHeight - box.height - 8)) })
+  }, [x, y, above])
   useEffect(() => {
     ref.current?.focus() // the arrow keys start from here; no item looks chosen before that
-    const outside = (e: PointerEvent): void => { if (!ref.current?.contains(e.target as Node)) onClose() }
+    const outside = (e: PointerEvent): void => {
+      const t = e.target as Element
+      if (!ref.current?.contains(t) && !t.closest?.('[aria-haspopup="menu"][aria-expanded="true"]')) onClose() // the button that opened it closes it itself
+    }
     window.addEventListener('pointerdown', outside)
     return () => window.removeEventListener('pointerdown', outside)
   }, [onClose])
