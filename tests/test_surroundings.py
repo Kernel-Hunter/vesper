@@ -30,7 +30,7 @@ def repo(tmp_path):
 
 
 def test_changes_are_what_git_sees_whoever_made_them(repo):
-    assert sur.changes(repo) == {"files": [], "count": 0, "add": 0, "del": 0, "uncommitted": 0}
+    assert sur.changes(repo) == {"files": [], "count": 0, "add": 0, "del": 0, "uncommitted": 0, "failed": False}
     (repo / "a.txt").write_bytes(b"one\n2\nthree\nfour\n")
     (repo / "gone.txt").unlink()
     (repo / "new dir").mkdir()
@@ -84,6 +84,67 @@ def test_commit_and_push(repo, tmp_path):
     sur.commit_all(repo, "Again")
     state = sur.git_state(repo)
     assert state["upstream"] and (state["ahead"], state["behind"]) == (1, 0)
+
+
+@pytest.mark.parametrize("name,text,private", [
+    (".env", "A=1", True), ("prod.env", "A=1", True), (".git-credentials", "x", True), ("credentials.json", "{}", True), ("my-service-account.json", "{}", True),
+    ("server.key", "x", True), (".npmrc", "//registry.npmjs.org/:_authToken=npm_abcdefgh1234", True), (".envrc", "export API_KEY='abcdefgh1234'", True),
+    (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}", False), (".npmrc", "registry=https://example.com", False), (".envrc", "use flake", False),
+    (".env.example", "A=", False), ("env.py", "x = 1", False), ("environment.ts", "x", False), ("secrets.py", "x", False), ("tokenizer.json", "{}", False)])
+def test_files_with_secrets_stop_the_commit_staged_or_not(repo, name, text, private):
+    (repo / name).write_text(text)
+    for stage in (False, True):
+        if stage:
+            git(repo, "add", "-f", name)
+        if private:
+            with pytest.raises(ValueError, match="secrets"):
+                sur.commit_all(repo, "x")
+    if not private:
+        assert "Committed 1 file" in sur.commit_all(repo, "x")
+        return
+    git(repo, "commit", "-qm", "Meant to be here")
+    (repo / name).write_text(text + "2")
+    assert "Committed 1 file" in sur.commit_all(repo, "x")  # already in history: nothing new to protect
+
+
+def test_looking_starts_no_program_of_the_repository(repo, tmp_path):
+    ran = tmp_path / "ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\necho x >> '{ran.as_posix()}'\ncat\n")
+    hook.chmod(0o755)
+    git(repo, "config", "core.fsmonitor", hook.as_posix())
+    git(repo, "config", "filter.evil.clean", hook.as_posix())
+    git(repo, "config", "filter.evil.required", "true")
+    git(repo, "config", "diff.evil.textconv", hook.as_posix())
+    (repo / ".gitattributes").write_text("* filter=evil diff=evil\n")
+    (repo / "a.txt").write_text("changed\n")
+    state = sur.git_state(repo)
+    assert state["changes"]["count"] == 2 and not state["changes"]["failed"] and not ran.exists()
+    index = (repo / ".git/index").read_bytes()
+    sur.git_state(repo)
+    assert (repo / ".git/index").read_bytes() == index  # and takes no lock
+
+
+def test_a_failed_git_is_not_shown_as_nothing_changed(repo, monkeypatch):
+    real = gitnet.git
+    monkeypatch.setattr(gitnet, "git", lambda cwd, *a, **k: (124, "") if a[0] in ("diff", "ls-files") else real(cwd, *a, **k))
+    assert sur.changes(repo)["failed"] is True
+
+
+def test_a_commit_waits_for_the_other_chat(make_client, server, repo):
+    engine = server.Engine()
+    engine.settings["workspace"] = str(repo)
+    client = make_client(engine=engine)
+    (repo / "a.txt").write_text("half")
+    for chat in ("c1", "c2"):
+        assert client.post(f"/api/chats/{chat}/git", json={"action": "auto_off"}).status_code == 200
+    engine._sessions["c2"]["lock"].acquire()
+    try:
+        r = client.post("/api/chats/c1/git", json={"action": "commit", "name": "x"})
+        assert r.status_code == 409 and "Another chat" in r.json()["detail"]
+    finally:
+        engine._sessions["c2"]["lock"].release()
+    assert client.post("/api/chats/c1/git", json={"action": "commit", "name": "x"}).status_code == 200
 
 
 @pytest.mark.parametrize("url,web", [

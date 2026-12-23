@@ -32,32 +32,35 @@ def _lines(path: Path) -> int | None:
 
 def changes(repo: Path, base: str = "") -> dict:
     """Everything that differs from the last commit, whoever changed it; in a separate copy, from the
-    branch it started on. {"files": [{path, status, add, del}], "add", "del", "count", "uncommitted"}"""
+    branch it started on. {"files": [{path, status, add, del}], "add", "del", "count", "uncommitted", "failed"}"""
     since = "HEAD"
     if base:
         code, found = gitnet.git(repo, "merge-base", "HEAD", base)
         since = found.strip() if code == 0 and found.strip() else since
     if gitnet.git(repo, "rev-parse", "-q", "--verify", "HEAD")[0] != 0:
         since = EMPTY_TREE  # no commit yet
-    options = ("--no-renames", "--no-ext-diff", "-z", since, "--")
+    options = ("--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--")
     files: dict[str, dict] = {}
     code, out = gitnet.git(repo, "diff", "--name-status", *options, raw=True)
+    failed = code != 0
     parts = out.split("\0") if code == 0 else []
     for status, path in zip(parts[::2], parts[1::2]):
         files[path] = {"path": path, "status": {"A": "added", "D": "deleted"}.get(status[:1], "modified"), "add": None, "del": None}
     code, out = gitnet.git(repo, "diff", "--numstat", *options, raw=True)
+    failed = failed or code != 0
     for row in out.split("\0") if code == 0 else []:
         add, _, rest = row.partition("\t")
         gone, _, path = rest.partition("\t")
         if path in files and add.isdigit() and gone.isdigit():
             files[path] |= {"add": int(add), "del": int(gone)}
     code, out = gitnet.git(repo, "ls-files", "--others", "--exclude-standard", "-z", raw=True)
+    failed = failed or code != 0  # a very big or a damaged repository: say so instead of "nothing changed"
     for n, path in enumerate(p for p in (out.split("\0") if code == 0 else []) if p):
         count = _lines(repo / path) if n < MAX_NEW else None
         files[path] = {"path": path, "status": "added", "add": count, "del": 0 if count is not None else None}
     listed = sorted(files.values(), key=lambda f: f["path"].lower())
     return {"files": listed[:MAX_FILES], "count": len(listed), "add": sum(f["add"] or 0 for f in listed),
-            "del": sum(f["del"] or 0 for f in listed), "uncommitted": len(gitnet.dirty(repo))}
+            "del": sum(f["del"] or 0 for f in listed), "uncommitted": len(gitnet.dirty(repo)), "failed": failed}
 
 
 def web_address(repo: Path) -> str:
@@ -68,6 +71,11 @@ def web_address(repo: Path) -> str:
 
 
 def git_state(root: Path) -> dict:
+    with gitnet.looking(root):
+        return _git_state(root)
+
+
+def _git_state(root: Path) -> dict:
     repo = gitnet.repo_root(root) if root.is_dir() else None
     if repo is None:
         return {"repo": None}
@@ -103,6 +111,26 @@ def running(workspace) -> list[dict]:
 
 
 # ---------------------------------------------------------------- commit and push
+_PRIVATE = re.compile(r"(?i)^(\.env(\..+)?|.+\.env|\.git-credentials|\.pypirc|\.htpasswd|(client_)?secrets?\.(json|ya?ml|toml|txt)"
+                      r"|credentials(\..+)?|(.*[-_.])?service[-_]?account.*\.json|.+\.(jks|kdbx|ppk|tfvars))$")
+_EXAMPLE = re.compile(r"(?i)(^|[-_.])(example|sample|template|dist|default)s?([-_.]|$)")
+_MAYBE = re.compile(r"(?i)^(\.npmrc|\.yarnrc(\.yml)?|\.envrc|pip\.conf|nuget\.config|settings\.xml)$")  # only with a key inside
+_KEY_INSIDE = re.compile(r"(?i)(auth|token|secret|passw(or)?d|api_?key)\w*[\"']?\s*[=:>]\s*[\"']?(?![\s\"'$%<{])[^\s\"'$<]{8,}")
+
+
+def _private(path: Path) -> bool:
+    from vesper.workspace import SECRET_NAMES
+
+    if not path.is_file() or _EXAMPLE.search(path.name):
+        return False
+    if SECRET_NAMES.match(path.name) or _PRIVATE.match(path.name):
+        return True
+    try:
+        return bool(_MAYBE.match(path.name) and _KEY_INSIDE.search(path.read_text(encoding="utf-8", errors="replace")[:MAX_READ]))
+    except OSError:
+        return True
+
+
 def commit_all(repo: Path, message: str) -> str:
     """Commits every uncommitted change. Returns what happened; ValueError says why it could not."""
     message = message.strip()
@@ -113,13 +141,11 @@ def commit_all(repo: Path, message: str) -> str:
     files = gitnet.dirty(repo)
     if not files:
         raise ValueError("There is nothing to commit.")
-    from vesper.workspace import SECRET_NAMES
-
-    def private_name(name: str) -> bool:
-        return bool(SECRET_NAMES.match(name) or re.match(r"(?i)\.env(?!\.(example|sample|template|dist)$)(\..+)?$", name))
-
-    if private := sorted(Path(f).name for f in files if private_name(Path(f).name) and Path(f).exists() and gitnet.git(repo, "ls-files", "--error-unmatch", "--", f)[0] != 0):
-        raise ValueError(f"{private[0]} looks like it holds secrets and is not in git yet. Add it to .gitignore first.")
+    # Asked of the last commit and not of the index: a file can be staged and still be new to history.
+    if private := sorted(p.relative_to(repo).as_posix() for p in map(Path, files) if _private(p)
+                         and gitnet.git(repo, "cat-file", "-e", f"HEAD:{p.relative_to(repo).as_posix()}")[0] != 0):
+        raise ValueError(f"{private[0]} looks like it holds secrets and was never committed. Add it to .gitignore, "
+                         "or commit it with git yourself if it belongs in the project.")
     code, out = gitnet.git(repo, "add", "-A")
     if code == 0:
         code, out = gitnet.git(repo, "commit", "-q", "-m", message, timeout=180)  # hooks may take a while
@@ -151,8 +177,9 @@ _lock = threading.Lock()
 
 def pull_request(root: Path) -> dict:
     """{"pull": {number, title, url, state, checks: {pass, fail, pending}} or None}. Needs GitHub's `gh`."""
-    repo = gitnet.repo_root(root) if root.is_dir() else None
-    branch = gitnet.git(repo, "branch", "--show-current")[1].strip() if repo else ""
+    with gitnet.looking(root):
+        repo = gitnet.repo_root(root) if root.is_dir() else None
+        branch = gitnet.git(repo, "branch", "--show-current")[1].strip() if repo else ""
     if not branch or not web_address(repo):
         return {"pull": None}
     key = (str(repo), branch)

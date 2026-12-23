@@ -206,7 +206,7 @@ export interface GitState {
   default_branch: string
   auto: boolean
   blocked: string | null
-  changes: { files: GitFile[]; count: number; add: number; del: number; uncommitted: number }
+  changes: { files: GitFile[]; count: number; add: number; del: number; uncommitted: number; failed: boolean }
   worktree: { branch: string; base: string; main: string; lost: [number, number] } | null
 }
 export interface Surroundings {

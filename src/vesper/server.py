@@ -794,6 +794,10 @@ class Engine:
                 repo = gitnet.repo_root(ws.root)
                 if repo is None:
                     raise HTTPException(409, "This folder is not in a git repository.")
+                if action == "commit" and any(
+                        e["lock"].locked() and Path(e["session"].workspace.root).resolve().is_relative_to(repo)
+                        for e in list(self._sessions.values()) if e is not entry):
+                    raise HTTPException(409, "Another chat is working in this folder. Wait for it, then commit.")
                 try:
                     return {"message": surroundings.commit_all(repo, name) if action == "commit" else surroundings.push(repo)}
                 except ValueError as exc:

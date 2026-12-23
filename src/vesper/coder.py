@@ -1290,11 +1290,12 @@ class Session:
         False when nobody said, or when it takes longer than this run may wait."""
         from vesper import fallback
 
+        if fallback.classify(exc) not in ("rate", "credits"):
+            return False  # another model's limit says nothing about this error
         if self.switcher is not None and self.switcher.switching:
             entry, seconds = self.switcher.first_reset() or (None, None)
         else:
-            entry = {"provider": self.provider, "model": self.model}
-            seconds = fallback.resets_in(exc) if fallback.classify(exc) in ("rate", "credits") else None
+            entry, seconds = {"provider": self.provider, "model": self.model}, fallback.resets_in(exc)
         if seconds is None:
             return False
         self._resets_waited += 1

@@ -23,6 +23,7 @@ export function Menu({ label, x, y, sections, onClose }: { label: string; x: num
   const close = (): void => { onClose(); from.current?.focus() }
   const key = (e: React.KeyboardEvent): void => {
     if (e.key === 'Escape') { e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); close(); return }
+    if (e.key === 'Tab') { close(); return } // focus goes on from the button that opened it
     const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
     if (!step) return
     e.preventDefault()

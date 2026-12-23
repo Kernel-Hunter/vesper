@@ -123,6 +123,21 @@ def test_it_does_not_wait_without_reason(tmp_path, waits, setup):
     assert not waits
 
 
+@pytest.mark.parametrize("text", ["maximum context length is 8192 tokens", "Connection error."])
+def test_another_error_is_not_answered_with_an_old_limit(tmp_path, waits, text):
+    class Broken(ToolFake):
+        def _generate(self, *a, **k):
+            raise ConnectionError(text)
+
+        def _stream(self, *a, **k):
+            raise ConnectionError(text)
+            yield
+    s = turn(tmp_path, Broken(messages=answer()), [("groq", "m")])
+    s.switcher.mark("google", "a", "rate", 3600)
+    s.retry_waits = ()
+    assert s._switch_after(ConnectionError(text)) is False and not waits
+
+
 def test_all_waits_of_a_turn_together_have_an_end(tmp_path, waits):
     s = turn(tmp_path, Model(messages=answer(), fails=99, text="try again in 2h"))
     with pytest.raises(Limited):

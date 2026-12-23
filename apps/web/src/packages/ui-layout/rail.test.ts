@@ -4,7 +4,7 @@ import { checkWords, newPullUrl, parentOf, since, splitPath, suggestMessage, syn
 
 const git = (more: Partial<GitState> = {}): GitState => ({
   repo: '/r', branch: 'feat/a b', head: '', upstream: true, ahead: 0, behind: 0, remote: true, web: 'https://github.com/me/app', default_branch: 'main',
-  auto: false, blocked: null, changes: { files: [], count: 0, add: 0, del: 0, uncommitted: 0 }, worktree: null, ...more,
+  auto: false, blocked: null, changes: { files: [], count: 0, add: 0, del: 0, uncommitted: 0, failed: false }, worktree: null, ...more,
 })
 const pull = (checks: Partial<PullRequest['checks']>, state: PullRequest['state'] = 'open'): PullRequest =>
   ({ number: 1, title: 't', url: '', state, checks: { pass: 0, fail: 0, pending: 0, ...checks } })

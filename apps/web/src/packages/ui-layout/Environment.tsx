@@ -152,10 +152,11 @@ function ChangesCard({ git, chatFiles, pull, busy, title, uncertain }: {
       return <li key={f.path}><button type="button" className="rail-row" title={`${f.path}\nReview changes`} onClick={review}>
         <span className={`rail-status ${f.status}`} role="img" aria-label={f.status}>{f.status[0]!.toUpperCase()}</span>
         <span className="rail-label">{name}{folder && <small>{folder}</small>}</span><Lines add={f.add} del={f.del} /></button></li>
-    })}</ul> : <p className="rail-empty">{uncertain ? 'Reading the folder…' : git ? 'Nothing has changed since the last commit.' : 'No file edits in this chat yet.'}</p>}
+    })}</ul> : <p className="rail-empty">{uncertain ? 'Reading the folder…' : git?.changes.failed ? 'Git could not list the changes of this repository in time.' : git ? 'Nothing has changed since the last commit.' : 'No file edits in this chat yet.'}</p>}
     {count > SHOWN_FILES && <button type="button" className="rail-more" onClick={() => setAll(!all)}>
       {all ? 'Show fewer' : `Show ${Math.min(count, files.length) - SHOWN_FILES} more`}</button>}
     {all && count > files.length && <p className="rail-empty">{count - files.length} more are not listed.</p>}
+    {!!git?.changes.uncommitted && git.blocked && <p className="rail-empty">Cannot commit now: {git.blocked}.</p>}
     {message !== null ? <form className="rail-commit" onSubmit={e => { e.preventDefault(); void act('commit', message) }}>
       <textarea className="input" autoFocus rows={3} maxLength={5000} aria-label="Commit message" value={message} onChange={e => setMessage(e.target.value)}
         onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setMessage(null) } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (message.trim()) void act('commit', message) } }} />
@@ -165,7 +166,7 @@ function ChangesCard({ git, chatFiles, pull, busy, title, uncertain }: {
       </div>
     </form> : (count > 0 || pushable || open) && <div className="rail-actions">
       {count > 0 && <button type="button" className="btn sm ghost" onClick={review}>Review</button>}
-      {!!git?.changes.uncommitted && <button type="button" className="btn sm ghost" disabled={busy || !!git.blocked} title={git.blocked ? `Cannot commit now: ${git.blocked}` : undefined}
+      {!!git?.changes.uncommitted && <button type="button" className="btn sm ghost" disabled={busy || !!git.blocked}
         onClick={() => setMessage(suggestMessage(files, title))}>Commit…</button>}
       {pushable && <button type="button" className="btn sm ghost" disabled={busy || working} title={`Send ${git.branch} to ${git.web || 'origin'}`} onClick={() => void act('push')}>{working ? 'Pushing…' : 'Push'}</button>}
       {open && <a className="btn sm ghost" href={open} target="_blank" rel="noreferrer">Open pull request</a>}
@@ -232,8 +233,14 @@ export function Environment({ onClose }: { onClose: () => void }) {
     const mine = ++turn.current
     try { const got = await api.surroundings(workspace, chatId); if (mine === turn.current) setInfo(got) } catch { /* the engine is starting or away: keep what is known */ }
   }, [workspace, chatId])
-  const loadPull = useCallback((): void => { api.pullRequest(workspace).then(p => setPull(p), () => setPull(null)) }, [workspace])
+  const place = useRef(workspace)
+  place.current = workspace
+  const loadPull = useCallback((): void => {
+    const show = (p: PullRequest | null): void => { if (place.current === workspace) setPull(p) } // a slow answer may be about the folder before
+    api.pullRequest(workspace).then(show, () => show(null))
+  }, [workspace])
   useEffect(() => { setInfo(null); setPull(null) }, [workspace])
+  useEffect(() => { setInfo(i => i && { ...i, running: [] }) }, [chatId]) // commands belong to their chat, and so do their numbers
   useEffect(() => {
     if (!connected) return
     void load()
@@ -257,7 +264,7 @@ export function Environment({ onClose }: { onClose: () => void }) {
   return <aside className="environment" aria-label="Chat details">
     <div className="env-header drag"><button type="button" className="icon-btn sm" onClick={onClose} aria-label="Hide chat details"><Icon name="close" size={15} /></button></div>
     <EnvironmentCard workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
-    <ChangesCard key={workspace} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
+    <ChangesCard key={`${chatId} ${workspace}`} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
     <TasksCard chatId={chatId} tasks={tasks} running={info?.running ?? []} reload={() => void load()} />
     <ContextCard busy={busy} />
   </aside>
