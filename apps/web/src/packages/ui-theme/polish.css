@@ -12,9 +12,6 @@
   content: ''; position: absolute; left: -6px; top: 9px; bottom: 9px; width: 3px; border-radius: 3px;
   background: var(--accent); animation: fade var(--t-mid) var(--ease);
 }
-.chat-source { margin-left: 7px; font: 500 10px var(--mono); letter-spacing: .02em; color: var(--text-3); opacity: .75; }
-.group-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--text-3); }
-.side-scope { margin: 8px 6px 2px; }
 
 /* ---------- top bar ---------- */
 .icon-btn { transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
@@ -58,15 +55,13 @@
 }
 [data-user-style="plain"] .msg.user { justify-content: flex-start; }
 
-/* ---------- environment panel ---------- */
-.env-path { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; overflow-wrap: normal; }
 
 /* ---------- density ---------- */
 [data-density="compact"] .col { gap: 18px; padding-top: 20px; }
-[data-density="compact"] .chat-title { padding-top: 5px; padding-bottom: 5px; font-size: 13px; }
+[data-density="compact"] .chat-title { height: 28px; font-size: 13px; }
 [data-density="compact"] .side-link, [data-density="compact"] .new-chat, [data-density="compact"] .side-search { height: 30px; padding-top: 0; padding-bottom: 0; }
 [data-density="spacious"] .col { gap: 34px; padding-top: 36px; }
-[data-density="spacious"] .chat-title { padding-top: 9px; padding-bottom: 9px; }
+[data-density="spacious"] .chat-title { height: 38px; }
 [data-density="spacious"] .md { line-height: 1.75; }
 
 /* ---------- scrollbars and selection ---------- */

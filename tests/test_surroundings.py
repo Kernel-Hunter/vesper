@@ -1,0 +1,150 @@
+"""What the app shows beside a chat: real git changes, commit, push, pull request. Offline."""
+import json
+import subprocess
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from vesper import gitnet, surroundings as sur
+
+
+def git(cwd, *args):
+    subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def repo(tmp_path):
+    r = tmp_path / "repo"
+    r.mkdir()
+    git(r, "init", "-q")
+    git(r, "config", "user.name", "Ada")
+    git(r, "config", "user.email", "ada@example.com")
+    git(r, "config", "core.autocrlf", "false")
+    git(r, "config", "core.excludesFile", "")
+    (r / "a.txt").write_bytes(b"one\ntwo\nthree\n")
+    (r / "gone.txt").write_bytes(b"x\n")
+    git(r, "add", "-A")
+    git(r, "commit", "-qm", "Start")
+    return r.resolve()
+
+
+def test_changes_are_what_git_sees_whoever_made_them(repo):
+    assert sur.changes(repo) == {"files": [], "count": 0, "add": 0, "del": 0, "uncommitted": 0}
+    (repo / "a.txt").write_bytes(b"one\n2\nthree\nfour\n")
+    (repo / "gone.txt").unlink()
+    (repo / "new dir").mkdir()
+    (repo / "new dir/é.txt").write_bytes("a\nb".encode())
+    (repo / "pic.bin").write_bytes(b"\0\1\2")
+    git(repo, "add", "a.txt")  # staged counts too
+    got = sur.changes(repo)
+    assert {f["path"]: (f["status"], f["add"], f["del"]) for f in got["files"]} == {
+        "a.txt": ("modified", 2, 1), "gone.txt": ("deleted", 0, 1), "new dir/é.txt": ("added", 2, 0), "pic.bin": ("added", None, None)}
+    assert (got["add"], got["del"], got["count"], got["uncommitted"]) == (4, 2, 4, 4)
+
+
+def test_a_repository_without_a_commit(tmp_path):
+    git(tmp_path, "init", "-q")
+    (tmp_path / "a.txt").write_text("a\n")
+    git(tmp_path, "add", "-A")
+    state = sur.git_state(tmp_path)
+    assert state["changes"]["add"] == 1 and state["branch"] == "main" and state["web"] == ""
+
+
+def test_a_separate_copy_counts_from_where_it_started(repo, monkeypatch, tmp_path):
+    copy, branch, _ = gitnet.start_worktree(repo, "work")
+    (copy / "b.txt").write_text("b\n")
+    git(copy, "add", "-A")
+    git(copy, "commit", "-qm", "b")
+    state = sur.git_state(copy)
+    assert state["worktree"]["base"] == "main" and state["changes"]["add"] == 1 and state["changes"]["uncommitted"] == 0
+
+
+def test_commit_and_push(repo, tmp_path):
+    with pytest.raises(ValueError, match="nothing"):
+        sur.commit_all(repo, "x")
+    (repo / "a.txt").write_text("new\n")
+    with pytest.raises(ValueError, match="message"):
+        sur.commit_all(repo, "  ")
+    (repo / ".env").write_text("KEY=1\n")
+    with pytest.raises(ValueError, match=".gitignore"):
+        sur.commit_all(repo, "x")
+    (repo / ".env.local").write_text("KEY=1\n")
+    (repo / ".gitignore").write_text(".env\n")
+    with pytest.raises(ValueError, match=".env.local"):
+        sur.commit_all(repo, "x")
+    (repo / ".env.local").unlink()
+    assert "2 files" in sur.commit_all(repo, "Change a\n\nBecause.")
+    with pytest.raises(ValueError, match="did not push"):
+        sur.push(repo)
+    git(tmp_path, "init", "-q", "--bare", "remote.git")
+    git(repo, "remote", "add", "origin", str(tmp_path / "remote.git"))
+    assert not sur.git_state(repo)["upstream"] and "Pushed main" in sur.push(repo)
+    (repo / "a.txt").write_text("newer\n")
+    sur.commit_all(repo, "Again")
+    state = sur.git_state(repo)
+    assert state["upstream"] and (state["ahead"], state["behind"]) == (1, 0)
+
+
+@pytest.mark.parametrize("url,web", [
+    ("git@github.com:me/app.git", "https://github.com/me/app"), ("https://github.com/me/app", "https://github.com/me/app"),
+    ("https://user:secret@github.com/me/app.git", "https://github.com/me/app"), ("ssh://git@gitlab.com:22/a/b/c.git", "https://gitlab.com/a/b/c"),
+    ("/srv/app.git", ""), ("file:///srv/app.git", ""), ("C:\\repos\\app", "")])
+def test_the_address_of_the_repository(repo, url, web):
+    git(repo, "remote", "add", "origin", url)
+    assert sur.web_address(repo) == web
+
+
+def test_the_pull_request_of_the_branch(repo, monkeypatch):
+    calls = []
+    data = {"number": 7, "title": "T", "url": "https://github.com/me/app/pull/7", "state": "OPEN", "isDraft": False, "statusCheckRollup": [
+        {"conclusion": "SUCCESS"}, {"conclusion": "SKIPPED"}, {"conclusion": "", "status": "IN_PROGRESS"}, {"state": "FAILURE"}]}
+    real = subprocess.run
+
+    def run(command, **kw):
+        if command[0] != "gh":
+            return real(command, **kw)
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout=json.dumps(data), stderr="")
+    monkeypatch.setattr(subprocess, "run", run)
+    sur._pulls.clear()
+    assert sur.pull_request(repo) == {"pull": None} and not calls  # no web address, so gh is not asked
+    git(repo, "remote", "add", "origin", "git@github.com:me/app.git")
+    assert sur.pull_request(repo)["pull"]["checks"] == {"pass": 1, "fail": 1, "pending": 1}
+    sur.pull_request(repo)
+    assert len(calls) == 1  # kept for a while
+
+
+def test_the_app_reads_it_all_at_once(client, repo, tmp_path):
+    (repo / "AGENTS.md").write_text("Be kind.")
+    (repo / "sub").mkdir()
+    (repo / "sub/CLAUDE.md").write_text("Rules of sub.")
+    got = client.get("/api/environment", params={"folder": str(repo / "sub")}).json()
+    assert [(f["name"], f["scope"]) for f in got["instructions"]] == [("AGENTS.md", "project"), ("sub/CLAUDE.md", "project")]
+    assert got["exists"] and got["running"] == [] and got["git"]["branch"] == "main" and got["git"]["changes"]["count"] == 2
+    gone = client.get("/api/environment", params={"folder": str(tmp_path / "gone")}).json()
+    assert gone["exists"] is False and gone["git"] == {"repo": None}
+
+
+def test_running_commands_are_listed_and_stopped(tmp_path):
+    from vesper.workspace import Workspace
+    ws = Workspace(tmp_path, mode="yolo")
+    ws.run_command('python3 -c "import time; time.sleep(60)"' if __import__("os").name == "posix" else "ping -n 60 127.0.0.1", background=True)
+    try:
+        listed = sur.running(ws)
+        assert len(listed) == 1 and "60" in listed[0]["command"]
+        ws.jobs[listed[0]["number"]].stop()
+        time.sleep(0.2)
+        assert sur.running(ws) == []
+    finally:
+        ws.stop_jobs()
+
+
+def test_a_named_model_comes_first_wherever_the_order_has_it(monkeypatch):
+    from vesper import fallback, tui
+    order = [{"provider": "deepseek", "model": "x"}, {"provider": "google", "model": "g"}]
+    monkeypatch.setattr(fallback, "settings", lambda: {"enabled": True, "chain": order, "routing": True})
+    chain = fallback.chain_for("google", "g")
+    assert [c["model"] for c in chain] == ["g", "x"]
+    assert tui.make_switcher({"provider": "google", "model": "g", "named": True}).routing is False
+    assert tui.make_switcher({"provider": "google", "model": "g"}).routing is True

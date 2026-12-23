@@ -223,15 +223,21 @@ def test_the_desktop_app_can_do_all_of_it(make_client, server, repo, wts):
     engine = server.Engine()
     engine.settings["workspace"] = str(repo)
     client = make_client(engine=engine)
-    state = client.get("/api/git", params={"folder": str(repo)}).json()
+    state = client.get("/api/environment", params={"folder": str(repo)}).json()["git"]
     assert state["repo"] == str(repo) and state["branch"] == "main" and state["auto"] is False and state["worktree"] is None
     assert client.post("/api/chats/c1/git", json={"action": "auto_on"}).status_code == 200
-    assert client.get("/api/git", params={"folder": str(repo)}).json()["auto"] is True
+    assert client.get("/api/environment", params={"folder": str(repo)}).json()["git"]["auto"] is True
     r = client.post("/api/chats/c1/git", json={"action": "worktree", "name": "desk"})
     assert r.status_code == 200, r.text
     copy = Path(r.json()["cwd"])
     assert copy.resolve().is_relative_to(wts)
-    state = client.get("/api/git", params={"folder": str(copy)}).json()
+    from langchain_core.messages import HumanMessage
+    db = engine.history_db()
+    sid = db.create_session(copy, title="In the copy")
+    db.save_messages(sid, [HumanMessage("x")])
+    listed = next(r for r in client.get("/api/sessions").json() if r["id"] == sid)
+    assert Path(listed["project"]) == repo.resolve() and Path(listed["cwd"]) == copy  # listed under its project
+    state = client.get("/api/environment", params={"folder": str(copy)}).json()["git"]
     assert state["worktree"]["branch"] == "vesper/desk" and state["auto"] is True  # the repo's setting follows
     (copy / "a.py").write_text("x = 4\n")
     assert state["worktree"]["lost"] == [0, 0]
@@ -241,5 +247,5 @@ def test_the_desktop_app_can_do_all_of_it(make_client, server, repo, wts):
     copy = Path(client.post("/api/chats/c1/git", json={"action": "worktree"}).json()["cwd"])
     assert client.post("/api/chats/c1/git", json={"action": "discard"}).status_code == 200 and not copy.exists()
     assert client.post("/api/chats/c1/git", json={"action": "merge"}).status_code == 409
-    assert client.post("/api/chats/c1/git", json={"action": "push"}).status_code == 400
-    assert client.get("/api/git", params={"folder": str(wts.parent)}).json() == {"repo": None}
+    assert client.post("/api/chats/c1/git", json={"action": "explode"}).status_code == 400
+    assert client.get("/api/environment", params={"folder": str(wts.parent)}).json()["git"] == {"repo": None}

@@ -97,6 +97,20 @@ def collect(cwd: Path, confined: bool = False) -> list[tuple[str, str]]:
     return out[::-1]
 
 
+def files(cwd: Path) -> list[dict]:
+    """[{"name", "path", "scope"}] of the files `collect` reads, for the app."""
+    from vesper import providers
+
+    cwd = Path(cwd).resolve()
+    top, out = top_of(cwd), []
+    places = [(providers.HOME, providers.HOME, "you"), *((p, top, "project") for p in reversed([p for p in (cwd, *cwd.parents) if p == top or top in p.parents]))]
+    for folder, limit, scope in places:
+        if here := read(folder, limit):
+            out.append({"name": here[0] if scope == "you" or folder == top else (folder.relative_to(top) / here[0]).as_posix(),
+                        "path": str(folder / here[0]), "scope": scope})
+    return out
+
+
 def below(cwd: Path, path: Path, told: set[Path]) -> str:
     """Instructions between the working directory and a file in it, once per folder; "" when there are none."""
     cwd, path = Path(cwd).resolve(), path.resolve()

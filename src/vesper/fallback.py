@@ -327,10 +327,10 @@ def chain_for(main_provider: str, main_model: str) -> list[dict]:
     if saved:
         chain = [{**c, "label": prov.PROVIDERS[c["provider"]].label, "free": None, "why": "your order"}
                  for c in saved if c["provider"] in prov.PROVIDERS and not _skip(c["model"])]
-        # The model you picked always comes first, even when the saved order predates it, so
+        # The model you picked always comes first, wherever the saved order has it, so
         # Vesper goes back to it once its limit clears.
-        if main_provider in prov.PROVIDERS and main_model and not _skip(main_model) and not any(
-                (c["provider"], c["model"]) == (main_provider, main_model) for c in chain):
+        if main_provider in prov.PROVIDERS and main_model and not _skip(main_model):
+            chain = [c for c in chain if (c["provider"], c["model"]) != (main_provider, main_model)]
             chain.insert(0, {"provider": main_provider, "model": main_model,
                              "label": prov.PROVIDERS[main_provider].label, "free": None, "why": "your model"})
         return chain

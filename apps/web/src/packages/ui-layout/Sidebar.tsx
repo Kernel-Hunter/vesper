@@ -1,31 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { api, type SavedSession } from '../connection/api'
 import {
   currentChat, deleteSession, exportSession, folderName, forkSession, isDesktop, newChat, openFolderIn, openLabs, openSession, openSessionWindow, openSettings,
-  renameSession, selectChat, toggleTranscript, updateSidebar, useStore,
+  openFolder, renameSession, selectChat, toggleTranscript, updateSidebar, useStore,
 } from '../store/store'
 import { Icon } from '../ui-primitives/Icon'
+import { Menu } from '../ui-primitives/Menu'
 import { Wordmark } from '../ui-primitives/Logo'
+import { ago, DEFAULT_VIEW, groupRows, readView, type Row, type View } from './sessions'
 
-export interface Row {
-  id: string
-  title: string
-  updated: number
-  cwd: string
-  source: string
-  saved: boolean
-  working: boolean
-  needsApproval: boolean
-  pinned: boolean
-  archived: boolean
-  unread: boolean
-  completed: boolean
-  section: string
-  position: number
-}
+export type { Row } from './sessions'
 
-function sectionName(row: Row): string { return row.section || (row.cwd ? folderName(row.cwd) : 'Other') }
+const GROUP_START = 6 // rows shown per group before "Show more"
 
 function ChatRow({ row, active, onMenu }: { row: Row; active: boolean; onMenu: (row: Row, x: number, y: number) => void }) {
   const [editing, setEditing] = useState(false)
@@ -38,20 +25,24 @@ function ChatRow({ row, active, onMenu }: { row: Row; active: boolean; onMenu: (
         onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setTitle(row.title); setEditing(false) } }} />
     </form>
   )
+  const state = row.needsApproval ? 'Waiting for your answer' : row.working ? 'Working' : row.unread ? 'Unread' : row.completed ? 'Completed' : ''
+  const kind = row.needsApproval ? 'asks' : row.working ? 'working' : row.unread ? 'unread' : row.completed ? 'completed' : ''
   return (
     <div className={`chat-row${active ? ' active' : ''}${row.unread ? ' unread' : ''}`}
       onContextMenu={e => { if (row.saved) { e.preventDefault(); onMenu(row, e.clientX, e.clientY) } }}>
-      <button type="button" className="chat-title" title={`${row.title}${row.cwd ? `\n${row.cwd}` : ''}`}
+      <button type="button" className="chat-title" aria-current={active || undefined}
+        title={[row.title, row.cwd, row.source !== 'desktop' && 'Started in the terminal'].filter(Boolean).join('\n')}
         onClick={() => { if (row.saved) void openSession(row.id); else selectChat(row.id) }}
         onDoubleClick={() => { if (row.saved) { setTitle(row.title); setEditing(true) } }}>
-        <span className="saved-title">{row.completed && <span title="Completed">✓ </span>}{row.title || 'Untitled'}
-          {row.source !== 'desktop' && <span className="chat-source" title={`Started in the ${row.source === 'print' ? 'terminal (one-shot)' : 'terminal'}`}>term</span>}
-          {row.needsApproval ? <span className="chat-attention" aria-label="Waiting for approval" title="Waiting for approval">!</span>
-            : row.working ? <span className="chat-working" aria-label="Working" title="Working" />
-              : row.unread ? <span className="chat-unread" aria-label="Unread" title="Unread" /> : null}</span>
+        <span className={`chat-state ${kind}`} role={state ? 'img' : undefined} aria-label={state || undefined}>{kind === 'completed' && <Icon name="check" size={12} />}</span>
+        <span className="saved-title">{row.title || 'Untitled'}</span>
+        <span className="chat-age">{row.source !== 'desktop' && <Icon name="terminal" size={12} />}{ago(row.updated, Date.now())}</span>
       </button>
-      {row.saved && <div className="chat-tools"><button type="button" className="icon-btn sm chat-menu-button" aria-label={`Options for ${row.title || 'conversation'}`}
-        aria-haspopup="menu" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onMenu(row, r.right, r.bottom) }}>•••</button></div>}
+      {row.saved && <div className="chat-tools">
+        <button type="button" className="icon-btn sm" title={row.archived ? 'Unarchive' : 'Archive'} aria-label={`${row.archived ? 'Unarchive' : 'Archive'} ${row.title || 'conversation'}`}
+          onClick={() => void updateSidebar(row.id, { archived: !row.archived })}><Icon name={row.archived ? 'undo' : 'archive'} size={14} /></button>
+        <button type="button" className="icon-btn sm chat-menu-button" aria-label={`Options for ${row.title || 'conversation'}`}
+          aria-haspopup="menu" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onMenu(row, r.right, r.bottom) }}><Icon name="more" size={15} /></button></div>}
     </div>
   )
 }
@@ -124,8 +115,8 @@ export function SessionMenu({ row, x, y, sections, siblings, onClose, topbar = f
         <button role="menuitem" onClick={() => action(toggleTranscript)}>Transcript view {transcript ? '✓' : ''}</button>
         <button role="menuitem" onClick={() => action(() => openSettings('appearance'))}>Appearance</button>
       </> : <>
-        <button role="menuitem" disabled={index <= 0} onClick={() => action(() => move(-1))}>Move up</button>
-        <button role="menuitem" disabled={index < 0 || index >= siblings.length - 1} onClick={() => action(() => move(1))}>Move down</button>
+        {siblings.length > 1 && <><button role="menuitem" disabled={index <= 0} onClick={() => action(() => move(-1))}>Move up</button>
+        <button role="menuitem" disabled={index < 0 || index >= siblings.length - 1} onClick={() => action(() => move(1))}>Move down</button></>}
         <button role="menuitem" onClick={() => setMoving(true)}>Move to section</button>
       </>}
       <button role="menuitem" onClick={() => action(() => { void updateSidebar(row.id, { archived: !row.archived }) })}>{row.archived ? 'Unarchive' : 'Archive'}</button>
@@ -141,6 +132,8 @@ export function Sidebar() {
   const chats = useStore(s => s.chats)
   const streamingIds = useStore(s => s.streamingIds)
   const workspace = useStore(s => currentChat(s)?.cwd ?? s.server?.settings.workspace ?? '')
+  const project = history.find(h => h.cwd === workspace)?.project ?? workspace
+  const serverFolder = useStore(s => s.server?.settings.workspace ?? '')
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState<{ query: string; rows: SavedSession[]; error: boolean } | null>(null)
   useEffect(() => {
@@ -153,8 +146,18 @@ export function Sidebar() {
     }, 250)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [query])
-  const [scope, setScope] = useState<'all' | 'here'>('all')
-  const [archived, setArchived] = useState(false)
+  const [view, setView] = useState<View>(() => { try { return readView(localStorage.getItem('vesper.sidebar.view')) } catch { return DEFAULT_VIEW } })
+  const change = (next: Partial<View>): void => {
+    const now = { ...view, ...next }
+    setView(now)
+    setMenu(null)
+    try { localStorage.setItem('vesper.sidebar.view', JSON.stringify(now)) } catch { /* private mode */ }
+  }
+  const [filter, setFilter] = useState<{ x: number; y: number } | null>(null)
+  const closeFilter = useCallback(() => setFilter(null), [])
+  const [opened, setOpened] = useState<string[]>([]) // groups that show all their rows
+  const [, tick] = useState(0)
+  useEffect(() => { const t = setInterval(() => tick(n => n + 1), 60_000); return () => clearInterval(t) }, []) // ages
   const [collapsed, setCollapsed] = useState<string[]>(() => {
     try { const v: unknown = JSON.parse(localStorage.getItem('vesper.sidebar.collapsed') || '[]'); return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [] } catch { return [] }
   })
@@ -169,61 +172,92 @@ export function Sidebar() {
     const rows: Row[] = [...saved.values()].map(h => {
       const chat = openBySession.get(h.id)
       return { id: h.id, title: chat?.title ?? h.title, updated: chat?.updated ?? h.updated_at * 1000,
-        cwd: chat?.cwd ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
+        cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
         needsApproval: !!chat && chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
         pinned: !!h.pinned, archived: !!h.archived, unread: !!h.unread, completed: !!h.completed,
         section: h.section || '', position: h.position || 0 }
     })
     const listed = new Set(saved.keys())
     for (const c of chats) if (c.messages.length && !(c.sessionId && listed.has(c.sessionId))) {
-      rows.unshift({ id: c.sessionId ?? c.id, title: c.title, updated: c.updated, cwd: c.cwd, source: 'desktop', saved: !!c.sessionId,
+      rows.unshift({ id: c.sessionId ?? c.id, title: c.title, updated: c.updated, cwd: c.cwd, project: c.cwd, source: 'desktop', saved: !!c.sessionId,
         working: streamingIds.includes(c.id), needsApproval: c.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
         pinned: false, archived: false, unread: false, completed: false, section: '', position: 0 })
     }
     const q = query.trim().toLowerCase()
-    const list = rows.filter(r => r.archived === archived && (scope === 'all' || r.cwd === workspace))
+    const list = rows.filter(r => r.archived === view.archived && (!view.here || r.project === project))
       .filter(r => { const c = openBySession.get(r.id) ?? openById.get(r.id)
         return !q || matchedIds.has(r.id) || `${r.title} ${r.cwd} ${c ? c.messages.map(m => m.text).join(' ') : ''}`.toLowerCase().includes(q) })
-    const out = new Map<string, Row[]>()
-    for (const row of list) { const key = row.pinned && !archived ? '\u0000Pinned' : sectionName(row); out.set(key, [...(out.get(key) ?? []), row]) }
-    const sorted = [...out.entries()].map(([name, items]): [string, Row[]] => [name, items.sort((a, b) =>
-      (a.position || 1_000_001) - (b.position || 1_000_001) || b.updated - a.updated)])
-    sorted.sort(([a], [b]) => a === '\u0000Pinned' ? -1 : b === '\u0000Pinned' ? 1 : a.localeCompare(b))
-    return sorted
-  }, [history, chats, query, search, scope, workspace, streamingIds, archived])
+    return groupRows(list, view, Date.now())
+  }, [history, chats, query, search, view, project, streamingIds])
   const activeId = open?.sessionId ?? open?.id
-  const menuGroup = groups.find(([, rows]) => rows.some(r => r.id === menu?.id))
-  const menuRow = menuGroup?.[1].find(r => r.id === menu?.id)
+  const menuGroup = groups.find(g => g.rows.some(r => r.id === menu?.id))
+  const menuRow = menuGroup?.rows.find(r => r.id === menu?.id)
   const toggle = (label: string): void => setCollapsed(old => {
     const next = old.includes(label) ? old.filter(x => x !== label) : [...old, label]
     try { localStorage.setItem('vesper.sidebar.collapsed', JSON.stringify(next)) } catch { /* private mode */ }
     return next
   })
+  const changed = view.here || view.group !== DEFAULT_VIEW.group || view.sort !== DEFAULT_VIEW.sort
+  const searching = !!query.trim()
+  // Next and previous conversation, in the order the list shows.
+  const visible = useRef<Row[]>([])
+  visible.current = groups.flatMap(g => g.rows)
+  useEffect(() => {
+    const key = (e: KeyboardEvent): void => {
+      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || (e.code !== 'BracketRight' && e.code !== 'BracketLeft')) return
+      e.preventDefault()
+      const rows = visible.current, at = rows.findIndex(r => r.id === activeId), step = e.code === 'BracketRight' ? 1 : -1
+      const next = rows[at < 0 ? 0 : (at + step + rows.length) % rows.length]
+      if (next) { if (next.saved) void openSession(next.id); else selectChat(next.id) }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [activeId])
+  const start = (): void => { newChat(); window.dispatchEvent(new Event('vesper:focus-composer')) }
   return <aside className="sidebar">
     <div className="side-top drag"><Wordmark /></div>
-    <button type="button" className="new-chat" onClick={() => { newChat(); window.dispatchEvent(new Event('vesper:focus-composer')) }}>
-      <Icon name="plus" size={16} /> New <kbd>{/Mac/.test(navigator.userAgent) ? '⌘N' : 'Ctrl N'}</kbd></button>
-    <label className="side-search"><Icon name="search" size={14} /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="Search conversations" aria-label="Search conversations" onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }} /></label>
-    <button type="button" className="side-link" onClick={() => openSettings('appearance')}><Icon name="sliders" size={16} /> Customize</button>
+    <button type="button" className="new-chat" onClick={start}>
+      <Icon name="plus" size={16} /> New chat <kbd>{/Mac/.test(navigator.userAgent) ? '⌘N' : 'Ctrl N'}</kbd></button>
+    <label className="side-search"><Icon name="search" size={16} /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="Search" aria-label="Search conversations" onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }} />
+      {query ? <button type="button" className="icon-btn sm" aria-label="Clear the search" onClick={() => setQuery('')}><Icon name="close" size={12} /></button> : <kbd>{/Mac/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'}</kbd>}</label>
     <button type="button" className="side-link" onClick={openLabs}><Icon name="terminal" size={16} /> Labs</button>
-    <button type="button" className={`side-link${archived ? ' on' : ''}`} aria-pressed={archived} onClick={() => { setArchived(!archived); setMenu(null) }}>
-      <Icon name={archived ? 'undo' : 'folder'} size={16} />{archived ? 'Back to conversations' : 'Archived'}</button>
-    {!!workspace && <div className="segmented mini side-scope" role="group" aria-label="Which conversations">
-      <button type="button" className={scope === 'all' ? 'on' : ''} onClick={() => setScope('all')}>All</button>
-      <button type="button" className={scope === 'here' ? 'on' : ''} onClick={() => setScope('here')} title={workspace}>This folder</button></div>}
-    <nav className="chat-list" aria-label={archived ? 'Archived conversations' : 'Conversations'}>
-      {groups.map(([label, list]) => <div key={label} className="chat-group">
-        <button type="button" className="group-label group-toggle" aria-expanded={!!query.trim() || !collapsed.includes(label)} onClick={() => toggle(label)}>
-          <span>{label === '\u0000Pinned' ? 'Pinned' : label}</span><Icon name="chevron" size={13} /></button>
-        {(!!query.trim() || !collapsed.includes(label)) && list.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} onMenu={(row, x, y) => setMenu({ id: row.id, x, y })} />)}
-      </div>)}
-      {loaded && !groups.length && <p className="side-empty">{query.trim() && search?.query !== query.trim() ? 'Searching history…' : search?.query === query.trim() && search.error ? 'History search is unavailable.' : query || scope === 'here' ? 'No conversations match.' : archived ? 'No archived conversations.' : 'Your conversations from the app and the terminal show up here.'}</p>}
+    <button type="button" className="side-link" onClick={() => openSettings('appearance')}><Icon name="sliders" size={16} /> Customize</button>
+    <div className="side-heading">
+      {view.archived ? <button type="button" className="side-back" onClick={() => change({ archived: false })}><Icon name="chevron" size={13} />Archived</button>
+        : <span>{view.here ? `Chats in ${folderName(project)}` : 'Chats'}</span>}
+      <button type="button" className={`icon-btn sm${changed ? ' on' : ''}`} aria-label="Group and sort" title="Group and sort" aria-haspopup="menu"
+        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setFilter({ x: r.right - 205, y: r.bottom + 4 }) }}><Icon name="filter" size={15} /></button>
+    </div>
+    {filter && <Menu label="Group and sort" x={filter.x} y={filter.y} onClose={closeFilter} sections={[
+      { heading: 'Group by', items: ([['folder', 'Folder'], ['date', 'Date'], ['status', 'Status'], ['none', 'Nothing']] as const).map(([id, label]) =>
+        ({ label, checked: view.group === id, onSelect: () => change({ group: id }) })) },
+      { heading: 'Sort by', items: ([['recent', 'Last used'], ['title', 'Name']] as const).map(([id, label]) => ({ label, checked: view.sort === id, onSelect: () => change({ sort: id }) })) },
+      { heading: 'Show', items: [
+        { label: 'All folders', checked: !view.here && !view.archived, onSelect: () => change({ here: false, archived: false }) },
+        ...(workspace ? [{ label: `Only ${folderName(project)}`, checked: view.here && !view.archived, onSelect: () => change({ here: true, archived: false }) }] : []),
+        { label: 'Archived', checked: view.archived, onSelect: () => change({ archived: true, here: false }) }] },
+    ]} />}
+    <nav className="chat-list" aria-label={view.archived ? 'Archived conversations' : 'Conversations'}>
+      {groups.map(g => {
+        const closed = !searching && !!g.label && collapsed.includes(g.key)
+        const cut = !searching && g.key !== '\u0000pinned' && view.group === 'folder' && !opened.includes(g.key) && g.rows.length > GROUP_START + 1
+        const rows = closed ? [] : cut ? g.rows.filter((r, i) => i < GROUP_START || r.id === activeId || r.working || r.needsApproval) : g.rows
+        return <div key={g.key} className="chat-group">
+          {g.label && <div className="group-label"><button type="button" className="group-toggle" title={g.folder || undefined} aria-expanded={!closed} onClick={() => toggle(g.key)}>
+            <span>{g.label}</span><Icon name="chevron" size={12} /></button>
+            {g.folder && !view.archived && <button type="button" className="icon-btn sm group-new" title={`New chat in ${g.label}`} aria-label={`New chat in ${g.label}`}
+              onClick={() => { if (g.folder === serverFolder) start(); else void openFolder(g.folder).then(ok => { if (ok) start() }) }}><Icon name="plus" size={13} /></button>}</div>}
+          {rows.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} onMenu={(row, x, y) => setMenu({ id: row.id, x, y })} />)}
+          {!closed && cut && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
+        </div>
+      })}
+      {loaded && !groups.length && <p className="side-empty">{searching && search?.query !== query.trim() ? 'Searching…' : searching && search?.error ? 'The search did not work. Try again.' : searching ? 'No chat matches.' : view.archived ? 'Nothing is archived.' : view.here ? 'No chats in this folder yet.' : 'Chats from the app and the terminal show up here.'}</p>}
     </nav>
     <div className="side-bottom">
       <button type="button" className="side-link" onClick={() => openSettings('models')}><Icon name="gear" size={16} /> Settings</button>
     </div>
     {menu && menuRow && menuGroup && <SessionMenu key={menu.id} row={menuRow} x={menu.x} y={menu.y}
       sections={[...new Set(history.map(h => h.section || (h.cwd ? folderName(h.cwd) : 'Other')))].sort()}
-      siblings={menuGroup[1]} onClose={() => setMenu(null)} />}
+      siblings={view.group === 'folder' && view.sort === 'recent' ? menuGroup.rows : []} onClose={() => setMenu(null)} />}
   </aside>
 }
