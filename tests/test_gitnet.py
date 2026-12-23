@@ -235,7 +235,7 @@ def test_the_desktop_app_can_do_all_of_it(make_client, server, repo, wts):
     db = engine.history_db()
     sid = db.create_session(copy, title="In the copy")
     db.save_messages(sid, [HumanMessage("x")])
-    listed = next(r for r in client.get("/api/sessions").json() if r["id"] == sid)
+    listed = next(r for r in client.get("/api/sessions").json()["sessions"] if r["id"] == sid)
     assert Path(listed["project"]) == repo.resolve() and Path(listed["cwd"]) == copy  # listed under its project
     state = client.get("/api/environment", params={"folder": str(copy)}).json()["git"]
     assert state["worktree"]["branch"] == "vesper/desk" and state["auto"] is True  # the repo's setting follows

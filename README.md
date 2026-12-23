@@ -211,7 +211,7 @@ is done, `/git merge` commits what is left, merges the branch into the branch it
 from and removes the copy; it stops if your checkout has uncommitted changes, is on another
 branch, or the merge conflicts, and then leaves everything as it was. `/git discard` deletes
 the copy and its branch after saying how many changed files and commits would be lost. In
-the desktop app the same actions are in the Environment panel under Git.
+the desktop app the same actions are in the panel beside the chat, under Environment.
 
 `/rewind` goes further back. It lists your last ten messages; pick one and Vesper forgets
 it and everything after it, then puts its text back in the prompt so you can change it and
@@ -237,7 +237,7 @@ Give a project a check command and Vesper runs it each time it finishes a change
 
 If the check fails, its output goes back to the agent, which fixes the cause and tries
 again, up to three times. Answers that change no files skip the check. In the desktop app
-the Environment panel has the same setting, with a one-click suggestion. The command is
+the panel beside the chat has the same setting under Checks, with a one-click suggestion. The command is
 saved for the folder in `~/.vesper/config.json`, so a cloned repository cannot set one.
 
 ### Memory
@@ -680,7 +680,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.52.0
+      - uses: Kernel-Hunter/vesper@v0.53.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -816,10 +816,22 @@ the agent changed since then. `/rewind` in the message box does the same for you
 message. Settings, Agent lists the saved "always allow" rules
 and has the thinking level.
 
-The sidebar lists every saved conversation, from the app and from the terminal, newest
-first ("This folder" narrows it to the current project). Click one to open it with every
-step it took; your next message continues it in its folder. Double-click a title to rename
-it, and use the trash button to delete it. Type `/` in the message box for commands such as
+The sidebar lists every saved conversation, from the app and from the terminal, by project
+with the most recent first. The button beside "Chats" groups them by folder, date or status,
+sorts them by last use or name, and shows one folder or the archive. The `+` beside a folder
+starts a chat there, and `Cmd+Shift+]` and `Cmd+Shift+[` go to the next and previous one.
+Click one to open it with every step it took; your next message continues it in its folder.
+Click the title above the chat to rename it.
+
+The panel beside the chat shows what it works on. Environment has the folder, the branch and
+what is left to push, the separate copy, the checks, and the instructions, memory and tool
+servers in use. Changes lists what git sees since the last commit, whether Vesper, a command
+or you changed it; there you review, commit with your own message, push and open a pull
+request, and see its CI checks when the `gh` command is signed in. Tasks has the task list
+and the commands still running, with Stop. Context shows how full the model's context is and
+what fills it.
+
+Type `/` in the message box for commands such as
 `/rename`, `/delete`, `/model`, `/undo` and `/compact`. The Transcript button in the top bar (`Cmd+O` or `Ctrl+O`) opens every
 step: the model's thinking, each command line, each diff and the full output. A running
 command streams its output into the chat in either view.
@@ -827,7 +839,7 @@ command streams its output into the chat in either view.
 Several conversations can run at the same time, each in its own folder; the sidebar marks
 the ones still working and the ones with a new answer. Right-click a conversation to pin,
 archive, fork it (a copy of the history to try another direction) or open it in its own
-window. The top bar shows how full the model's context is.
+window.
 
 Themes: system, dark and light; Dusk (Vesper's own indigo-and-starlight look), Graphite and
 Carbon (true black for OLED screens); six after-dark and three daylight palettes; and retro
