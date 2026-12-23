@@ -949,7 +949,7 @@ export async function undoChanges(): Promise<void> {
     const changed = (m: Msg): boolean => m.tools.some(t => (t.name === 'edit_file' || t.name === 'write_file') && t.ok)
     const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && changed(m))
     if (target) patchMessage(chat.id, target.id, () => ({ undone: true }))
-    toast(`${paths.length} file${paths.length === 1 ? '' : 's'} put back: ${paths.map(folderName).slice(0, 4).join(', ')}${paths.length > 4 ? ', …' : ''}${note ? ` ${note}` : ''}`)
+    toast(`${paths.length} file${paths.length === 1 ? '' : 's'} put back: ${paths.map(folderName).slice(0, 4).join(', ')}${paths.length > 4 ? ', …' : ''}${note ? `. ${note}` : ''}`)
   } catch (e) {
     toast(errorText(e), 'error')
   }

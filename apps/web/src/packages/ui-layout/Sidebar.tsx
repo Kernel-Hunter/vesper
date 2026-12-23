@@ -9,7 +9,7 @@ import { Presence, useGlide } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { Menu } from '../ui-primitives/Menu'
 import { Wordmark } from '../ui-primitives/Logo'
-import { ago, DEFAULT_VIEW, groupRows, readView, type Row, type View } from './sessions'
+import { ago, DEFAULT_VIEW, groupRows, isCopy, readView, type Row, type View } from './sessions'
 
 export type { Row } from './sessions'
 
@@ -175,7 +175,7 @@ export function Sidebar() {
     const rows: Row[] = [...saved.values()].map(h => {
       const chat = openBySession.get(h.id)
       return { id: h.id, title: chat?.title ?? h.title, updated: chat?.updated ?? h.updated_at * 1000,
-        cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
+        cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd && !isCopy(chat.cwd) ? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
         needsApproval: !!chat && chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
         pinned: !!h.pinned, archived: !!h.archived, unread: !!h.unread, completed: !!h.completed,
         section: h.section || '', position: h.position || 0 }
