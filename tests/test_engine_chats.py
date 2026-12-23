@@ -349,8 +349,8 @@ def test_a_stopped_chat_is_not_shown_as_working_while_its_model_call_returns(eng
         return [row["working"] for row in engine.saved_sessions()]
     with concurrent.futures.ThreadPoolExecutor() as pool:
         run = pool.submit(lambda: list(engine.stream_answer("one", "w1", [])))
-        assert calling.wait(5) and working() == [True]
-        assert engine.stop_chat("w1") and working() == [False]
+        assert calling.wait(5) and working() == [True] and engine.busy_count() == 1
+        assert engine.stop_chat("w1") and working() == [False] and engine.busy_count() == 0  # quitting asks about running answers only
         again = pool.submit(lambda: list(engine.stream_answer("two", "w1", [])))  # waits, then answers
         release.set()
         run.result(timeout=5)

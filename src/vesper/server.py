@@ -943,7 +943,7 @@ class Engine:
     def busy_count(self) -> int:
         """How many answers are running right now (the desktop app asks before quitting)."""
         with self._sessions_lock:
-            return len({id(e) for e in self._sessions.values() if e["lock"].locked()})
+            return len({id(e) for e in self._sessions.values() if e["lock"].locked() and not e.get("stopping")})
 
     def delete_saved_session(self, session_id: str) -> None:
         db = self.history_db()
