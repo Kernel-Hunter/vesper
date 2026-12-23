@@ -123,6 +123,7 @@
 .actions .usage { margin-left: 8px; opacity: 0; transition: opacity var(--t-fast); }
 .msg.bot:hover .actions .usage, .actions:focus-within .usage { opacity: 1; }
 .actions.show { opacity: 1; }
+.actions .undone { margin-left: 8px; font-size: 11.5px; color: var(--text-2); }
 @media (hover: none) { .actions { opacity: 1; } }
 
 .jump {

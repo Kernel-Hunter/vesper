@@ -11,7 +11,7 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 
 - [ ] * Have Vesper change one file in three places far apart, in a file with CRLF line endings. Open Review and click
       "Revert block" on the middle one: only that block goes back, and `git diff` shows no line-ending changes.
-      Revert the others too: `git status` is clean, and the answer says "changes undone".
+      Revert the others too: `git status` is clean, and the answer says "Changes undone".
 - [ ] Revert a block while an editor holds the file open: it works, or the message says why.
 - [ ] After an undo or a timeline restore, close and reopen the app: the answer still says "Changes undone".
 
