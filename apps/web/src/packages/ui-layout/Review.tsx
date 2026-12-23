@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type ChangedFile, type Checkpoint } from '../connection/api'
-import { currentBusy, currentChat, setDraft, toast, useStore } from '../store/store'
+import { currentBusy, currentChat, noteUndone, setDraft, toast, useStore } from '../store/store'
 import { Icon } from '../ui-primitives/Icon'
-import { diffRows } from '../ui-conversation/diffStats'
+import { diffBlocks, diffRows } from '../ui-conversation/diffStats'
 
 const baseName = (path: string): string => path.split(/[\\/]/).pop() || path
 const clock = (ms: number): string => (ms > 1e11 ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
@@ -22,8 +22,9 @@ function Timeline({ chatId, sessionId, busy, onRestored }: {
   const restore = async (turn: string): Promise<void> => {
     setConfirm('')
     try {
-      const { restored: paths, note } = await api.restoreCheckpoint(chatId, turn, sessionId)
+      const { restored: paths, note, undone } = await api.restoreCheckpoint(chatId, turn, sessionId)
       window.dispatchEvent(new Event('vesper:git-changed'))
+      noteUndone(chatId, undone)
       toast(`Put back ${paths.length} ${paths.length === 1 ? 'file' : 'files'}${note ? `. ${note}` : ''}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not put the files back.', 'error')
@@ -32,7 +33,7 @@ function Timeline({ chatId, sessionId, busy, onRestored }: {
     onRestored()
   }
   if (items === null) return <div className="review-empty">Loading…</div>
-  if (!items.length) return <div className="review-empty">{error || 'No checkpoints yet: this conversation has not changed any files.'}</div>
+  if (!items.length) return <div className="review-empty">{error || 'No checkpoints: nothing this conversation changed is left to put back.'}</div>
   return <ol className="timeline">
     {items.map((c, i) => {
       const later = new Set(items.slice(0, i + 1).flatMap(x => x.files.map(f => f.path))).size
@@ -89,6 +90,8 @@ export function Review({ onClose }: { onClose: () => void }) {
 
   const file = files?.find(f => f.path === selected) ?? files?.[0]
   const rows = useMemo(() => (file ? diffRows(file.diff) : []), [file])
+  const blocks = useMemo(() => (file ? diffBlocks(file.diff) : []), [file])
+  const [reverting, setReverting] = useState(false)
   useEffect(() => { setComment(null); setConfirm(false) }, [file?.path])
   const totals = (files ?? []).reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 })
 
@@ -105,16 +108,20 @@ export function Review({ onClose }: { onClose: () => void }) {
     window.dispatchEvent(new Event('vesper:focus-composer'))
   }
 
-  const revert = async (): Promise<void> => {
-    if (!file || !chatId) return
+  const revert = async (block?: string): Promise<void> => {
+    if (!file || !chatId || reverting) return
     setConfirm(false)
+    setComment(null)
+    setReverting(true)
     try {
-      const note = await api.revertFile(chatId, file.path, sessionId)
+      const { note, undone } = await api.revertFile(chatId, file.path, sessionId, block)
+      noteUndone(chatId, undone)
       window.dispatchEvent(new Event('vesper:git-changed'))
-      toast(`Reverted ${baseName(file.path)}${note ? `. ${note}` : ''}`)
+      toast(`Reverted ${block === undefined ? '' : 'one block of '}${baseName(file.path)}${note ? `. ${note}` : ''}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not revert the file.', 'error')
     }
+    setReverting(false)
     load()
   }
 
@@ -137,7 +144,7 @@ export function Review({ onClose }: { onClose: () => void }) {
         {view === 'timeline' ? (chatId ? <Timeline chatId={chatId} sessionId={sessionId} busy={busy} onRestored={load} />
           : <div className="review-empty">No checkpoints yet.</div>)
           : files === null ? <div className="review-empty">Loading…</div>
-          : !files.length ? <div className="review-empty">{error || 'This conversation has not changed any files yet.'}</div>
+          : !files.length ? <div className="review-empty">{error || 'No changes: every file is as it was before this conversation.'}</div>
           : <div className="review-body">
             <ul className="review-files">
               {files.map(f => <li key={f.path}>
@@ -162,12 +169,17 @@ export function Review({ onClose }: { onClose: () => void }) {
               {file.binary ? <div className="review-empty">Binary file: no text diff.</div>
                 : !rows.length ? <div className="review-empty">{file.status === 'deleted' ? 'Empty file deleted.' : 'No text changes.'}</div>
                 : <div className="review-lines" role="table">
-                  {rows.map((r, i) => <div key={i}>
+                  {rows.map((r, i) => { const block = r.kind === 'hunk' ? blocks[rows.slice(0, i).filter(x => x.kind === 'hunk').length] : ''; return <div key={i}>
                     <div className={`rl ${r.kind}`} role="row">
                       <span className="rl-num">{r.old ?? ''}</span>
                       <span className="rl-num">{r.now ?? ''}</span>
                       <span className="rl-sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ''}</span>
                       <span className="rl-text">{r.text || ' '}</span>
+                      {r.kind === 'hunk' && block && <button type="button" className="rl-revert" disabled={busy || reverting} onClick={() => void revert(block)}
+                        aria-label={`Revert the block at line ${r.text.match(/\+(\d+)/)?.[1] ?? ''}`}
+                        title={busy ? 'Wait for Vesper to finish' : 'Put these lines back as they were, and keep the other changes'}>
+                        <Icon name="undo" size={12} />Revert block
+                      </button>}
                       {r.kind !== 'hunk' && <button type="button" className="rl-add" aria-label="Comment on this line"
                         onClick={() => setComment({ row: i, text: '' })}>+</button>}
                     </div>
@@ -180,7 +192,7 @@ export function Review({ onClose }: { onClose: () => void }) {
                         <button type="button" className="primary" disabled={!comment.text.trim()} onClick={addComment}>Add to message</button>
                       </div>
                     </div>}
-                  </div>)}
+                  </div> })}
                 </div>}
             </div>}
           </div>}

@@ -698,7 +698,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.55.0
+      - uses: Kernel-Hunter/vesper@v0.56.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -824,8 +824,9 @@ The Review button in the top bar (`Shift+Cmd+D` or `Ctrl+Shift+D`) lists every f
 conversation changed, each compared with what it held before the conversation first touched
 it. Click a file for its diff with line numbers. Hover a line and click `+` to write a
 comment; "Add to message" puts it in the message box as "In app.py at line 12: ...", so you
-can collect a few and send them together. Revert file puts one file back as it was and tells
-the agent about it with your next message.
+can collect a few and send them together. Revert file puts one file back as it was, and Revert
+block puts back one block of its diff and keeps the others. The agent hears about both with
+your next message.
 
 Hover over one of your own messages for Copy, Edit and Rewind. Edit lets you change the text
 and send it again; Rewind goes back to before that message and puts its text in the message

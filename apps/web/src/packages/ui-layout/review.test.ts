@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { diffRows } from '../ui-conversation/diffStats'
+import { diffBlocks, diffRows } from '../ui-conversation/diffStats'
 
 describe('diffRows', () => {
   it('numbers old and new lines across hunks and drops file headers', () => {
@@ -17,5 +17,18 @@ describe('diffRows', () => {
 
   it('handles an empty diff', () => {
     expect(diffRows('')).toEqual([])
+  })
+})
+
+describe('diffBlocks', () => {
+  const diff = ['--- a/q.sql', '+++ b/q.sql', '@@ -1,2 +1,1 @@', '--- old comment', ' x', '@@ -9,1 +8,2 @@', ' y', '+@@ not a header', '++ plus'].join('\n')
+
+  it('gives each block as the engine wrote it', () => {
+    expect(diffBlocks(diff)).toEqual(['@@ -1,2 +1,1 @@\n--- old comment\n x', '@@ -9,1 +8,2 @@\n y\n+@@ not a header\n++ plus'])
+    expect(diffRows(diff).map(r => r.kind)).toEqual(['hunk', 'del', 'ctx', 'hunk', 'ctx', 'add', 'add'])
+  })
+
+  it('offers nothing for a block that was cut', () => {
+    expect(diffBlocks('--- a\n+++ b\n@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n... (diff cut: the file changed a lot)')).toEqual(['@@ -1 +1 @@\n-a\n+b', ''])
   })
 })

@@ -43,7 +43,14 @@
 .rl.add { background: color-mix(in srgb, var(--ok) 11%, transparent); }
 .rl.del { background: color-mix(in srgb, var(--err) 11%, transparent); }
 .rl.hunk { color: var(--text-3); background: color-mix(in srgb, var(--text) 4%, transparent); margin: 6px 0 2px; }
-.rl.hunk .rl-text { grid-column: 1 / -1; padding-left: 14px; color: var(--text-3); }
+.rl.hunk { grid-template-columns: 1fr auto; align-items: center; }
+.rl.hunk .rl-text { padding-left: 14px; color: var(--text-3); }
+.rl-revert {
+  position: sticky; right: 10px; display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid var(--line-2);
+  border-radius: var(--r-sm); background: var(--bg); color: var(--text-2); font: 12px/1.5 var(--font); cursor: pointer;
+}
+.rl-revert:hover:not(:disabled) { color: var(--text); border-color: var(--text-3); }
+.rl-revert:disabled { opacity: .5; cursor: default; }
 .rl.hunk .rl-num, .rl.hunk .rl-sign { display: none; }
 .rl-num { padding-right: 8px; color: var(--text-3); text-align: right; user-select: none; }
 .rl-sign { color: var(--text-3); user-select: none; }

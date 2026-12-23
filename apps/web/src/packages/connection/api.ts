@@ -145,7 +145,10 @@ export type TurnPart =
   | { type: 'text'; text: string }
   | { type: 'tool'; id: string; name: string; args: Record<string, unknown>; output: string | null; ok: boolean | null }
 
-export type Turn = { role: 'user'; text: string; attachments?: string[]; turn?: string } | { role: 'assistant'; parts: TurnPart[] }
+/** Messages with nothing left to undo: whether all the file changes of their answer were put back. */
+export type Undone = Record<string, boolean>
+
+export type Turn = { role: 'user'; text: string; attachments?: string[]; turn?: string } | { role: 'assistant'; parts: TurnPart[]; undone?: boolean | 'partly' }
 
 /** One line of the agent's task list. */
 export interface Task {
@@ -450,13 +453,14 @@ export const api = {
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/changes${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)).json()) as { files: ChangedFile[] }).files,
   checkpoints: async (chatId: string, sessionId?: string): Promise<Checkpoint[]> =>
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)).json()) as { checkpoints: Checkpoint[] }).checkpoints,
-  restoreCheckpoint: async (chatId: string, turn: string, sessionId?: string): Promise<{ restored: string[]; note?: string }> =>
-    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints/restore`, { method: 'POST', json: { turn, session_id: sessionId } })).json()) as { restored: string[]; note?: string },
-  revertFile: async (chatId: string, path: string, sessionId?: string): Promise<string> =>
-    ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/changes/revert`, { method: 'POST', json: { path, session_id: sessionId } })).json()) as { note?: string }).note ?? '',
+  restoreCheckpoint: async (chatId: string, turn: string, sessionId?: string): Promise<{ restored: string[]; note?: string; undone?: Undone }> =>
+    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints/restore`, { method: 'POST', json: { turn, session_id: sessionId } })).json()) as { restored: string[]; note?: string; undone?: Undone },
+  /** Puts one changed file back, or one block of its diff. `undone`: messages with nothing left to undo. */
+  revertFile: async (chatId: string, path: string, sessionId?: string, block?: string): Promise<{ note?: string; undone?: Undone }> =>
+    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/changes/revert`, { method: 'POST', json: { path, session_id: sessionId, block } })).json()) as { note?: string; undone?: Undone },
   /** Puts back the files the agent's latest edits changed. */
-  undo: async (chatId: string, sessionId?: string): Promise<{ paths: string[]; note?: string }> =>
-    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string },
+  undo: async (chatId: string, sessionId?: string): Promise<{ paths: string[]; note?: string; undone?: Undone }> =>
+    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string; undone?: Undone },
   surroundings: async (folder: string, chatId = ''): Promise<Surroundings> =>
     (await (await request(`/api/environment?folder=${encodeURIComponent(folder)}&chat_id=${encodeURIComponent(chatId)}`)).json()) as Surroundings,
   pullRequest: async (folder: string): Promise<PullRequest | null> =>

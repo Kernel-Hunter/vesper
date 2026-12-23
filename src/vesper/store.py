@@ -90,6 +90,16 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
+def note_undo(state: tuple[set, set], detail: dict) -> None:
+    """Adds one undo (`Session._log_undo`) to `state`: what `Store.undone_turns` returns."""
+    done, held = state
+    if "block" not in detail:  # a file that went back to an older version is not left alone any more
+        back, since = set(detail.get("paths", ())), detail.get("since", 0)
+        held -= {(turn, path) for turn, path in held if path in back and turn >= since}
+    held |= {(turn, path) for turn, path in detail.get("held", ())}
+    done |= set(detail.get("turns", ()))
+
+
 class Store:
     """One database file. Safe to share between threads (the desktop engine has several)."""
 
@@ -302,6 +312,11 @@ class Store:
             ).fetchall()
         return [(r["turn"], r["path"], None if r["before"] is None else bytes(r["before"])) for r in rows]
 
+    def replace_checkpoint(self, session_id: str, turn: int, path: str, before: bytes) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE checkpoints SET before = ? WHERE session_id = ? AND turn = ? AND path = ?",
+                             (before, session_id, int(turn), str(path)))
+
     def checkpoints_since(self, session_id: str, turn: int) -> list[tuple[int, str, bytes | None]]:
         """(turn, path, old bytes) of every turn from `turn` on, oldest first."""
         with self._lock:
@@ -364,6 +379,19 @@ class Store:
             if row["kind"] == "usage":
                 continue
         return False
+
+    def undone_turns(self, session_id: str) -> tuple[set[int], set[tuple[int, str]]]:
+        """User messages, by turn number: those with nothing left to undo, and (message, path) of files undo left alone."""
+        with self._lock:
+            rows = self._db.execute("SELECT detail FROM events WHERE session_id = ? AND kind = 'undo' ORDER BY id",
+                                    (session_id,)).fetchall()
+        state: tuple[set, set] = set(), set()
+        for row in rows:
+            try:
+                note_undo(state, json.loads(row["detail"]))
+            except (ValueError, AttributeError, TypeError):
+                continue
+        return state
 
     def events(self, session_id: str, limit: int = 200) -> list[dict]:
         """The last `limit` events of a session, oldest first."""

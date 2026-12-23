@@ -758,12 +758,12 @@ class Engine:
         entry["answering"] = False  # the lock is held for a git action or an undo: the app must not show it as working
         return entry, entry["session"]
 
-    def undo_chat(self, chat_id: str, session_id: str | None = None) -> tuple[list[str], str]:
-        """Put back the files the agent's latest edits changed. Returns their paths and what happened to an auto-commit."""
+    def undo_chat(self, chat_id: str, session_id: str | None = None) -> dict:
+        """Put back the files the agent's latest edits changed: {"paths", "note", "undone": messages with nothing left to undo}."""
         entry, session = self._idle_session(chat_id, session_id)
         try:
             paths = session.undo()
-            return paths, session.undo_note
+            return {"paths": paths, "note": session.undo_note, "undone": session.undone()}
         except OSError as exc:
             raise HTTPException(500, f"Could not put the files back: {exc}") from exc
         finally:
@@ -845,11 +845,17 @@ class Engine:
         except (OSError, ValueError):  # the folder was deleted or moved: nothing to compare
             return []
 
-    def revert_chat_file(self, chat_id: str, path: str, session_id: str | None = None) -> str | None:
-        """What the user should know ("" for nothing); None when the chat has no copy of that file."""
+    def revert_chat_file(self, chat_id: str, path: str, session_id: str | None = None, block: str | None = None) -> dict | None:
+        """{"note", "undone"} after putting back a file, or one block of it. None when the chat has no copy of that file."""
         entry, session = self._idle_session(chat_id, session_id)
         try:
-            return session.undo_note if session.revert_file(path) else None
+            if block is not None:
+                session.revert_block(path, block)
+            elif not session.revert_file(path):
+                return None
+            return {"note": session.undo_note, "undone": session.undone()}
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
         except OSError as exc:
             raise HTTPException(500, f"Could not put the file back: {exc}") from exc
         finally:
@@ -861,10 +867,10 @@ class Engine:
             entry = self._folder_session(chat_id, [], session_id)
         return entry["session"].checkpoints()
 
-    def restore_chat_checkpoint(self, chat_id: str, turn: str, session_id: str | None = None) -> tuple[list[str], str]:
+    def restore_chat_checkpoint(self, chat_id: str, turn: str, session_id: str | None = None) -> dict:
         entry, session = self._idle_session(chat_id, session_id)
         try:
-            return session.restore_checkpoint(turn), session.undo_note
+            return {"restored": session.restore_checkpoint(turn), "note": session.undo_note, "undone": session.undone()}
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except OSError as exc:
@@ -914,7 +920,7 @@ class Engine:
 
     def saved_session(self, session_id: str) -> dict | None:
         """One saved conversation with its turns, ready for the app to draw."""
-        from vesper.coder import context_report, transcript
+        from vesper.coder import context_report, mark_undone, transcript
         from vesper.workspace import Workspace
 
         db = self.history_db()
@@ -927,7 +933,9 @@ class Engine:
         report = context_report(messages, workspace, s["provider"], s["model"])
         with self._sessions_lock:
             running = any(e["session"].id == row["id"] and e["lock"].locked() for e in self._sessions.values())
-        return {**row, "turns": transcript(messages), "context_report": report, "last_usage": db.last_usage(row["id"]),
+        done, held = db.undone_turns(row["id"])
+        turns = mark_undone(transcript(messages), {f"vesper-turn-{t}": t not in {h[0] for h in held} for t in done})
+        return {**row, "turns": turns, "context_report": report, "last_usage": db.last_usage(row["id"]),
                 "cut_off": not running and bool(messages) and db.cut_off(row["id"])}
 
     def _set_switcher(self, session) -> None:
@@ -1112,8 +1120,7 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
     @app.post("/api/chats/{chat_id}/undo", dependencies=[Depends(auth)])
     async def undo(request: Request, chat_id: str):
         session_id = await chat_ref(request, chat_id)
-        paths, note = await run_in_threadpool(engine.undo_chat, chat_id, session_id)
-        return {"paths": paths, "note": note}
+        return await run_in_threadpool(engine.undo_chat, chat_id, session_id)
 
     @app.get("/api/environment", dependencies=[Depends(auth)])
     def get_environment(folder: str = "", chat_id: str = ""):
@@ -1166,10 +1173,13 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, "Bad chat or session id.")
         if not isinstance(path, str) or not path:
             raise HTTPException(400, "Send the path of the file to put back.")
-        note = await run_in_threadpool(engine.revert_chat_file, chat_id, path, session_id)
-        if note is None:
+        block = body.get("block")
+        if block is not None and not isinstance(block, str):
+            raise HTTPException(400, "Send the block as it was shown.")
+        done = await run_in_threadpool(engine.revert_chat_file, chat_id, path, session_id, block)
+        if done is None:
             raise HTTPException(404, "Vesper has no copy of that file from this conversation.")
-        return {"ok": True, "note": note}
+        return {"ok": True, **done}
 
     @app.get("/api/chats/{chat_id}/checkpoints", dependencies=[Depends(auth)])
     def chat_checkpoints(chat_id: str, session_id: str = ""):
@@ -1188,8 +1198,7 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, "Bad chat or session id.")
         if not isinstance(turn, str) or not turn:
             raise HTTPException(400, "Send the turn to go back to.")
-        paths, note = await run_in_threadpool(engine.restore_chat_checkpoint, chat_id, turn, session_id)
-        return {"restored": paths, "note": note}
+        return await run_in_threadpool(engine.restore_chat_checkpoint, chat_id, turn, session_id)
 
     @app.post("/api/chats/{chat_id}/compact", dependencies=[Depends(auth)])
     async def compact(request: Request, chat_id: str):

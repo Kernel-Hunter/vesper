@@ -7,6 +7,14 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.56.0
+
+- [ ] * Have Vesper change one file in three places far apart, in a file with CRLF line endings. Open Review and click
+      "Revert block" on the middle one: only that block goes back, and `git diff` shows no line-ending changes.
+      Revert the others too: `git status` is clean, and the answer says "Changes undone".
+- [ ] Revert a block while an editor holds the file open: it works, or the message says why.
+- [ ] After an undo or a timeline restore, close and reopen the app: the answer still says "Changes undone".
+
 ## 0.55.0
 
 - [ ] * In a git repository, ask Vesper to run `del README.md`, then to run a formatter or a script that rewrites

@@ -1,0 +1,18 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { ToolStep } from '../store/store'
+
+const step = (name: string, path: string): ToolStep => ({ id: path + name, name, args: { path }, at: 0, n: 0, output: 'ok', ok: true })
+
+describe('groupSummary', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+
+  it('counts files, not edits', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn() })
+    const { groupSummary } = await import('./ToolRow')
+    expect(groupSummary([step('edit_file', 'a.py'), step('edit_file', 'a.py'), step('read_file', 'a.py')])).toBe('Edited a file, read a file')
+    expect(groupSummary([step('edit_file', 'a.py'), step('write_file', 'b.py')])).toBe('Edited 2 files')
+    expect(groupSummary([step('run_command', ''), step('run_command', '')])).toBe('Ran 2 commands')
+  })
+})

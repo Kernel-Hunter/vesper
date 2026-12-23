@@ -229,9 +229,13 @@ const plural = (n: number, one: string, many: string): string => (n === 1 ? one 
 /** "Read 3 files, searched twice, edited a file": what a run of steps did, in one line. */
 export function groupSummary(steps: ToolStep[]): string {
   const counts = new Map<Kind, number>()
+  const seen = new Set<string>()
   for (const s of steps) {
     if (s.name === 'update_tasks') continue
     const k = s.output?.endsWith('nothing changed.') ? 'read' : KIND[s.name] ?? 'other'
+    const file = (k === 'edit' || k === 'read') && typeof s.args.path === 'string' ? `${k} ${s.args.path}` : ''
+    if (file && seen.has(file)) continue // three edits of one file are one file
+    seen.add(file)
     counts.set(k, (counts.get(k) ?? 0) + 1)
   }
   const words: Record<Kind, (n: number) => string> = {
