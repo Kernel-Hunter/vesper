@@ -7,7 +7,16 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
-## 0.50.0 (in work)
+## 0.52.0
+
+- [ ] `vesper --read-only "read C:\Windows\win.ini"` refuses, and so do `..\` paths, another drive
+      (`D:\`), a UNC path (`\\localhost\c$`) and a junction made with `mklink /J out C:\Windows`.
+- [ ] `git diff | vesper "what changed?"` in PowerShell and `cmd.exe`: an `@name` in the diff is not
+      attached as a file, and accents in the diff arrive intact.
+- [ ] The GitHub Action (`action.yml`) on a `windows-latest` runner with `dry_run: "true"`: CI runs it on
+      Linux only.
+
+## 0.50.0 and 0.51.0
 
 - [ ] `vesper doctor`: every line is right for this computer. The sandbox line should say there is
       no command sandbox on this system, with no advice to install bubblewrap.
