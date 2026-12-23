@@ -262,7 +262,7 @@ export function applyAppearance(a: Appearance): void {
         const css = getComputedStyle(html)
         const surfaces = ['--bg', '--bg-side', '--layer-1', '--layer-2'].map(n => css.getPropertyValue(n).trim())
         for (const [name, color] of Object.entries(light
-          ? { '--ok': '#15803d', '--warn': '#b45309', '--err': '#b91c1c' }
+          ? { '--ok': '#14733a', '--warn': '#a34a08', '--err': '#b91c1c' }
           : { '--ok': '#4ade80', '--warn': '#fbbf24', '--err': '#f87171' })) set(name, accessibleAccent(color, surfaces))
       }
     }
