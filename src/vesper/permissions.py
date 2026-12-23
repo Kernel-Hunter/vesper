@@ -133,11 +133,13 @@ def _every_part(command: str, fine, windows: bool) -> bool:
     return bool(checked) and all(fine(re.sub(r"[;&|]", " ", p)) for p in checked)  # operators left here are quoted text
 
 
-def _only_reads(command: str) -> bool:
+def _only_reads(command: str, windows: bool = False) -> bool:
     if not any(command.split() == safe.split() if safe in EXACT else matches(command, safe) for safe in SAFE_COMMANDS):
         return False
     if re.search(r"[${]" + (r"|[*?\[]" if command.split()[0] == "git" else ""), command):
         return False  # the shell makes other words of these: an option, or a file named like one
+    if windows and command.split()[0] == "git" and re.search(r"\^|%[^%]+%", command):
+        return False  # cmd drops the ^ and fills in %NAME%
     if WRITES_A_FILE.search(re.sub(r"[\"'\\]", "", command)):
         return False
     # git shows what is in files, also in ones the user closed
@@ -147,7 +149,7 @@ def _only_reads(command: str) -> bool:
 
 def is_safe(command: str, windows: bool = os.name == "nt") -> bool:
     """Read-only commands that never need a yes."""
-    return _every_part(command, _only_reads, windows)
+    return _every_part(command, lambda part: _only_reads(part, windows), windows)
 
 
 def allowed(command: str, rules, windows: bool = os.name == "nt") -> bool:
