@@ -60,14 +60,16 @@ export function SessionMenu({ row, x, y, sections, siblings, onClose, topbar = f
   const [renaming, setRenaming] = useState(false)
   const [title, setTitle] = useState(row.title)
   const [confirm, setConfirm] = useState(false)
+  const close = useRef(onClose)
+  close.current = onClose // a new function each time the list refreshes: running this again took the focus out of the name field
   useEffect(() => {
     ref.current?.querySelector('button')?.focus()
-    const outside = (e: PointerEvent): void => { if (!ref.current?.contains(e.target as Node)) onClose() }
-    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
+    const outside = (e: PointerEvent): void => { if (!ref.current?.contains(e.target as Node)) close.current() }
+    const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); close.current() } }
     window.addEventListener('pointerdown', outside)
     window.addEventListener('keydown', key)
     return () => { window.removeEventListener('pointerdown', outside); window.removeEventListener('keydown', key) }
-  }, [onClose])
+  }, [])
   const action = (fn: () => void): void => { fn(); onClose() }
   const index = siblings.findIndex(r => r.id === row.id)
   const move = (delta: number): void => {

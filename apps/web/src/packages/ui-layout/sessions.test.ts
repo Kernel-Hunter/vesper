@@ -14,6 +14,13 @@ describe('the list of conversations', () => {
     expect(shape([row('old', { cwd: '/work/aaa', updated: now - 50 * h }), row('new', { cwd: '/work/zzz' }), row('pin', { pinned: true, updated: 1 }), row('newer', { cwd: '/work/zzz', updated: now })]))
       .toEqual([['Pinned', ['pin']], ['zzz', ['newer', 'new']], ['aaa', ['old']]])
   })
+  it('shows a section also without folders, after the pinned chats', () => {
+    const rows = [row('a'), row('b', { section: 'Mine' }), row('c', { pinned: true }), row('d', { section: 'Also' })]
+    expect(groupRows(rows, { ...DEFAULT_VIEW, group: 'none' }, now).map(g => g.label)).toEqual(['Pinned', 'Also', 'Mine', ''])
+    expect(groupRows(rows, { ...DEFAULT_VIEW, group: 'date' }, now).map(g => g.label).slice(0, 3)).toEqual(['Pinned', 'Also', 'Mine'])
+    expect(groupRows(rows, { ...DEFAULT_VIEW, group: 'status' }, now).map(g => g.label)).not.toContain('Mine')
+  })
+
   it('keeps folders with the same name apart, and sections together', () => {
     const groups = groupRows([row('a', { cwd: '/x/app' }), row('b', { cwd: '/y/app' }), row('c', { cwd: '/x/app', section: 'Mine' }), row('d', { cwd: '/y/app', section: 'Mine' })], DEFAULT_VIEW, now)
     expect(groups.map(g => [g.label, g.folder, g.rows.length])).toEqual([['app', '/x/app', 1], ['app', '/y/app', 1], ['Mine', '', 2]])

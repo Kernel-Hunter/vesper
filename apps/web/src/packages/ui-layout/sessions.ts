@@ -55,16 +55,18 @@ const ORDER = ['Needs you', 'Working', 'Unread', 'Idle', 'Completed', 'Today', '
 
 export interface Group { key: string; label: string; folder: string; rows: Row[] }
 
-/** Pinned chats first, then the groups: by folder or section the most recently used one first. */
+/** Pinned chats first, then the groups: by folder or section the most recently used one first.
+ *  A section is the user's own: only grouping by status puts its chats elsewhere. */
 export function groupRows(rows: Row[], view: View, now: number): Group[] {
   const groups = new Map<string, Group>()
   for (const row of rows) {
     const pinned = row.pinned && !view.archived
-    const label = pinned ? 'Pinned' : view.group === 'none' ? '' : view.group === 'date' ? dateGroup(row.updated, now)
-      : view.group === 'status' ? statusGroup(row) : row.section || (row.project ? folderName(row.project) : 'Other')
+    const own = view.group !== 'status' && !!row.section
+    const label = pinned ? 'Pinned' : own ? row.section : view.group === 'none' ? '' : view.group === 'date' ? dateGroup(row.updated, now)
+      : view.group === 'status' ? statusGroup(row) : (row.project ? folderName(row.project) : 'Other')
     const byFolder = !pinned && view.group === 'folder' && !row.section
     // Two folders can share a name: each keeps its own group.
-    const key = pinned ? '\u0000pinned' : byFolder ? `folder:${row.project}` : `${view.group}:${label}`
+    const key = pinned ? '\u0000pinned' : byFolder ? `folder:${row.project}` : own ? `section:${label}` : `${view.group}:${label}`
     const group = groups.get(key) ?? { key, label, folder: byFolder ? row.project : '', rows: [] }
     group.rows.push(row)
     groups.set(key, group)
@@ -77,7 +79,7 @@ export function groupRows(rows: Row[], view: View, now: number): Group[] {
   const newest = new Map(out.map(g => [g.key, Math.max(...g.rows.map(r => r.updated))]))
   return out.sort((a, b) => Number(b.key === '\u0000pinned') - Number(a.key === '\u0000pinned')
     || (view.group === 'folder' ? (view.sort === 'title' ? a.label.localeCompare(b.label) : 0) || newest.get(b.key)! - newest.get(a.key)!
-      : ORDER.indexOf(a.label) - ORDER.indexOf(b.label)))
+      : Number(b.key.startsWith('section:')) - Number(a.key.startsWith('section:')) || ORDER.indexOf(a.label) - ORDER.indexOf(b.label) || a.label.localeCompare(b.label)))
 }
 
 /** How long ago, in as few characters as the row has room for: "now", "5m", "3h", "2d", "4w", "2y". */
