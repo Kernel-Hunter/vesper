@@ -485,6 +485,9 @@ function readyToSend(chatId?: string): boolean {
   return true
 }
 
+/** The name of a chat that has no message yet. */
+const NEW_CHAT = 'New chat'
+
 export async function send(text: string, opts: { retry?: boolean; chatId?: string } = {}): Promise<void> {
   const question = text.trim()
   const attached = opts.retry || opts.chatId ? [] : currentAttachments(state)
@@ -509,7 +512,9 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   set(st => ({
     streamingIds: [...st.streamingIds, cid],
     attachments: opts.retry ? st.attachments : { ...st.attachments, [attachmentKey]: [] },
-    chats: st.chats.map(c => (c.id === cid ? { ...c, updated: Date.now(), cutOff: false, messages: [...c.messages, user, bot] } : c))
+    chats: st.chats.map(c => (c.id === cid ? { ...c, updated: Date.now(), cutOff: false, messages: [...c.messages, user, bot],
+      // A switch in the panel can make the chat before it has a message to be named after.
+      title: c.title === NEW_CHAT && !c.messages.length ? shortTitle(question || attached[0]?.name || c.title) : c.title } : c))
       .sort((a, b) => b.updated - a.updated),
   }))
 
@@ -1019,12 +1024,11 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/check', hint: 'tests or lint after edits: /check npm test, /check off' },
 ]
 
-/** `/check`: show, set or (with "off") remove the check command of the working folder. */
 /** /git auto on|off, a separate copy (worktree) for this chat, and merging or discarding it. */
 export async function gitAction(action: GitAction, name?: string): Promise<boolean> {
   let chat = currentChat(state)
   if (!chat) { // the start screen: make the chat now, so the copy belongs to it
-    const created: Chat = { id: uid(), title: 'New chat', updated: Date.now(), messages: [],
+    const created: Chat = { id: uid(), title: NEW_CHAT, updated: Date.now(), messages: [],
       cwd: state.server?.settings.workspace || state.server?.home || '' }
     draftAliases.set(draftKey(state), created.id)
     set(st => ({ chats: [created, ...st.chats], currentId: created.id }))
@@ -1040,6 +1044,7 @@ export async function gitAction(action: GitAction, name?: string): Promise<boole
   } catch (e) { toast(errorText(e), 'error'); return false }
 }
 
+/** `/check`: show, set or (with "off") remove the check command of the working folder. */
 export async function setCheckCommand(arg: string): Promise<void> {
   const folder = currentChat(state)?.cwd || state.server?.settings.workspace || state.server?.home || ''
   try {
