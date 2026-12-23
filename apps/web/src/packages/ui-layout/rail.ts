@@ -46,6 +46,12 @@ export function suggestMessage(files: GitFile[], title: string): string {
   return names.length === 1 ? `Update ${names[0]}` : names.length ? `Update ${names[0]} and ${names.length - 1} more` : ''
 }
 
+/** What deleting a separate copy takes with it. `lost`: changed files and commits that are nowhere else. */
+export function deleteQuestion({ branch, lost: [files, commits] }: { branch: string; lost: [number, number] }): string {
+  const lost = [files && `${files} changed file${files === 1 ? '' : 's'}`, commits && `${commits} unmerged commit${commits === 1 ? '' : 's'}`].filter(Boolean)
+  return `Delete this copy and its branch ${branch}${lost.length ? `, with ${lost.join(' and ')}` : ''}? This cannot be undone.`
+}
+
 export function since(seconds: number): string {
   return seconds < 60 ? `${Math.max(0, Math.floor(seconds))}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m` : `${Math.floor(seconds / 3600)}h ${Math.floor(seconds % 3600 / 60)}m`
 }

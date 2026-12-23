@@ -64,6 +64,8 @@ export interface Chat {
   messages: Msg[]
   /** Working folder belongs to this conversation, not other open chats. */
   cwd: string
+  /** While `cwd` is a separate copy: the folder it was made from. */
+  project?: string
   /** Its row in the session database, once the engine has saved it. */
   sessionId?: string
   /** Database revision of the messages shown here, in seconds. */
@@ -1037,7 +1039,7 @@ export async function gitAction(action: GitAction, name?: string): Promise<boole
   if (state.streamingIds.includes(chat.id)) { toast('Wait for this chat to finish, or stop it first.'); return false }
   try {
     const r = await api.gitAction(chat.id, chat.sessionId, action, name)
-    if (r.cwd) { const cwd = r.cwd; set(st => ({ chats: st.chats.map(c => c.id === chat.id ? { ...c, cwd } : c) })) }
+    if (r.cwd) { const cwd = r.cwd; set(st => ({ chats: st.chats.map(c => c.id === chat.id ? { ...c, cwd, project: action === 'worktree' ? c.cwd : undefined } : c) })) }
     window.dispatchEvent(new Event('vesper:git-changed'))
     toast([r.message, ...(r.notes ?? [])].join(' '))
     return true

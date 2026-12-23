@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, dateGroup, DEFAULT_VIEW, groupRows, isCopy, readView, type Row } from './sessions'
+import { ago, dateGroup, DEFAULT_VIEW, groupRows, readView, type Row } from './sessions'
 
 const now = new Date(2026, 11, 23, 15, 0).getTime()
 const h = 3_600_000
@@ -42,9 +42,6 @@ describe('the list of conversations', () => {
   it('reads a saved view and survives a broken one', () => {
     expect(readView('{"group":"date","sort":"title","here":true,"archived":true}')).toEqual({ group: 'date', sort: 'title', here: true, archived: false })
     for (const bad of [null, '', 'null', '{"group":"x"}', '[]']) expect(readView(bad)).toEqual(DEFAULT_VIEW)
-  })
-  it('knows the separate copies Vesper makes', () => {
-    expect(['/Users/a/.vesper/worktrees/app-1/fix', 'C:\\Users\\a\\.vesper\\worktrees\\app-1\\fix', '/work/app', '/work/worktrees/app'].map(isCopy)).toEqual([true, true, false, false])
   })
   it('says how long ago in a few characters', () => {
     expect([0, 5, 59, 60, 1439, 1440, 6 * 1440, 7 * 1440, 364 * 1440, 800 * 1440].map(m => ago(now - m * 60_000, now))).toEqual(['now', '5m', '59m', '1h', '23h', '1d', '6d', '1w', '52w', '2y'])

@@ -82,9 +82,6 @@ export function groupRows(rows: Row[], view: View, now: number): Group[] {
       : Number(b.key.startsWith('section:')) - Number(a.key.startsWith('section:')) || ORDER.indexOf(a.label) - ORDER.indexOf(b.label) || a.label.localeCompare(b.label)))
 }
 
-/** Whether a folder is a separate copy Vesper made: its chat stays in the group of the real project. */
-export const isCopy = (path: string): boolean => /[\\/]\.vesper[\\/]worktrees[\\/]/.test(path)
-
 /** How long ago, in as few characters as the row has room for: "now", "5m", "3h", "2d", "4w", "2y". */
 export function ago(updated: number, now: number): string {
   const m = Math.floor((now - updated) / 60_000)

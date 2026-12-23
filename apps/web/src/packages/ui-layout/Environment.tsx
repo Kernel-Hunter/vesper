@@ -9,7 +9,7 @@ import { Menu, Switch } from '../ui-primitives/Menu'
 import { formatCost } from '../ui-model-selection/catalog'
 import { percent, tokenCount } from './context'
 import { changeStats, conversationChanges } from './changes'
-import { checkWords, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
+import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
 
 const SHOWN_FILES = 8
 const review = (): void => { window.dispatchEvent(new Event('vesper:review')) }
@@ -74,13 +74,8 @@ function EnvironmentCard({ workspace, home, info, busy: answering, title }: { wo
   const act = (...args: Parameters<typeof gitAction>): void => { setDoing(true); void gitAction(...args).finally(() => setDoing(false)) }
   const mac = /Mac/.test(navigator.userAgent)
   const git = info?.git.repo ? info.git as GitState : null
-  const discard = (): void => {
-    const wt = git?.worktree
-    if (!wt) return
-    const [files, commits] = wt.lost
-    const lost = [files && `${files} changed file${files === 1 ? '' : 's'}`, commits && `${commits} unmerged commit${commits === 1 ? '' : 's'}`].filter(Boolean)
-    if (window.confirm(`Delete this copy and its branch ${wt.branch}${lost.length ? `, with ${lost.join(' and ')}` : ''}? This cannot be undone.`)) act('discard')
-  }
+  // Asked here and not in a system dialog: that takes the keyboard from the app the user is typing in, and Enter would delete.
+  const [deleting, setDeleting] = useState('') // the branch of the copy the user is asked about
   const ready = info?.servers.filter(s => s.status === 'ready').length ?? 0
   const failed = info?.servers.filter(s => s.status === 'failed').length ?? 0
   const waiting = info?.servers.filter(s => s.status === 'needs approval').length ?? 0
@@ -103,11 +98,17 @@ function EnvironmentCard({ workspace, home, info, busy: answering, title }: { wo
       <Icon name="branch" size={15} /><span className="rail-label">{git.branch || `Detached at ${git.head}`}</span>
       <span className="rail-value">{syncWords(git)}</span>
     </div>}
-    {git && (git.worktree ? <div className="rail-open flat">
+    {git && (git.worktree && deleting === git.worktree.branch ? <div key="delete" className="rail-open flat" role="alertdialog" aria-label="Delete the copy">
+      <p>{deleteQuestion(git.worktree)}</p>
+      <div className="rail-actions">
+        <button type="button" className="btn sm ghost danger" disabled={busy} onClick={() => { setDeleting(''); act('discard') }}>Delete it</button>
+        <button type="button" className="btn sm ghost" autoFocus onClick={() => setDeleting('')}>Keep it</button>
+      </div>
+    </div> : git.worktree ? <div className="rail-open flat">
       <p>A separate copy, started from {git.worktree.base || 'HEAD'}. The main folder and other chats stay as they are.</p>
       <div className="rail-actions">
         <button type="button" className="btn sm ghost" disabled={busy} onClick={() => act('merge')}>Merge into {git.worktree.base || 'main folder'}</button>
-        <button type="button" className="btn sm ghost danger" disabled={busy} onClick={discard}>Delete copy…</button>
+        <button type="button" className="btn sm ghost danger" disabled={busy} onClick={() => setDeleting(git.worktree!.branch)}>Delete copy…</button>
       </div>
     </div> : <Switch on={false} disabled={busy} label="Work in a separate copy" title="A worktree on its own branch. Merge it back when the work is done."
       onChange={() => act('worktree', title)} />)}
