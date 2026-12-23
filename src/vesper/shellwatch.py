@@ -33,6 +33,7 @@ SLOW_S = 1.0                 # a look that takes longer would be felt before eve
 TIMEOUT_S = 4.0
 KEEP_RESCUED_DAYS = 30
 MIXED = "!"                  # an `after` that never matches: somebody else worked on the file between two commands
+MOVES_SHOW = os.name != "nt"  # a move changes `st_ctime`; on Windows that is when the file was made, wherever that was
 _MOVES = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
 
@@ -221,6 +222,8 @@ def changed(state: State) -> tuple[list[Change], list[str]]:
                 elif data is None:
                     if _fresh(now, state):
                         found.append(Change(path, None, digest(path)))
+                    elif not MOVES_SHOW:
+                        missed.append(rel)
                 elif now is None or now.st_size != len(data) or path.read_bytes() != data:
                     found.append(Change(path, data, digest(path), mode))
             elif status[1][rel]:
@@ -228,8 +231,10 @@ def changed(state: State) -> tuple[list[Change], list[str]]:
                     missed.append(rel)
                 else:
                     clean[rel] = status[1][rel]
-            elif plain and _fresh(now, state):
-                if _private(rel):
+            elif plain:
+                if not _fresh(now, state):  # git ignored it until now, or, on Windows, it was moved here
+                    missed += [] if MOVES_SHOW else [rel]
+                elif _private(rel):
                     missed.append(rel)
                 else:
                     found.append(Change(path, None, digest(path)))

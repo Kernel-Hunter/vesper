@@ -14,6 +14,8 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       files back byte for byte: compare with `git status` and `git diff`, with `core.autocrlf` true and false.
 - [ ] The same with a name that has a space or é, in a deep folder, and with a path over 200 characters.
 - [ ] Undo after a command made a new file: the message names a folder in `~/.vesper/undone`, and the file is in it.
+- [ ] A command that moves an old file into the project (`move ..\old.txt .`): the file is not in `[changed: ...]`, a
+      notice says that undo does not cover it, and undo leaves it where it is.
 - [ ] Undo while an editor or a server holds one of the files open: the message names the file and the
       folder with its old version, and every other file is back.
 - [ ] No console window flashes before or after a command in the desktop app, and commands do not feel slower.

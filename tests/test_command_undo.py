@@ -261,9 +261,20 @@ def test_a_file_moved_into_the_project_is_not_deleted(repo, run, tmp_path):
     (repo / "big.bin").write_bytes(b"x" * 6_000_000)
     run(f"shutil.move({str(tmp_path / 'thesis.txt')!r}, 'thesis.txt')\nshutil.move('keep.log', 'keep.txt')\nshutil.move('big.bin', 'renamed.bin')")
     run.session.undo()
-    assert not (repo / "thesis.txt").exists() and kept("removed", "thesis.txt") == b"three years"
-    assert kept("removed", "keep.txt") == b"ignored\n" and len(kept("removed", "renamed.bin")) == 6_000_000
-    assert "thesis.txt" in run.session.undo_note and "undone/" in run.session.undo_note.replace(os.sep, "/")
+    big = b"x" * 6_000_000
+    for name, data in (("thesis.txt", b"three years"), ("keep.txt", b"ignored\n"), ("renamed.bin", big)):
+        assert (kept("removed", name) or (repo / name).read_bytes()) == data
+    if os.name != "nt":  # there a move does not show, so the file stays: see the next test
+        assert not (repo / "thesis.txt").exists()
+        assert "thesis.txt" in run.session.undo_note and "undone/" in run.session.undo_note
+
+
+def test_where_a_move_does_not_show_the_user_is_told(repo, run, monkeypatch):
+    monkeypatch.setattr(shellwatch, "MOVES_SHOW", False)
+    monkeypatch.setattr(shellwatch, "_fresh", lambda *a: False)
+    assert "[changed" not in run("shutil.move('keep.log', 'keep.txt')")
+    assert ["keep.txt" in d["text"] for k, d in run.session._pending if k == "notice"] == [True]
+    assert run.session.undo() == [] and (repo / "keep.txt").read_bytes() == b"ignored\n"
 
 
 def test_what_undo_replaces_is_kept(repo, run):
