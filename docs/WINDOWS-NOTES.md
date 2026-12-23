@@ -20,6 +20,14 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       sidebar. Delete also works while an editor has a file of the copy open, or says why not.
 - [ ] Sidebar: Group and sort, the `+` beside a folder, `Ctrl+Shift+]` and `Ctrl+Shift+[`, archive on
       hover, a click on the title above the chat to rename it.
+- [ ] * Movement (desktop app): the panel, review, settings, menus, folds, sidebar groups and the messages in
+      the corner slide in and out without flicker or a flash of scroll bars. With "Animation effects" off in
+      Windows settings nothing moves and everything still opens and closes.
+- [ ] Model picker: arrow keys go from the search box into the list and back. `/model groq/openai/gpt-oss-120b`
+      in the message box changes the model.
+- [ ] Stop while a message waits above the message box: the message goes back into the box. The chat is free
+      at once, and closing Vesper then asks nothing.
+- [ ] A hosted model that sends nothing for 90 seconds: Vesper says so and goes on with the next model.
 - [ ] `vesper --model google/gemini-3.8-flash "hi"` with a saved switching order uses that model.
 - [ ] A limit with a reset time and no other model: the answer waits, says until when, and goes on by
       itself. Esc or Stop ends the wait at once.
