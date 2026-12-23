@@ -526,6 +526,7 @@ class Engine:
             yield "done", {}
             return
 
+        entry["answering"] = True
         events: queue.Queue = queue.Queue()
         closed = threading.Event()
         mine: list[str] = []
@@ -754,6 +755,7 @@ class Engine:
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
             raise HTTPException(409, "This chat is still answering. Wait for it or stop it first.")
+        entry["answering"] = False  # the lock is held for a git action or an undo: the app must not show it as working
         return entry, entry["session"]
 
     def undo_chat(self, chat_id: str, session_id: str | None = None) -> tuple[list[str], str]:
@@ -901,7 +903,8 @@ class Engine:
         rows = db.list_sessions(limit, query=query) if db is not None else []
         with self._sessions_lock:
             # A stopped answer whose model call has not returned yet is over for the user: the next message waits for it.
-            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked() and not entry.get("stopping")}
+            working = {entry["session"].id for entry in self._sessions.values()
+                       if entry["lock"].locked() and entry.get("answering") and not entry.get("stopping")}
         copies = str(gitnet.worktrees_home())
         return [{**row, "working": row["id"] in working,
                  # A separate copy belongs to the project it was made from.
