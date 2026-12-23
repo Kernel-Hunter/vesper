@@ -254,11 +254,32 @@ class AcpSession:
             return "no"
         return outcome.get("optionId") if outcome.get("optionId") in ("yes", "always") else "no"
 
+    def question(self, action: dict) -> str:
+        """The agent's question as a permission request, the one way an editor can ask: its options, and Skip.
+        Editors show no text field here, so a question without options goes unanswered."""
+        if self.cancelled.is_set() or not action["options"]:
+            return ""
+        call_id = next((cid for cid, n in reversed(list(self.open_tools.items())) if n == "ask_user"), None)
+        options = [{"optionId": str(i), "name": o, "kind": "allow_once"} for i, o in enumerate(action["options"])]
+        try:
+            result = self.conn.request("session/request_permission", {
+                "sessionId": self.id, "options": [*options, {"optionId": "skip", "name": "Skip", "kind": "reject_once"}],
+                "toolCall": {"toolCallId": call_id or f"question-{id(action)}", "title": action["question"],
+                             "kind": "other", "status": "pending"}}, cancel=self.cancelled)
+        except RpcError:
+            return ""
+        outcome = result.get("outcome") if isinstance(result, dict) else None
+        chosen = outcome.get("optionId") if isinstance(outcome, dict) and outcome.get("outcome") == "selected" else None
+        return next((o["name"] for o in options if o["optionId"] == chosen), "")
+
     def send_event(self, kind: str, data: dict) -> None:
         """One `Session.ask` event as the matching session/update, if it has one."""
         root = self.session.workspace.root
         if kind == "token" and data.get("text"):
             self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": data["text"]}})
+        elif kind == "retract":  # an editor cannot take text back
+            self.update({"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "\n\n[That try failed. The answer starts again.]\n\n"}})
         elif kind == "reasoning" and data.get("text"):
             self.update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": data["text"]}})
         elif kind == "tool_start":
@@ -368,7 +389,7 @@ class Agent:
                           context_tokens=prov.context_tokens(cfg.get("provider"), cfg.get("model")))
         session.extra_mcp = mcp_specs(mcp_servers)
         acp = AcpSession(session, self.conn)
-        ws.approve = acp.approve
+        ws.approve, ws.ask = acp.approve, acp.question
         with self._sessions_lock:
             self.sessions[session.id] = acp
         return acp

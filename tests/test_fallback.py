@@ -2,6 +2,7 @@
 
 import time
 
+import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
@@ -220,7 +221,8 @@ def test_a_local_model_whose_server_is_down_hands_on(tmp_path, monkeypatch):
     store.close()
 
 
-def test_a_hosted_model_offline_does_not_walk_the_order(tmp_path):
+def test_a_hosted_model_offline_does_not_walk_the_order(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.01,))
     proj = tmp_path / "proj"
     proj.mkdir()
     store = Store(tmp_path / "db" / "v.db")
@@ -309,3 +311,113 @@ def test_one_shot_mode_gets_the_fallback_order(tmp_path, monkeypatch):
     proj.mkdir()
     tui.print_mode(proj, "say hi", {"provider": "groq", "model": "m"}, "yolo")
     assert seen and isinstance(seen[0], fallback.Switcher)
+
+
+# ---------------------------------------------------------------- dropped connections
+class Drops(ToolFake):
+    """Fails `fails` times, in the middle of an answer, then answers."""
+    fails: int = 1
+    error: object = None
+
+    def _stream(self, *args, **kwargs):
+        from langchain_core.messages import AIMessageChunk
+        from langchain_core.outputs import ChatGenerationChunk
+        if self.fails > 0:
+            self.fails -= 1
+            yield ChatGenerationChunk(message=AIMessageChunk("Half an ans"))
+            raise self.error or ConnectionError("peer closed connection without sending complete message body")
+        yield ChatGenerationChunk(message=AIMessageChunk("The whole answer."))
+
+
+def _turn(tmp_path, llm, provider="groq", **kw):
+    (tmp_path / "p").mkdir(exist_ok=True)
+    return Session(llm, Workspace(tmp_path / "p", mode="yolo"), None, provider=provider, model="m"), kw
+
+
+def test_only_failures_that_pass_by_themselves_are_tried_again():
+    again = [ConnectionError("Connection error."), TimeoutError("timed out"), ApiError(500, "x"), ApiError(502, "x"), ApiError(504, "x"),
+             ApiError(529, "overloaded"), ApiError(503, "x"), RuntimeError("peer closed connection without sending complete message body"),
+             RuntimeError("incomplete chunked read"), OSError("[Errno 54] Connection reset by peer")]
+    never = [ApiError(400, "bad"), ApiError(401, "invalid api key"), ApiError(429, "rate limit"), ApiError(402, "credits"), ValueError("connection_id is required"),
+             RuntimeError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed"), ApiError(413, "prompt is too long"), KeyError("network")]
+    assert all(map(fallback.passing, again)), [e for e in again if not fallback.passing(e)]
+    assert not any(map(fallback.passing, never)), [e for e in never if fallback.passing(e)]
+
+
+def test_a_dropped_answer_is_asked_for_again_and_the_user_is_told_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.4, 0.01))
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=2))
+    told = began = None
+    for kind, data in s.ask("go"):
+        if kind == "notice" and told is None:
+            told, began = data["text"], time.monotonic()
+        last = time.monotonic()
+    assert "connection" in told.lower() and last - began > 0.25  # said before the wait, not after it
+    assert s.history[-1].content == "The whole answer."
+
+
+def test_it_gives_up_after_the_last_wait(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01))
+    llm = Drops(messages=iter([]), fails=99)
+    s, _ = _turn(tmp_path, llm)
+    with pytest.raises(ConnectionError):
+        list(s.ask("go"))
+    assert llm.fails == 96
+
+
+def test_stop_ends_the_wait_and_a_time_limit_is_told(tmp_path, monkeypatch):
+    from vesper.coder import Limits
+    monkeypatch.setattr(fallback, "WAITS", (30,))
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=99))
+    began = time.monotonic()
+    for kind, _ in s.ask("go"):
+        if kind == "notice":
+            s.workspace.cancel()
+    s.limits = Limits(None, 0.3, None)
+    notes = [d for k, d in s.ask("go") if k == "notice"]
+    assert time.monotonic() - began < 8 and notes[-1].get("limit") and "time limit" in notes[-1]["text"]
+
+
+def test_text_of_a_dropped_try_is_taken_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01, 0.01))
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=2))
+    text = ""
+    for kind, data in s.ask("go"):
+        text = text + data["text"] if kind == "token" else text.removesuffix(data["text"]) if kind == "retract" else text
+    assert text == "The whole answer."
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=99))
+    with pytest.raises(ConnectionError):
+        list(s.ask("go"))
+    assert str(s.history).count("Half an ans") == 1
+
+
+def test_the_half_answer_comes_back_when_no_later_try_gets_further(tmp_path, monkeypatch):
+    class Once(Drops):
+        def _stream(self, *args, **kwargs):
+            if self.fails == 99:
+                yield from super()._stream(*args, **kwargs)
+            raise ConnectionError("Connection error.")
+
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01))
+    s, _ = _turn(tmp_path, Once(messages=iter([]), fails=99))
+    text = ""
+    with pytest.raises(ConnectionError):
+        for kind, data in s.ask("go"):
+            text = text + data["text"] if kind == "token" else text.removesuffix(data["text"]) if kind == "retract" else text
+    assert text == "Half an ans" and "Half an ans" in s.history[-1].content
+
+
+def test_a_local_server_is_not_waited_for(tmp_path):
+    llm = Drops(messages=iter([]), fails=99, error=ConnectionError("Connection refused"))
+    s, _ = _turn(tmp_path, llm, provider="ollama")
+    with pytest.raises(ConnectionError):
+        list(s.ask("go"))
+    assert llm.fails == 98
+
+
+def test_an_overloaded_model_is_tried_again_and_said_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01, 0.01))
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=3, error=ApiError(503, "overloaded")))
+    s.switcher = fallback.Switcher([{"provider": "groq", "model": "m", "label": "Groq"}])
+    notes = [d["text"] for k, d in s.ask("go") if k == "notice"]
+    assert s.history[-1].content == "The whole answer." and sum("no other model" in n for n in notes) <= 1

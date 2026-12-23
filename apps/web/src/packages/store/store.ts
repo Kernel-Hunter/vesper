@@ -610,12 +610,16 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, contextReport: e.data.context_report, lastUsage: e.data } : c) }))
           break
         case 'approval':
-          notify('Vesper is waiting for you', `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
+          notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
           patchTool(t => t.name === e.data.tool && t.output === undefined && !t.approval, () => ({ approval: e.data }))
           break
         case 'approval_done':
           patchTool(t => t.approval?.id === e.data.id, t => ({ approval: { ...t.approval!, answer: e.data.answer, sending: false } }))
           if (e.data.timeout) toast('No answer for 10 minutes, so the action was skipped.', 'error')
+          break
+        case 'retract':
+          flush()
+          patchMessage(cid, botId, m => ({ text: m.text.endsWith(e.data.text) ? m.text.slice(0, m.text.length - e.data.text.length) : m.text }))
           break
         case 'token':
           pending += e.data.text
@@ -979,6 +983,7 @@ export async function compactChat(): Promise<void> {
 export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/new', hint: 'start a new conversation' },
   { name: '/plan', hint: 'plan mode on or off' },
+  { name: '/goal', hint: 'work on until something is true: /goal all tests pass' },
   { name: '/undo', hint: 'put back the files of the last change' },
   { name: '/rewind', hint: 'go back before your last message to edit it (or use ↶ on any message)' },
   { name: '/compact', hint: 'summarize older turns to free context' },
@@ -1062,7 +1067,7 @@ export async function respond(chatId: string, msgId: string, approvalId: string,
   setApproval({ sending: true })
   try {
     await api.approve(approvalId, answer)
-    setApproval({ answer, sending: false })
+    setApproval({ answer: answer || 'no', sending: false })
   } catch (e) {
     setApproval({ answer: 'no', sending: false })
     toast(errorText(e), 'error')

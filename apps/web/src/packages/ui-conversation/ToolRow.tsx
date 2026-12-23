@@ -17,6 +17,7 @@ const TOOLS: Record<string, { verb: string; icon: IconName; arg: string }> = {
   run_command: { verb: 'Run', icon: 'terminal', arg: 'command' },
   web_fetch: { verb: 'Fetch', icon: 'globe', arg: 'url' },
   web_search: { verb: 'Search the web', icon: 'globe', arg: 'query' },
+  ask_user: { verb: 'Asked', icon: 'chat', arg: 'question' },
   update_tasks: { verb: 'Tasks', icon: 'list', arg: '' },
   command_output: { verb: 'Check output', icon: 'terminal', arg: 'job' },
   run_check: { verb: 'Check', icon: 'check', arg: 'command' },
@@ -31,9 +32,12 @@ export const TOOL_VERBS: Record<string, string> = Object.fromEntries(Object.entr
 
 const short = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
+const ANSWERED = 'The user answered: '
+
 /** One line under the tool name: what came back, in a few words. */
 function summary(step: ToolStep): string {
   const out = step.output ?? ''
+  if (step.name === 'ask_user') return short(out.startsWith(ANSWERED) ? out.slice(ANSWERED.length) : 'No answer', 140)
   if (step.approval?.answer === 'no' && /declined/i.test(out)) return 'Declined'
   if (!step.ok) return short(out.replace(/^Error:\s*/, ''), 140)
   const lines = out.split('\n').filter(Boolean)
@@ -78,8 +82,45 @@ function Detail({ step }: { step: ToolStep }) {
   return diff ? <Diff text={diff} /> : null
 }
 
+/** The agent's question: a click on an option answers it; several can be ticked when it allows that; or type an answer. */
+function Question({ step, chatId, msgId }: { step: ToolStep; chatId: string; msgId: string }) {
+  const a = step.approval!
+  const options = a.options ?? []
+  const [picked, setPicked] = useState<string[]>([])
+  const [own, setOwn] = useState('')
+  const send = (value: string): void => { void respond(chatId, msgId, a.id, value) }
+  const typed = own.trim()
+  const reply = [...options.filter(o => picked.includes(o)), ...(typed ? [typed] : [])].join(', ')
+  const title = `question-${a.id}`
+  return (
+    <form className="approval waiting question" aria-labelledby={title} onSubmit={e => { e.preventDefault(); if (reply && !a.sending) send(reply) }}>
+      <p className="question-text" id={title}>{a.question}</p>
+      {options.length > 0 && (
+        <div className="question-options" role="group" aria-labelledby={title}>
+          {options.map(o => a.multiple
+            ? (
+              <label key={o} className="question-option">
+                <input type="checkbox" checked={picked.includes(o)} disabled={a.sending}
+                  onChange={() => setPicked(p => (p.includes(o) ? p.filter(x => x !== o) : [...p, o]))} />
+                <span>{o}</span>
+              </label>
+            )
+            : <button key={o} type="button" className="question-option" disabled={a.sending} onClick={() => send(o)}>{o}</button>)}
+        </div>
+      )}
+      <div className="question-own">
+        <input type="text" value={own} maxLength={2000} disabled={a.sending} onChange={e => setOwn(e.target.value)}
+          aria-label="Your own answer" placeholder={options.length ? 'Or write your own answer' : 'Your answer'} />
+        <button type="submit" className="btn primary" disabled={a.sending || !reply}>Send</button>
+        <button type="button" className="btn ghost" disabled={a.sending} onClick={() => send('')}>Skip</button>
+      </div>
+    </form>
+  )
+}
+
 function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msgId: string }) {
   const a = step.approval!
+  if (a.kind === 'question') return <Question step={step} chatId={chatId} msgId={msgId} />
   const answer = (value: ApprovalAnswer): void => { void respond(chatId, msgId, a.id, value) }
   const waiting = !a.answer
   const always = a.kind === 'edit' ? { label: 'Always allow edits', title: 'Edit files without asking for the rest of this chat' }
@@ -164,7 +205,7 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
       {/* A running command: its output as it arrives, whatever the view. */}
       {running && step.live && <pre className="tool-out live" aria-live="off">{step.live}</pre>}
       {open && !(step.approval && step.approval.answer === undefined) && <Detail step={step} />}
-      {open && step.approval?.answer && (
+      {open && step.approval?.answer && step.approval.kind !== 'question' && (
         <div className={`approval-result ${step.approval.answer === 'no' ? 'bad' : 'ok'}`}>
           {step.approval.answer === 'no' ? 'Denied' : step.approval.answer === 'always' ? 'Always allowed' : 'Allowed'}
         </div>

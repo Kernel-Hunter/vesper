@@ -50,7 +50,7 @@ MODES = {
 TOOL_LABELS = {
     "list_files": "List", "read_file": "Read", "glob": "Find", "grep": "Search",
     "change_directory": "Go to", "write_file": "Write",
-    "edit_file": "Edit", "run_command": "Run", "update_tasks": "Tasks", "web_fetch": "Fetch",
+    "edit_file": "Edit", "run_command": "Run", "update_tasks": "Tasks", "ask_user": "Ask", "web_fetch": "Fetch",
     "web_search": "Search the web", "run_check": "Check", "subagent": "Helper", "remember": "Remember",
     "browser": "Browser",
 }
@@ -59,7 +59,7 @@ MAIN_ARG = {
     "read_file": "path", "write_file": "path", "edit_file": "path", "list_files": "path",
     "change_directory": "path", "glob": "pattern", "grep": "pattern",
     "run_command": "command", "run_check": "command", "web_fetch": "url", "web_search": "query",
-    "subagent": "task", "remember": "note",
+    "subagent": "task", "remember": "note", "ask_user": "question",
 }
 READING = frozenset({"list_files", "read_file", "glob", "grep", "change_directory", "web_fetch", "web_search", "subagent",
                      "browser"})
@@ -1011,11 +1011,13 @@ class FeedPrinter:
                 title = ("Create " if action.get("new") else "Edit ") + short_path(action.get("path", "")) + "?"
                 out.append(diff_panel(action, title + "  (asked on Telegram)", WARN, AUTO_DIFF_LINES))
             else:
-                what = action.get("command") or action.get("url") or action.get("mcp_tool") or ""
+                what = action.get("question") or action.get("command") or action.get("url") or action.get("mcp_tool") or ""
                 out.append(Text.assemble(("  ? ", f"bold {WARN}"), (str(what), TEXT), ("  asked on Telegram", MUTED)))
         elif kind == "answered":
             answer_ = event.get("answer")
             label = {"yes": ("✓ Allowed", OK), "always": ("✓ Allowed from now on", OK)}.get(answer_, ("✗ Declined", ERR))
+            if event.get("question"):
+                label = (str(answer_), TEXT)
             out.append(Text.assemble(("  ", ""), (label[0], f"bold {label[1]}"), ("  on Telegram", MUTED)))
         elif kind == "answer":
             out.append(answer(event.get("text", ""), mark=True))

@@ -24,8 +24,9 @@ running code) and with other tasks that involve files, folders, documents, comma
 - Act, do not guess. Look at the real files and run the real commands before you answer. \
 Never invent file contents, paths, command output or results.
 - Keep going until the task is done: explore, make the change, then check it (run the tests, \
-the build or the program) when that is possible. Stop and ask only when you are blocked or the \
-request is ambiguous in a way that matters.
+the build or the program) when that is possible. Ask only when you are blocked or the request \
+is ambiguous in a way that matters, and then with ask_user, before you start on the work. Never \
+ask what you can find out yourself, or for leave to do what was asked.
 - Do what was asked, nothing more. No unrequested refactors, files or features. Follow the \
 conventions the code already uses.
 - Small questions get direct answers. If you already know the answer, you do not need a tool.
@@ -131,6 +132,21 @@ REVIEW_TASK = (
     "Check only for real problems: parts of the request not done, bugs, broken code, or a claim in its answer "
     "that the diff does not back. Ignore style. If there is nothing real, reply with the single word DONE. "
     "Otherwise list each problem in one line with the file and what to fix."
+)
+
+GOAL_START = (
+    "Work until this goal is reached. Do not stop before, and do not ask whether to go on: when you stop, "
+    "someone else checks the project against the goal.\n\nGoal: {goal}"
+)
+
+GOAL_TASK = (
+    "Another agent works toward a goal and just stopped. Decide whether the goal is reached. Trust what you find "
+    "in the files and in the output of commands, not what the agent says about itself.\n\nGoal:\n{goal}\n\n"
+    "What happened, newest last:\n{log}\n\nThe diff of the files it changed:\n{diff}\n\n"
+    "Start your reply with one of these:\n"
+    "REACHED: then the proof in one sentence.\n"
+    "NOT YET: then what is still missing, concretely. Also when a check the goal needs was not run after the last change.\n"
+    "IMPOSSIBLE: then why no further work here can reach it. Only when you are sure."
 )
 
 TITLE_PROMPT = (

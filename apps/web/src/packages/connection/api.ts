@@ -57,7 +57,11 @@ export type Thinking = 'off' | 'low' | 'medium' | 'high'
 
 export interface ApprovalRequest {
   id: string
-  kind: 'edit' | 'run' | 'web' | 'mcp'
+  kind: 'edit' | 'run' | 'web' | 'mcp' | 'question'
+  /** A question of the agent's: what it asks, the choices (possibly none), and whether several may be picked. */
+  question?: string
+  options?: string[]
+  multiple?: boolean
   /** MCP: which server and tool, and the arguments as indented JSON. */
   server?: string
   mcp_tool?: string
@@ -75,7 +79,8 @@ export interface ApprovalRequest {
   strict?: boolean
 }
 
-export type ApprovalAnswer = 'yes' | 'always' | 'no'
+/** For a question any text is an answer; '' skips it. */
+export type ApprovalAnswer = 'yes' | 'always' | 'no' | (string & {})
 
 export interface McpServer {
   name: string
@@ -213,6 +218,8 @@ export type StreamEvent =
   | { event: 'usage'; data: Usage }
   | { event: 'cwd'; data: { path: string } }
   | { event: 'notice'; data: { text: string } }
+  /** The model starts its step again after a failure: this text, already streamed, is void. */
+  | { event: 'retract'; data: { text: string } }
   | { event: 'approval'; data: ApprovalRequest }
   | { event: 'approval_done'; data: { id: string; answer: ApprovalAnswer; timeout?: boolean } }
   | { event: 'stopped'; data: Record<string, never> }

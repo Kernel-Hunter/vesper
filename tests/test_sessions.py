@@ -693,7 +693,10 @@ def test_rewind_by_turn_id_names_the_exact_message(proj, store):
     assert [m.content for m in s.history if m.type == "human"] == ["first"]
 
 
-def test_an_answer_cut_off_by_an_error_says_so(proj, store):
+def test_an_answer_cut_off_by_an_error_says_so(proj, store, monkeypatch):
+    from vesper import fallback
+
+    monkeypatch.setattr(fallback, "WAITS", ())
     class Breaks(ToolFake):
         def _stream(self, *a, **k):
             yield from super()._stream(*a, **k)

@@ -53,7 +53,7 @@ TRUST_KEY = "hooks_trusted"
 CLAUDE_NAMES = {
     "write_file": "Write", "edit_file": "Edit", "run_command": "Bash", "read_file": "Read",
     "grep": "Grep", "glob": "Glob", "list_files": "LS", "web_fetch": "WebFetch",
-    "web_search": "WebSearch", "subagent": "Task", "update_tasks": "TodoWrite",
+    "web_search": "WebSearch", "subagent": "Task", "update_tasks": "TodoWrite", "ask_user": "AskUserQuestion",
 }
 
 

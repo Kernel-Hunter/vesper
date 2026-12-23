@@ -106,6 +106,23 @@ def _deny_all(_action: dict) -> str:
     return "no"
 
 
+MAX_OPTIONS = 8
+
+
+def no_answer(action: dict) -> str:
+    """What a front end returns when the user cannot answer: a refusal, or for a question nothing."""
+    return "" if action.get("kind") == "question" else "no"
+
+
+def pick(typed: str, options: list[str], multiple: bool = False) -> str:
+    """What the user means: "2" is the second option and "1, 3" are two of them; any other text is the answer."""
+    typed = typed.strip()
+    parts = re.split(r"[\s,]+", typed) if multiple else [typed]
+    if parts and all(re.fullmatch(r"[0-9]{1,2}", p) and 1 <= int(p) <= len(options) for p in parts):
+        return ", ".join(dict.fromkeys(options[int(p) - 1] for p in parts))
+    return next((o for o in options if o.lower() == typed.lower()), typed)
+
+
 def starts_vesper(command: str) -> bool:
     """Whether a shell command starts an interactive Vesper (a session, or the Telegram bot or its setup)."""
     for part in re.split(r"[;&|]+", command):
@@ -145,6 +162,7 @@ def _refuse_hidden(new: str, old: str) -> None:
 class Workspace:
     root: Path
     approve: Approver = _deny_all
+    ask: Approver | None = None  # puts a question to the user and returns the answer, "" for none; None: nobody is there
     mode: str = "ask"  # ask | auto-edit (edits run without asking) | yolo (nothing asks) | plan (read only)
     on_cwd: Callable[[Path], None] | None = None        # the working directory changed
     on_auto: Callable[[dict], None] | None = None       # an edit or command ran without asking
@@ -646,6 +664,26 @@ class Workspace:
         return f"Saved to memory ({'about the user' if scope == 'user' else 'this project'}): {text}"
 
     # ---------------------------------------------------------------- tasks and the web
+    def ask_user(self, question: str, options: str = "", multiple: bool = False) -> str:
+        question = (question or "").strip()[:1000]
+        if not question:
+            raise ToolError("Give the question.")
+        lines = (re.sub(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+", "", line).strip()[:200] for line in (options or "").splitlines())
+        choices = list(dict.fromkeys(line for line in lines if line))[:MAX_OPTIONS]
+        decide = "Choose the most sensible way yourself, go on, and say in your answer what you assumed."
+        if self.ask is None:
+            return f"Nobody is there to answer. {decide}"
+        asked = time.monotonic()
+        try:
+            answer = self.ask({"kind": "question", "tool": "ask_user", "question": question, "options": choices,
+                               "multiple": bool(multiple and choices)})
+        finally:
+            self.waited += time.monotonic() - asked
+        if self.stopped:
+            raise ToolError("The user stopped the turn.")
+        answer = (answer or "").strip()
+        return f"The user answered: {answer}" if answer else f"The user did not answer. {decide}"
+
     def update_tasks(self, tasks: str) -> str:
         items = []
         for line in (tasks or "").splitlines():
@@ -1029,6 +1067,11 @@ class Workspace:
             return safe(ws.update_tasks, tasks)
 
         @tool
+        def ask_user(question: str, options: str = "", multiple: bool = False) -> str:
+            """Ask the user one question and wait for the answer. `options`: up to 8 choices, one per line, the one you recommend first; the user can also write their own answer. multiple=true lets them pick several."""
+            return safe(ws.ask_user, question, options, multiple)
+
+        @tool
         def remember(note: str, scope: str = "project") -> str:
             """Keep a lasting fact for future conversations: scope 'project' (about this project) or 'user' (a preference that holds everywhere)."""
             return safe(ws.remember, note, scope)
@@ -1044,7 +1087,7 @@ class Workspace:
             return safe(ws.web_search, query)
 
         builtin = [list_files, read_file, glob, grep, change_directory, write_file, edit_file,
-                   run_command, command_output, update_tasks, remember, web_fetch, web_search]
+                   run_command, command_output, update_tasks, ask_user, remember, web_fetch, web_search]
         from vesper import browser as br
 
         if br.find_binary() is not None:

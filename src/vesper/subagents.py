@@ -70,6 +70,7 @@ def _helper_workspace(parent: Workspace) -> Workspace:
 
 
 def build(session: Session, child: Workspace):
+    from vesper import fallback
     from vesper import providers as prov
     from vesper.coder import CHARS_PER_TOKEN, fit_history, repair_tool_calls
     from vesper.prompts import HELPER_PROMPT, environment
@@ -86,7 +87,14 @@ def build(session: Session, child: Workspace):
             request = request.override(messages=messages)
         if request.model is not session._llm:
             request = request.override(model=session._llm)
-        response = handler(request)
+        for tries in range(len(fallback.WAITS) + 1):
+            try:
+                response = handler(request)
+                break
+            except Exception as exc:  # noqa: BLE001 - re-raised unless it may pass by itself
+                if (tries == len(fallback.WAITS) or not session._may_pass(exc)
+                        or not fallback.wait(tries, lambda: session.workspace.stopped)):
+                    raise
         msg = response if isinstance(response, AIMessage) else next(
             (m for m in reversed(getattr(response, "result", [])) if isinstance(m, AIMessage)), None)
         fixed = repair_tool_calls(msg, names) if msg is not None else None

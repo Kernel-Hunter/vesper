@@ -5,6 +5,7 @@ what happens, and turns each agent step into simple events that both front ends 
 terminal UI (`tui.py`) and the desktop app (`server.py`).
 
 Events from `Session.ask()`:
+    ("retract", {"text"})                            the model starts this step again: drop this text, already streamed
     ("token", {"text"})                              streamed answer text
     ("reasoning", {"text"})                          streamed thinking, for models that show it
     ("tool_draft", {"name", "chars"})                the model is writing a tool call (its arguments so far)
@@ -49,6 +50,8 @@ from vesper.workspace import Workspace
 from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
+GOAL = re.compile(r"/goal(?:\s+(.*))?", re.S)
+GOAL_ROUNDS = 15                 # times the agent is sent back to work toward a /goal
 RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per question
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed context window when the provider does not say
 HISTORY_SHARE = 0.6              # part of the window the history may fill; the rest is prompt, tools and the answer
@@ -104,6 +107,10 @@ def reasoning_of(msg: BaseMessage) -> str:
     if isinstance(extra, str):
         out.append(extra)
     return "".join(out)
+
+
+class Halted(Exception):
+    """The turn was stopped while it waited to try a failed model call again."""
 
 
 class ThinkSplitter:
@@ -460,12 +467,14 @@ class Limits:
 class Spent:
     """What one turn has used so far, held against its limits."""
 
-    def __init__(self, limits: Limits | None, session: Session) -> None:
+    def __init__(self, limits: Limits | None, session: Session, before: Spent | None = None) -> None:
+        """`before`: this turn goes on with the work of that one, under the same limits."""
         self.limits, self.session = limits or Limits(), session
-        self.turns, self.cost, self.late, self.unpriced = 0, 0.0, False, False
+        self.turns, self.cost, self.late, self.unpriced = (before.turns, before.cost, before.late, before.unpriced) if before else (0, 0.0, False, False)
+        self.began = before.began if before else time.monotonic()
         self._timer = None
         if self.limits.seconds:
-            self._timer = threading.Timer(self.limits.seconds, self._time_is_up)
+            self._timer = threading.Timer(max(0.01, self.limits.seconds - (time.monotonic() - self.began)), self._time_is_up)
             self._timer.daemon = True
             self._timer.start()
 
@@ -566,6 +575,9 @@ class Session:
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
+        self._goal, self._goal_rounds, self._goal_seen = "", 0, 0  # this turn's /goal, tries so far, tool results at the last look
+        self._idle_rounds = 0
+        self.spent: Spent | None = None             # what the last turn used of its limits
         self._nudged = False                        # sent back once this turn for announcing a step without taking it
         self._start_source: str | None = "startup"  # SessionStart hooks still to run, and why
         self._injected: set[str] = set()            # skills pulled into a turn already, so each lands only once
@@ -656,10 +668,16 @@ class Session:
 
     def _middleware(self) -> list:
         """What happens around every model call inside a turn."""
+        from vesper import fallback
         from vesper import providers as prov
 
         session = self
         names = {t.name for t in self.workspace.tools()} | {"subagent"}
+
+        def tell(request, what: str) -> None:
+            """Wakes the turn's loop. "again": the next try starts, what the last one streamed is void."""
+            if (runtime := getattr(request, "runtime", None)) is not None:
+                runtime.stream_writer(what)
 
         @wrap_model_call
         def guard(request, handler):
@@ -668,7 +686,7 @@ class Session:
             if cut:
                 session.workspace.forget_reads()  # trimmed results may need to be read again
                 request = request.override(messages=messages)
-            healed = switched = 0
+            healed = switched = tries = 0
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
@@ -680,15 +698,29 @@ class Session:
                     if fixed is not None:
                         healed += 1
                         session._llm, session._agent = fixed, None
+                        tell(request, "again")
                         continue
-                    if switched < 40 and session._switch_after(exc):
+                    passing = session._may_pass(exc) and not session.workspace.stopped
+                    # while one failure is waited out, the other models were already found unable to take over
+                    if not (tries and passing) and switched < 40 and session._switch_after(exc):
                         switched += 1
+                        tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
                         messages, cut = fit_history(request.messages, session._budget())
                         if cut:
                             session.workspace.forget_reads()
                             request = request.override(messages=messages)
                         continue
+                    if passing and tries < len(fallback.WAITS):
+                        what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
+                        session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
+                                                          f"({tries + 1} of {len(fallback.WAITS)})."})
+                        tell(request, "notice")  # shown now, not after the wait
+                        tries += 1
+                        if fallback.wait(tries - 1, lambda: session.workspace.stopped):
+                            tell(request, "again")
+                            continue
+                        raise Halted from exc
                     raise
             example_retry = False
             for _attempt in range(2):
@@ -744,7 +776,7 @@ class Session:
             if not isinstance(last, AIMessage) or last.tool_calls:
                 return None
             return (session._run_check() or session._run_review(last) or session._follow_through(last)
-                    or session._run_stop_hooks(last))
+                    or session._run_goal(state["messages"]) or session._run_stop_hooks(last))
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
 
@@ -817,7 +849,7 @@ class Session:
         from vesper.prompts import REVIEW_TASK
 
         ws = self.workspace
-        if self._review_due is not True or ws.stopped or ws.mode == "plan" or not load_config().get("review"):
+        if self._goal or self._review_due is not True or ws.stopped or ws.mode == "plan" or not load_config().get("review"):
             return None
         self._review_due = None  # once per turn: later edits do not ask for another review
         diff = "\n".join(c["diff"] for c in self.changes() if c["diff"])[:20_000]
@@ -857,6 +889,52 @@ class Session:
         note = HumanMessage(FOLLOW_THROUGH_HINT, id=f"vesper-check-{self._turn_id}",
                             additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 1,
                                                            "output": "Stopped before doing the announced step."}})
+        return {"messages": [note], "jump_to": "model"}
+
+    def _run_goal(self, messages: list[BaseMessage]) -> dict | None:
+        """The agent wants to stop: a read-only helper checks the project against the /goal, and what is
+        missing goes back to the agent."""
+        from vesper import subagents
+        from vesper.prompts import GOAL_TASK
+
+        ws = self.workspace
+        if not self._goal or ws.stopped or ws.mode == "plan":
+            return None
+        results = sum(isinstance(m, ToolMessage) for m in messages)
+        self._idle_rounds = 0 if results > self._goal_seen else self._idle_rounds + 1
+        self._goal_seen = results
+        diff = "\n".join(c["diff"] for c in self.changes() if c["diff"])[:20_000]
+        call_id = f"goal-{self._turn_id}"
+        self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Goal"}})
+        began = time.monotonic()
+        reply = subagents.run(self, GOAL_TASK.format(goal=self._goal, log=_render(messages)[-15_000:], diff=diff or "(none)"), 0)
+        reply = re.sub(r"\s*\(helper 0: [^)]*\)\s*$", "", reply).strip()
+        word, why = next(((w, reply[len(w):].strip(" :*\n")) for w in ("REACHED", "IMPOSSIBLE", "NOT YET")
+                          if reply.lstrip("*# ").upper().startswith(w)), ("", reply))
+        self._event("tool_end", {"id": call_id, "name": "run_check", "output": reply[:4000], "ok": word == "REACHED",
+                                 "ms": int((time.monotonic() - began) * 1000)})
+        if ws.stopped:
+            return None
+        if word == "REACHED":
+            self._event("notice", {"text": "Goal reached. " + why[:300]})
+            return None
+        end = ""
+        if word == "IMPOSSIBLE":
+            end = f"The goal cannot be reached: {why[:600]}"
+        elif not reply or reply.startswith("Error:"):
+            end = f"The goal could not be checked, so Vesper stopped. {reply[:300]}".strip()
+        elif self._idle_rounds >= 2:
+            end = f"Vesper stopped twice without a step toward the goal. Still missing: {why[:600]}"
+        elif self._goal_rounds >= GOAL_ROUNDS:
+            end = f"The goal is not reached after {GOAL_ROUNDS} more tries. Still missing: {why[:600]}"
+        if end:
+            self._event("notice", {"text": end, "limit": True})
+            return None
+        self._goal_rounds += 1
+        self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        note = HumanMessage(f"The goal is not reached yet. Someone checked the project and found this:\n\n{why[:4000]}\n\n"
+                            f"Go on with the work. The goal: {self._goal}", id=f"vesper-check-{self._turn_id}",
+                            additional_kwargs={CHECK_KEY: {"command": "Goal", "code": 1, "output": why[:4000]}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_stop_hooks(self, last: AIMessage) -> dict | None:
@@ -1194,6 +1272,15 @@ class Session:
             self.store.update_session(self.id, provider=self.provider, model=self.model)
         return True
 
+    def _may_pass(self, exc: BaseException) -> bool:
+        """The same call may work a little later. Not for a model on this computer: its server is down
+        or slow, and waiting does not change that."""
+        from vesper import fallback
+        from vesper import providers as prov
+
+        p = prov.PROVIDERS.get(self.provider)
+        return fallback.passing(exc) and not (p is not None and p.local)
+
     def _switch_after(self, exc: BaseException) -> bool:
         """After a failed model call: move to the next model in the fallback order when the
         error is about credits, quota, rate limits, the key or a missing model."""
@@ -1429,10 +1516,26 @@ class Session:
         return text_of(last.content)
 
     # ---------------------------------------------------------------- one turn
-    def ask(self, text: str, shown: str | None = None, images: list[dict] | None = None) -> Iterator[tuple[str, dict]]:
-        """`shown` is what the user typed when `text` also carries attached files (for titles and logs).
+    def ask(self, text: str, shown: str | None = None, images: list[dict] | None = None,
+            more: bool = False) -> Iterator[tuple[str, dict]]:
+        """`more`: the message goes on with the last one, so what that one used counts toward the limits.
+        `shown` is what the user typed when `text` also carries attached files (for titles and logs).
         `images` are image content blocks (`attachments.image_block`), sent with this message only."""
         self.workspace.stopped = False
+        self._goal, self._goal_rounds, self._goal_seen, self._idle_rounds = "", 0, 0, 0
+        if (goal := GOAL.fullmatch(text)) is not None:
+            from vesper.prompts import GOAL_START
+
+            if not (goal[1] or "").strip():
+                yield "notice", {"text": "Say what must be true at the end: /goal all tests pass and the README is up to date", "limit": True}
+                yield "done", {}
+                return
+            if self.workspace.mode == "plan":
+                yield "notice", {"text": "Plan mode only reads, so no goal can be reached in it. Leave plan mode first.", "limit": True}
+                yield "done", {}
+                return
+            shown, self._goal = shown or text, hide_keys(goal[1].strip())[:4000]
+            text = GOAL_START.format(goal=goal[1].strip())
         self.start_with_preferred(shown or text)  # routing, or a model that ran out earlier may be usable again
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
         self._stand_in_hops, self._nudged = 0, False
@@ -1515,7 +1618,7 @@ class Session:
         yield "turn", {"id": messages[-1].id}
         with self._steer_lock:
             self._steer, self._running = [], True
-        partial, failed = "", False
+        partial, void, failed = "", "", False  # void: what a failed try of this step had streamed
         final: list[BaseMessage] | None = None
         streamed_ids: set[str] = set()
         streamed_model: set[str] = set()  # chunk IDs can differ from the final model message ID
@@ -1524,20 +1627,27 @@ class Session:
         tools = 0
         splitter = ThinkSplitter()
         drafts: dict[int, dict] = {}  # tool calls the model is still writing, by position
-        spent = Spent(self.limits, self)
+        spent = self.spent = Spent(self.limits, self, self.spent if more else None)
         reached = ""
         steps = None
         try:
             steps = self._agent_for_cwd().stream(
                 {"messages": messages},
-                {"recursion_limit": RECURSION_LIMIT},
-                stream_mode=["messages", "updates", "values"],
+                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1)},
+                stream_mode=["messages", "updates", "values", "custom"],
             )
             for mode, chunk in steps:
                 yield from self._drain()
                 if spent.late:
                     reached = spent.reason()
                     break
+                if mode == "custom" and chunk == "again":
+                    splitter = ThinkSplitter()
+                    drafts.clear()
+                    streamed_model.clear()
+                    if partial:
+                        yield "retract", {"text": partial}
+                        void, partial = partial, ""
                 if mode == "messages":
                     msg, meta = chunk
                     if meta.get("langgraph_node") == "model" and isinstance(msg, AIMessageChunk):
@@ -1579,7 +1689,7 @@ class Session:
                                 if node == "model":
                                     spent.add(m, final or messages)
                                     streamed_model.clear()
-                                    partial = ""
+                                    partial = void = ""
                                 for call in m.tool_calls or []:
                                     tools += 1
                                     # Time spent waiting for the user's approval is not the tool's time.
@@ -1610,9 +1720,16 @@ class Session:
                         if isinstance(final[-1], ToolMessage) and (reached := spent.reason()):
                             break
             yield from self._drain()
+        except Halted:  # stopped while waiting: a limit is told below, a stop by the user is known to them
+            partial = partial or void
+            reached = spent.reason() if spent.late else ""
+            self._log("interrupt")
         except BaseException as exc:
             failed = isinstance(exc, Exception)
             if failed:
+                if void and not partial:  # no later try got further: the half answer is still worth having
+                    partial = void
+                    yield "token", {"text": void}
                 self._log("error", detail={"error": f"{type(exc).__name__}: {exc}"[:2000]})
             else:  # Ctrl+C, or the front end stopped listening
                 self._log("interrupt")
