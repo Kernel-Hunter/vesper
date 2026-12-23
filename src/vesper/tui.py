@@ -337,7 +337,7 @@ class App:
         try:
             console.print(Text(f"  {how}, enter = skip  › ", style=MUTED), end="")
             return pick(input(), options, multiple)
-        except (KeyboardInterrupt, EOFError):
+        except EOFError:
             console.print()
             return ""
         finally:
@@ -477,7 +477,13 @@ class App:
         elif event == "output":
             r.output(data["line"])
         elif event == "approval":
-            data["reply"].put(self.approve(data["action"]))
+            try:
+                answered = self.approve(data["action"])
+            except KeyboardInterrupt:  # Ctrl+C at a question stops the turn, it does not skip the question
+                self.workspace.cancel()
+                data["reply"].put("")
+                raise
+            data["reply"].put(answered)
         elif event == "auto":
             if data["kind"] == "edit":  # the edit did not need a yes; still show what changed
                 r.stop()

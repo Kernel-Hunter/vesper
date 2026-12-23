@@ -656,6 +656,7 @@ class Session:
 
     def _middleware(self) -> list:
         """What happens around every model call inside a turn."""
+        from vesper import fallback
         from vesper import providers as prov
 
         session = self
@@ -668,7 +669,7 @@ class Session:
             if cut:
                 session.workspace.forget_reads()  # trimmed results may need to be read again
                 request = request.override(messages=messages)
-            healed = switched = 0
+            healed = switched = tries = 0
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
@@ -681,7 +682,9 @@ class Session:
                         healed += 1
                         session._llm, session._agent = fixed, None
                         continue
-                    if switched < 40 and session._switch_after(exc):
+                    passing = session._may_pass(exc) and not session.workspace.stopped
+                    # while one failure is waited out, the other models were already found unable to take over
+                    if not (tries and passing) and switched < 40 and session._switch_after(exc):
                         switched += 1
                         # The stand-in may have a smaller window: fit the history to it again.
                         messages, cut = fit_history(request.messages, session._budget())
@@ -689,6 +692,14 @@ class Session:
                             session.workspace.forget_reads()
                             request = request.override(messages=messages)
                         continue
+                    if passing and tries < len(fallback.WAITS):
+                        what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
+                        session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
+                                                          f"({tries + 1} of {len(fallback.WAITS)})."})
+                        request.runtime.stream_writer({})  # shows the notice now, not after the wait
+                        tries += 1
+                        if fallback.wait(tries - 1, lambda: session.workspace.stopped):
+                            continue
                     raise
             example_retry = False
             for _attempt in range(2):
@@ -1194,6 +1205,15 @@ class Session:
             self.store.update_session(self.id, provider=self.provider, model=self.model)
         return True
 
+    def _may_pass(self, exc: BaseException) -> bool:
+        """The same call may work a little later. Not for a model on this computer: its server is down
+        or slow, and waiting does not change that."""
+        from vesper import fallback
+        from vesper import providers as prov
+
+        p = prov.PROVIDERS.get(self.provider)
+        return fallback.passing(exc) and not (p is not None and p.local)
+
     def _switch_after(self, exc: BaseException) -> bool:
         """After a failed model call: move to the next model in the fallback order when the
         error is about credits, quota, rate limits, the key or a missing model."""
@@ -1531,7 +1551,7 @@ class Session:
             steps = self._agent_for_cwd().stream(
                 {"messages": messages},
                 {"recursion_limit": RECURSION_LIMIT},
-                stream_mode=["messages", "updates", "values"],
+                stream_mode=["messages", "updates", "values", "custom"],
             )
             for mode, chunk in steps:
                 yield from self._drain()

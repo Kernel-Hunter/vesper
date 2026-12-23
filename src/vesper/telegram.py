@@ -929,7 +929,7 @@ class Bot:
         if text.startswith("/"):
             cmd, _, arg = text.partition(" ")
             return self.command(chat, cmd.split("@")[0].lower(), arg.strip())
-        if self.typed_answer(chat, text):
+        if msg.get("text") and self.typed_answer(chat, text):  # a file with a caption is no answer
             return
         self.acknowledge(chat_id, msg.get("message_id"))
         try:

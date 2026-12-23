@@ -82,6 +82,31 @@ def offline(exc: BaseException) -> bool:
     return bool(re.search(r"connect|timed? ?out|timeout|network|resolve|getaddrinfo|ssl", f"{type(exc).__name__}: {exc}", re.I))
 
 
+WAITS = (2, 5, 10, 20)  # seconds before each new try after a failure that may pass by itself
+_DROPPED = re.compile(r"connection (error|reset|refused|aborted|closed|broken)|peer closed|incomplete (chunked )?read|disconnected|"
+                      r"timed? ?out|network is (unreachable|down)|getaddrinfo|name resolution|nodename nor servname|unexpected eof", re.I)
+
+
+def passing(exc: BaseException) -> bool:
+    """A failure that often goes away by itself: a dropped connection, or a provider that is down or overloaded."""
+    text = _text(exc)
+    status = _status(exc)
+    if status is not None:
+        return status in (408, 500, 502, 503, 504, 529)
+    return not re.search(r"certificate", text, re.I) and (
+        isinstance(exc, (ConnectionError, TimeoutError)) or bool(_DROPPED.search(text)))
+
+
+def wait(tries: int, stopped: Callable[[], bool]) -> bool:
+    """Waits before try number `tries` + 1; False when the user stopped the turn."""
+    until = time.monotonic() + WAITS[tries]
+    while (left := until - time.monotonic()) > 0:
+        if stopped():
+            return False
+        time.sleep(min(left, 0.1))
+    return not stopped()
+
+
 def classify(exc: BaseException) -> str | None:
     """Why a model call failed, when switching models can help: "credits", "rate", "auth" or "gone".
 

@@ -79,6 +79,40 @@ def test_a_question_in_the_terminal(tmp_path, monkeypatch, capsys, typed, want):
     assert want in str(app.session.history)
 
 
+def test_ctrl_c_at_a_question_stops_the_turn(tmp_path, monkeypatch, capsys):
+    from vesper import providers as prov
+    from vesper import tui
+
+    monkeypatch.setattr(prov, "HOME", tmp_path / "home")
+    monkeypatch.setenv("VESPER_FAKE_LLM", "1")
+
+    def interrupted(*_):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", interrupted)
+    ask = AIMessage(content="", tool_calls=[{"name": "ask_user", "id": "q1", "args": {"question": "Which?"}}])
+    write = AIMessage(content="", tool_calls=[{"name": "write_file", "id": "w1", "args": {"path": "a.txt", "content": "x"}}])
+    monkeypatch.setattr(tui, "make_llm", lambda cfg: ToolFake(disable_streaming=True, messages=iter([ask, write, AIMessage(content="Done.")])))
+    app = tui.App(tmp_path, "yolo", {}, None)
+    app.build()
+    app.run_turn("go", shown="go")
+    app.wait_idle()
+    assert "Stopped." in capsys.readouterr().out and not app._finished and not (tmp_path / "a.txt").exists()
+
+
+def test_a_file_sent_during_a_telegram_question_is_not_its_answer(bot, monkeypatch):  # noqa: F811
+    b, _, _, got, t, aid = _telegram(bot)
+    note = message("x", caption="here is the log", document={"file_id": "f", "file_name": "a.log", "file_size": 3})
+    del note["message"]["text"]
+    monkeypatch.setattr(b, "receive_files", lambda msg: ([], []))
+    b.handle(note)
+    time.sleep(0.1)
+    assert not got and b.approvals
+    b.handle(press(f"qa:{aid}:0"))
+    t.join(5)
+    assert got == ["a"]
+
+
 def test_a_question_in_the_app(server, tmp_path, monkeypatch):  # noqa: F811
     ask = AIMessage(content="", tool_calls=[{"name": "ask_user", "id": "q1", "args": {"question": "Which?", "options": "a\nb"}}])
     engine, _ = _folder_engine(server, tmp_path, monkeypatch, [ask, AIMessage(content="Done.")])

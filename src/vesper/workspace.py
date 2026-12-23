@@ -679,6 +679,8 @@ class Workspace:
                                "multiple": bool(multiple and choices)})
         finally:
             self.waited += time.monotonic() - asked
+        if self.stopped:
+            raise ToolError("The user stopped the turn.")
         answer = (answer or "").strip()
         return f"The user answered: {answer}" if answer else f"The user did not answer. {decide}"
 
