@@ -38,7 +38,8 @@ export function editedFiles(message: Msg, folder: string): EditedFile[] {
   const short = (path: string): string => {
     const clean = path.replaceAll('\\', '/').replace(/^\.\//, '')
     const root = `${folder.replaceAll('\\', '/').replace(/\/$/, '')}/`
-    return folder && clean.startsWith(root) ? clean.slice(root.length) : clean
+    const same = (text: string): string => /^[a-z]:\//i.test(root) ? text.toLowerCase() : text // Windows drives do not tell cases apart
+    return folder && same(clean).startsWith(same(root)) ? clean.slice(root.length) : clean
   }
   const stats = changeStats([message])
   const out = new Map<string, EditedFile>()

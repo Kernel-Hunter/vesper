@@ -1274,9 +1274,10 @@ class Session:
 
     @staticmethod
     def _turns_to_keep(view: list[BaseMessage], room: int) -> int:
-        """How many of the latest turns stay word for word, so that a summary leaves room for new ones."""
+        """How many of the latest turns stay word for word: fewer when they would soon fill the room again,
+        but always the last one, because a summary shortens long messages."""
         starts = [i for i, m in enumerate(view) if isinstance(m, HumanMessage)]
-        return next((n for n in range(min(KEEP_TURNS, len(starts)), 0, -1) if sum(map(_size, view[starts[-n]:])) <= CLEAR_AT * room), 0)
+        return next((n for n in range(KEEP_TURNS, 1, -1) if len(starts) >= n and sum(map(_size, view[starts[-n]:])) <= CLEAR_TO * room), 1)
 
     def compact(self, keep_turns: int = KEEP_TURNS, note: str = "") -> bool:
         """Replace older turns with a summary written by the model. Returns whether it did.
@@ -2146,7 +2147,9 @@ class Session:
         room = self._compact_chars()
         if sum(map(_size, view)) > CLEAR_AT * room and self._clear_old():
             view = self._sent_view()
-        if sum(map(_size, view)) > room and self.compact(self._turns_to_keep(view, room)):
+        # A single long turn stays as it is while the window has room for it: a summary would shorten it.
+        full = self._budget() if sum(isinstance(m, HumanMessage) for m in view) < 2 else room
+        if sum(map(_size, view)) > full and self.compact(self._turns_to_keep(view, room)):
             yield "notice", {"text": "The conversation is long, so older turns were summarized to save context."}
             view = self._sent_view()
         history, cut = fit_history(view, self._budget())

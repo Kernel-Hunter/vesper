@@ -63,8 +63,8 @@ export function Topbar({ environment, onToggleEnvironment }: { environment: bool
           aria-label="Review changes" title={`Review changes: every file this chat edited, line by line (${mac ? '⇧⌘' : 'Ctrl+Shift+'}D)`}>
           <Icon name="code" size={17} />
         </button>
-        {row && <button type="button" className="icon-btn sm top-options" aria-label="Conversation options" aria-haspopup="menu"
-          onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left - 190, y: r.bottom }) }}>•••</button>}
+        {row && <button type="button" className="icon-btn sm top-options" aria-label="Conversation options" aria-haspopup="menu" aria-expanded={!!menu}
+          onClick={e => { if (menu) return setMenu(null); const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left - 190, y: r.bottom }) }}>•••</button>}
         <button type="button" className={`icon-btn sm env-toggle${environment ? ' on' : ''}`} onClick={onToggleEnvironment}
           aria-label={environment ? 'Hide chat details' : 'Show chat details'} aria-expanded={environment} title="Chat details: folder, changes, tasks, context">
           <Icon name="sidebar" size={17} />

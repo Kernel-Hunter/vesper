@@ -198,12 +198,12 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .rail-head:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
 .rail-head > svg { color: var(--text-3); transform: rotate(-90deg); }
 .rail-head > .rail-value { margin-left: auto; }
-.rail-totals { justify-content: space-between; padding-right: 6px; }
+.rail-totals { flex-wrap: wrap; justify-content: space-between; padding-right: 6px; }
 .rail-review { display: flex; align-items: center; gap: 11px; min-height: 28px; border-radius: var(--r-sm); }
 .rail-review svg { color: var(--text-3); }
 .rail-review .rail-lines { font-size: 12.5px; }
 .rail-review:hover .rail-lines { text-decoration: underline; text-underline-offset: 3px; }
-.rail-next { display: flex; gap: 6px; }
+.rail-next { display: flex; flex-wrap: wrap; gap: 6px; }
 .rail-next .btn.sm { height: 27px; padding: 0 10px; border-radius: var(--r-sm); font-weight: 500; font-size: 12px; line-height: 25px; text-decoration: none; white-space: nowrap; }
 .rail-meta { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .rail-row { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 32px; padding: 4px 8px; border-radius: var(--r-sm); text-align: left; font-size: 13px; color: var(--text); text-decoration: none; }

@@ -24,7 +24,7 @@ describe('the files of one answer', () => {
   })
   it('knows Windows paths, and a folder that only starts the same is another one', () => {
     const msg = blankMsg('bot')
-    msg.tools = [edit('1', 'C:\\work\\a.py', 'a', 'b'), edit('2', 'C:\\workshop\\a.py', 'a', 'b')]
+    msg.tools = [edit('1', 'C:\\work\\a.py', 'a', 'b'), edit('2', 'C:\\workshop\\a.py', 'a', 'b'), edit('3', 'c:\\Work\\a.py', 'a', 'b')]
     expect(editedFiles(msg, 'C:\\work').map(f => f.path).sort()).toEqual(['C:/workshop/a.py', 'a.py'])
   })
   it('lists nothing when the answer was undone, and still lists a partly undone one', () => {

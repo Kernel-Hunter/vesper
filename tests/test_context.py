@@ -464,9 +464,39 @@ def test_an_open_chat_follows_a_changed_limit(monkeypatch, tmp_path):
 def test_a_summary_leaves_room_when_the_latest_turns_are_long(monkeypatch, tmp_path):
     _limit(monkeypatch, 20_000)
     session = _summarizing(tmp_path, [])
-    session.history = _chat(12, 40_000)  # one turn alone is about 11,000 tokens
+    session.history = _chat(12, 15_000)  # each of the latest turns is about 8,600 tokens
     list(session.ask('go on'))
     assert session.context()['free'] > 0
+
+
+def test_a_summary_never_shortens_the_latest_message(monkeypatch, tmp_path):
+    for limit, window, size in ((0, 32_000, 56_000), (20_000, 1_047_576, 50_000), (20_000, 1_047_576, 90_000)):
+        _limit(monkeypatch, limit)
+        session = _summarizing(tmp_path, [])
+        session.context_tokens = window
+        spec = 'x' * size + ' THE END OF THE SPEC'
+        session.history = [*_chat(2, 9000), HumanMessage(spec), AIMessage('read it')]
+        list(session.ask('now build it'))
+        assert any(m.content == spec for m in session.history if isinstance(m, HumanMessage)), (limit, size)
+
+
+def test_a_long_first_message_is_kept_while_the_window_has_room(monkeypatch, tmp_path):
+    _limit(monkeypatch, 20_000)
+    session = _summarizing(tmp_path, [])
+    spec = 'x' * 90_000 + ' THE END OF THE SPEC'
+    session.history = [HumanMessage(spec), AIMessage('read it')]
+    list(session.ask('now build it'))
+    assert session.history[0].content == spec
+
+
+def test_a_summary_is_not_made_for_every_message(monkeypatch, tmp_path):
+    _limit(monkeypatch, 20_000)
+    asked = []
+    session = _summarizing(tmp_path, asked)
+    for i in range(12):
+        list(session.ask(f'{i % 10}' * 22_000))
+    summaries = [n for n, m in enumerate(asked) if len(m) == 2 and str(m[1].content).startswith('USER: ')]
+    assert 2 <= len(summaries) <= 6 and all(b - a > 2 for a, b in zip(summaries, summaries[1:])), summaries
 
 
 def test_a_damaged_limit_is_ignored(monkeypatch, tmp_path):
