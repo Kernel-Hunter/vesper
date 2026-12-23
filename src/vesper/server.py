@@ -47,7 +47,7 @@ MAX_CHAT_BYTES = 48 * 1024 * 1024  # a question with pasted images
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_ATTACHMENTS = 20
 STOP_GRACE_S = 1.5  # after Stop, how long the answer may take to finish cleanly before it is cut
-STOP_WAIT_S = 30  # how long a new message waits for a stopped answer's model call to return
+STOP_WAIT_S = 95  # how long a new message waits for a stopped answer's model call to return: a silent one ends after providers.SILENCE_S
 MAX_MODEL_LEN = 200
 MAX_KEY_LEN = 500
 AGENT_MODES = ("ask", "auto-edit", "yolo", "plan")
@@ -898,7 +898,8 @@ class Engine:
         db = self.history_db()
         rows = db.list_sessions(limit, query=query) if db is not None else []
         with self._sessions_lock:
-            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked()}
+            # A stopped answer whose model call has not returned yet is over for the user: the next message waits for it.
+            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked() and not entry.get("stopping")}
         copies = str(gitnet.worktrees_home())
         return [{**row, "working": row["id"] in working,
                  # A separate copy belongs to the project it was made from.

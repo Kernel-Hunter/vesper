@@ -54,7 +54,8 @@ code, kbd, pre { font-family: var(--mono); }
 input[type=range] { accent-color: var(--accent); width: 100%; }
 
 /* toasts */
-.toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 80; pointer-events: none; }
+/* Above the message box, which has the send and stop buttons. */
+.toasts { position: fixed; right: 18px; bottom: 128px; display: flex; flex-direction: column; gap: 8px; z-index: 80; pointer-events: none; }
 .toast {
   display: flex; align-items: flex-start; gap: 9px; max-width: 400px;
   background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);

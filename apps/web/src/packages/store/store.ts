@@ -89,10 +89,17 @@ export interface Attachment {
 
 export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'appearance'
 
+/** The first line of a request as a title, never cut in the middle of a word. */
+export function shortTitle(text: string): string {
+  const line = text.trim().replace(/\s+/g, ' ')
+  return line.length <= 60 ? line : `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`
+}
+
 export interface Toast {
   id: number
   text: string
   leaving?: boolean
+  about?: string
   kind: 'info' | 'error'
 }
 
@@ -176,9 +183,10 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 // ---------------- toasts ----------------
 let toastId = 0
-export function toast(text: string, kind: Toast['kind'] = 'info'): void {
+/** `about`: a new message about the same thing takes the place of the one before. */
+export function toast(text: string, kind: Toast['kind'] = 'info', about = ''): void {
   const id = ++toastId
-  set(s => ({ toasts: [...s.toasts.filter(t => t.text !== text), { id, text, kind }].slice(-4) }))
+  set(s => ({ toasts: [...s.toasts.filter(t => t.text !== text && !(about && t.about === about)), { id, text, kind, about }].slice(-4) }))
   const stay = kind === 'error' ? 7000 : 3200
   setTimeout(() => set(s => ({ toasts: s.toasts.map(t => t.id === id ? { ...t, leaving: true } : t) })), stay - 200)
   setTimeout(() => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), stay)
@@ -487,7 +495,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   if (!chatId || !state.chats.some(c => c.id === chatId)) {
     chatId = uid()
     draftAliases.set(attachmentKey, chatId)
-    const chat: Chat = { id: chatId, title: (question || attached[0]!.name).slice(0, 60), updated: Date.now(), messages: [],
+    const chat: Chat = { id: chatId, title: shortTitle(question || attached[0]!.name), updated: Date.now(), messages: [],
       cwd: state.server?.settings.workspace || state.server?.home || '' }
     set(st => ({ chats: [chat, ...st.chats], currentId: chatId }))
   }
@@ -635,7 +643,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, cwd: e.data.path } : c) }))
           break
         case 'notice':
-          toast(e.data.text)
+          toast(e.data.text, 'info', e.data.about)
           break
         case 'model': // automatic switching moved this chat to another model
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, liveModel: { provider: e.data.provider, model: e.data.model, why: e.data.why } } : c) }))

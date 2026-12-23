@@ -11,6 +11,15 @@ import { onCodeCopy, renderMarkdown } from './markdown'
 import { tokenCount as count } from '../ui-layout/context'
 const seconds = (s: number): string => (s < 60 ? `${s < 10 ? s.toFixed(1) : Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`)
 
+/** How long nothing new came, once that is long enough to wonder. */
+function Waited() {
+  const [from] = useState(() => Date.now())
+  const [now, setNow] = useState(from)
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const s = Math.round((now - from) / 1000)
+  return s < 8 ? null : <span className="waited">{seconds(s).replace(/\.0s$/, 's')}</span>
+}
+
 /** The model's thinking. Open while it is being written and in transcript view, one line otherwise. */
 function ThoughtBlock({ thought, live, expanded }: { thought: Thought; live: boolean; expanded: boolean }) {
   const [open, setOpen] = useState<boolean | null>(null)
@@ -204,6 +213,7 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
               {msg.draft ? `Preparing ${TOOL_VERBS[msg.draft.name] ?? msg.draft.name} (${count(msg.draft.chars)} characters)`
                 : msg.tools.length ? 'Thinking' : 'Working on it'}
             </span>
+            <Waited key={`${parts.length} ${msg.draft?.name ?? ''}`} />
           </div>
         )}
         {msg.error && (

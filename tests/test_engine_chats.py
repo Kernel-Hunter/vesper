@@ -331,6 +331,32 @@ def test_quitting_the_app_stops_running_answers_and_waits_briefly(engine, monkey
     engine.shutdown(timeout=0.5)  # nothing running: returns at once
 
 
+def test_a_stopped_chat_is_not_shown_as_working_while_its_model_call_returns(engine, monkeypatch):
+    import concurrent.futures
+    import threading
+
+    calling, release = threading.Event(), threading.Event()
+
+    class Slow(Recorder):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            calling.set()
+            release.wait(10)
+            return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+    slow = Slow(messages=iter([AIMessage("late"), AIMessage("after")]), seen=[], disable_streaming=True)
+    monkeypatch.setattr(engine, "llm", lambda: slow)
+
+    def working():
+        return [row["working"] for row in engine.saved_sessions()]
+    with concurrent.futures.ThreadPoolExecutor() as pool:
+        run = pool.submit(lambda: list(engine.stream_answer("one", "w1", [])))
+        assert calling.wait(5) and working() == [True]
+        assert engine.stop_chat("w1") and working() == [False]
+        again = pool.submit(lambda: list(engine.stream_answer("two", "w1", [])))  # waits, then answers
+        release.set()
+        run.result(timeout=5)
+        assert any(kind == "token" for kind, _ in again.result(timeout=5))
+
+
 def test_undo_and_rewind_wait_for_a_stopped_answer_instead_of_failing(engine, monkeypatch):
     import concurrent.futures
     import threading

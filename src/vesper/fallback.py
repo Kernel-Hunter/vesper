@@ -84,6 +84,17 @@ def offline(exc: BaseException) -> bool:
     return bool(re.search(r"connect|timed? ?out|timeout|network|resolve|getaddrinfo|ssl", f"{type(exc).__name__}: {exc}", re.I))
 
 
+def silent(exc: BaseException) -> bool:
+    """The model took the request and then sent nothing for as long as `providers.get_llm` allows.
+    Another model may well answer; a connection that could not be made is another matter."""
+    seen: list[str] = []
+    e: BaseException | None = exc
+    while e is not None and len(seen) < 6:
+        seen.append(type(e).__name__)
+        e = e.__cause__ or e.__context__
+    return any("ReadTimeout" in n for n in seen) or ("APITimeoutError" in seen and not any(n in ("ConnectTimeout", "PoolTimeout") for n in seen))
+
+
 WAITS = (2, 5, 10, 20)  # seconds before each new try after a failure that may pass by itself
 _DROPPED = re.compile(r"connection (error|reset|refused|aborted|closed|broken)|peer closed|incomplete (chunked )?read|disconnected|"
                       r"timed? ?out|network is (unreachable|down)|getaddrinfo|name resolution|nodename nor servname|unexpected eof", re.I)
@@ -183,7 +194,7 @@ def classify(exc: BaseException) -> str | None:
 
 REASONS = {
     "credits": "ran out of credits or quota", "rate": "hit a rate limit", "auth": "refused the API key",
-    "gone": "is not available any more", "broken": "failed",
+    "gone": "is not available any more", "broken": "failed", "silent": "did not answer",
 }
 
 
@@ -371,7 +382,7 @@ class Switcher:
 
     def mark(self, provider: str, model: str, reason: str, resets: float | None = None) -> None:
         """`resets`: the seconds the provider says its limit lasts."""
-        wait = RATE_COOLDOWN_S if reason in ("rate", "broken") else CREDIT_COOLDOWN_S
+        wait = RATE_COOLDOWN_S if reason in ("rate", "broken", "silent") else CREDIT_COOLDOWN_S
         self.resets.pop((provider, model), None)
         if resets and reason in ("rate", "credits"):
             self.resets[(provider, model)] = time.time() + resets

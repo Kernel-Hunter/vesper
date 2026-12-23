@@ -716,7 +716,7 @@ class Session:
                             request = request.override(messages=messages)
                         continue
                     if passing and tries < len(fallback.WAITS):
-                        what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
+                        what = "The model did not answer" if fallback.silent(exc) else "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
                         session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
                                                           f"({tries + 1} of {len(fallback.WAITS)})."})
                         tell(request, "notice")  # shown now, not after the wait
@@ -1336,6 +1336,8 @@ class Session:
                 and not re.search(r"timed? ?out|timeout", f"{type(exc).__name__}: {exc}", re.I)):
             # A local model whose server is down or crashed: a hosted model is not affected.
             reason = "broken"
+        if reason is None and fallback.silent(exc) and not (p is not None and p.local):
+            reason = "silent"
         if (reason is None and self.switcher is not None and self.switcher.failed and self._stand_in_hops < 3
                 and not fallback.too_long(exc) and not fallback.offline(exc)):
             # Already on a stand-in model: another failure (a model that cannot chat, a refused
@@ -1359,18 +1361,20 @@ class Session:
                         {"provider": self.provider, "model": self.model}, key_index=idx):
                     self._log("switch", detail={"from": f"{before} key {old + 1}", "to": f"key {idx + 1}", "reason": reason})
                     self._event("notice", {"text": f"{before} {why} on key {old + 1}, so Vesper moved to key {idx + 1} "
-                                                   "with the same model and kept going."})
+                                                   "with the same model and kept going.", "about": "model"})
                     return True
         self.switcher.mark(self.provider, self.model, reason, fallback.resets_in(exc))
         while (nxt := self.switcher.next_after(self.provider, self.model)) is not None:
             if self._use_model(nxt):
                 self._log("switch", detail={"from": before, "to": f"{nxt['provider']}/{nxt['model']}", "reason": reason})
-                self._event("notice", {"text": f"{before} {why}, so Vesper switched to {nxt['label']} {nxt['model']} and kept going."})
+                self._event("notice", {"text": f"{before} {why}, so Vesper switched to {nxt['label']} {nxt['model']} and kept going.", "about": "model"})
                 self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
                 return True
             self.switcher.mark(nxt["provider"], nxt["model"], "auth")
         if reason in ("rate", "credits") and self._await_reset(exc, show):
             return True
+        if reason == "silent":
+            return False  # nobody can take over: the same model is asked again
         self._event("notice", {"text": f"{before} {why}, and no other model in the fallback list "
                                        "can take over right now. Add a key or wait for the limits to reset."})
         return False

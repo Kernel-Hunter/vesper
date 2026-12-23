@@ -242,7 +242,7 @@ export type StreamEvent =
   | { event: 'commit'; data: { sha: string; message: string; files: string[]; skipped: string[]; error: string } }
   | { event: 'usage'; data: Usage }
   | { event: 'cwd'; data: { path: string } }
-  | { event: 'notice'; data: { text: string } }
+  | { event: 'notice'; data: { text: string; about?: string } }
   /** The model starts its step again after a failure: this text, already streamed, is void. */
   | { event: 'retract'; data: { text: string } }
   | { event: 'approval'; data: ApprovalRequest }
