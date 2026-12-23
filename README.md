@@ -418,12 +418,11 @@ main model writes the summary and the chat keeps its first words as the title.
 Automatic switching is on by default since 0.48.0. When a model runs out of credits or
 quota, hits a rate limit, refuses its key or has been retired, Vesper moves to the next
 model and repeats the same step, so the task goes on without an error. It does not help
-with a dropped connection, a bad request or a prompt that is too long; those stop the turn
-with the error. Turn switching off with `/fallback off` in the terminal, or Settings,
+with a bad request or a prompt that is too long; those stop the turn with the error. Turn switching off with `/fallback off` in the terminal, or Settings,
 Models, "Switch models automatically" in the app. With it off, a rate limit stops the turn.
 
-A lost connection or a provider that is down is another matter: Vesper tries the same model
-again after 2, 5, 10 and 20 seconds, and says so.
+After a lost connection, or when the provider is down, Vesper tries the same model again
+after 2, 5, 10 and 20 seconds, and says so.
 
 The order is built from the keys you have. Your own model comes first, then the strongest
 paid model each of your other keys can use, then free models ranked from strongest to
