@@ -5,9 +5,9 @@ import time
 import pytest
 from langchain_core.messages import AIMessage
 
-from tests.test_acp import Editor, agent_with, call
-from tests.test_telegram import CHAT, ToolFake, bot, cfg_home, message, press, wait  # noqa: F401
-from tests.test_workspace import _folder_engine
+from test_acp import Editor, agent_with, call
+from test_telegram import CHAT, ToolFake, bot, cfg_home, message, press, wait  # noqa: F401
+from test_workspace import _folder_engine
 from vesper import workspace as wsmod
 from vesper.workspace import Workspace
 

@@ -2,8 +2,8 @@
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 
-from tests.test_review import ToolFake, call
-from tests.test_telegram import bot, cfg_home, finish_turn, message  # noqa: F401
+from test_review import ToolFake, call
+from test_telegram import bot, cfg_home, finish_turn, message  # noqa: F401
 from vesper import subagents
 from vesper.coder import Session
 from vesper.workspace import Workspace

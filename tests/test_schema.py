@@ -121,7 +121,7 @@ def test_wrong_use(tmp_path, monkeypatch, capsys):
 
 
 def test_a_dropped_try_is_not_printed(tmp_path, monkeypatch, capsys):
-    from tests.test_fallback import Drops
+    from test_fallback import Drops
     from vesper import fallback
 
     monkeypatch.setattr(fallback, "WAITS", (0.01,))
