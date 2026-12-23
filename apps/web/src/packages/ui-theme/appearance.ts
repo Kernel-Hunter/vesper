@@ -289,4 +289,7 @@ export function applyAppearance(a: Appearance): void {
   html.classList.toggle('is-desktop', /Electron\//.test(ua))
   html.classList.toggle('is-mac', /Macintosh|Mac OS X/.test(ua))
   html.classList.toggle('is-win', /Windows/.test(ua))
+  // The desktop window draws glass and buttons around the page: a light theme on a dark system needs light ones.
+  const desktop = (globalThis as { vesperDesktop?: { setScheme?: (scheme: 'system' | 'light' | 'dark') => void } }).vesperDesktop
+  desktop?.setScheme?.(a.theme === 'system' ? 'system' : getComputedStyle(html).colorScheme.includes('light') ? 'light' : 'dark')
 }

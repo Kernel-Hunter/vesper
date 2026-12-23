@@ -1689,10 +1689,13 @@ class Session:
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
 
-        def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False) -> None:
+        def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])
             if partial.strip():  # an answer cut off while it was being written
-                turn.append(AIMessage(content=partial + ("\n\n[cut off by an error]" if failed else "\n\n[stopped]")))
+                why = "\n\n[cut off by an error]" if failed else "" if partial == reached else "\n\n[stopped]"
+                turn.append(AIMessage(content=partial + why))  # a reached limit says itself that it stopped
+            elif ended and not failed and self.workspace.stopped and turn and isinstance(turn[-1], HumanMessage):
+                turn.append(AIMessage(content="[stopped]"))  # before its first word: the question is not left hanging
             self.history = [HumanMessage(without_images(m.content), id=m.id, additional_kwargs=m.additional_kwargs)
                             if isinstance(m, HumanMessage) else m
                             for m in repair_history(before + turn)]
@@ -1826,7 +1829,7 @@ class Session:
                 steps.close()
             # Keep what happened even if the turn was stopped or failed half way.
             unused = self._end_steering()
-            keep(final or messages, partial or reached, failed)
+            keep(final or messages, partial or reached, failed, ended=True)
         if reached:
             self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
             self._log("interrupt", detail={"reason": reached})

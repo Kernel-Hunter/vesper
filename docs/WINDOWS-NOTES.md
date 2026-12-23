@@ -27,6 +27,11 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       in the message box changes the model.
 - [ ] Stop while a message waits above the message box: the message goes back into the box. The chat is free
       at once, and closing Vesper then asks nothing.
+- [ ] Stop also ends the model's work, not only the display: with a local model (LM Studio, Ollama) the
+      processor goes quiet within a second. A message stopped before the first word shows "Stopped.", also
+      after a restart.
+- [ ] * Windows in dark mode, a light theme in Vesper, and the other way round: the minimize, maximize and
+      close buttons stay readable. Back on the System theme they follow Windows again.
 - [ ] A hosted model that sends nothing for 90 seconds: Vesper says so and goes on with the next model.
 - [ ] `vesper --model google/gemini-3.8-flash "hi"` with a saved switching order uses that model.
 - [ ] A limit with a reset time and no other model: the answer waits, says until when, and goes on by
