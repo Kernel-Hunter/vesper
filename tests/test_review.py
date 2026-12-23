@@ -280,6 +280,40 @@ def test_an_answer_whose_files_were_left_alone_is_not_called_undone(tmp_path):
     assert s.undo() == [] and "Left alone" in s.undo_note and s.undone() == {"vesper-turn-100": False}
 
 
+def test_a_file_left_alone_that_goes_back_later_counts_as_undone(tmp_path):
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    s, path = chat(tmp_path, b"a\n", b"b\n")
+    s.history = [HumanMessage("do it", id="vesper-turn-100"), ToolMessage("Edited", tool_call_id="1", name="edit_file")]
+    turn(s, path, 150, b"c\n", command=True)  # in a check round
+    path.write_bytes(b"mine\n")
+    assert s.undo() == [] and s.undone() == {}
+    assert s.undo() == [str(path)] and path.read_bytes() == b"a\n" and s.undone() == {"vesper-turn-100": True}
+    s.history[1].status = "error"  # an edit that failed changed nothing
+    s.store._db.execute("DELETE FROM events")
+    turn(s, path, 200, b"d\n")
+    s.undo()
+    assert s.undone() == {}
+
+
+def test_a_reverted_block_leaves_an_earlier_change_of_line_endings(tmp_path):
+    crlf = OLD.replace(b"\n", b"\r\n")
+    s, path = chat(tmp_path, crlf, OLD)
+    turn(s, path, 200, edited(OLD, l3="x", l20="y"))
+    s.revert_block(str(path), block_with(s, "+x"))
+    s.undo()
+    assert path.read_bytes() == OLD
+    s.undo()
+    assert path.read_bytes() == crlf
+
+
+def test_a_change_that_touches_the_block_is_named(tmp_path):
+    s, path = chat(tmp_path, OLD, edited(OLD, l10="X\nT"))
+    turn(s, path, 200, edited(OLD, l10="line 10\nX", l25="z"))
+    s.revert_block(str(path), block_with(s, "+X"))
+    assert path.read_bytes() == edited(OLD, l25="z") and "Undoing a later message" in s.undo_note
+
+
 def test_a_rewound_messages_files_do_not_mark_the_message_before(tmp_path):
     from langchain_core.messages import HumanMessage
 

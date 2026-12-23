@@ -934,7 +934,7 @@ class Engine:
         with self._sessions_lock:
             running = any(e["session"].id == row["id"] and e["lock"].locked() for e in self._sessions.values())
         done, held = db.undone_turns(row["id"])
-        turns = mark_undone(transcript(messages), {f"vesper-turn-{t}": t not in held for t in done})
+        turns = mark_undone(transcript(messages), {f"vesper-turn-{t}": t not in {h[0] for h in held} for t in done})
         return {**row, "turns": turns, "context_report": report, "last_usage": db.last_usage(row["id"]),
                 "cut_off": not running and bool(messages) and db.cut_off(row["id"])}
 

@@ -48,7 +48,7 @@ from langchain_core.messages import (
 
 from vesper.attachments import human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
-from vesper.store import Store, new_id
+from vesper.store import Store, new_id, note_undo
 from vesper.workspace import Workspace, as_lines
 from vesper.providers import hide_keys
 
@@ -288,10 +288,10 @@ def _block_span(old: str, new: str, block: str) -> tuple[int, int] | None:
     return None
 
 
-def _turn_back(old: str, new: str, span: tuple[int, int]) -> tuple[str, bool]:
+def _turn_back(old: str, new: str, span: tuple[int, int], exact: bool = False) -> tuple[str, bool]:
     """`new` with its changes to the lines `span` of `old` taken back. (the text, whether a change goes beyond the span)
 
-    Such a change stays as it is.
+    Such a change stays as it is. `exact`: once no line differs, line endings go back to those of `old` too.
     """
     import difflib
 
@@ -307,13 +307,16 @@ def _turn_back(old: str, new: str, span: tuple[int, int]) -> tuple[str, bool]:
         return bare + end if end and bare != line else line
 
     out: list[str] = []
-    beyond = last = False
+    beyond = last = found = False
     for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old.splitlines(), new.splitlines()).get_opcodes():
         last = tag != "equal" and span[0] <= i1 and i2 <= span[1]
-        beyond |= tag != "equal" and not last and i1 < span[1] and i2 > span[0]
+        found |= last
+        beyond |= tag != "equal" and not last and i1 <= span[1] and i2 >= span[0]
         out += [fit(line) for line in a[i1:i2]] if last else b[j1:j2]
-    if [text(line) for line in out] == [text(line) for line in a]:
-        return old, beyond  # nothing else differs: the same bytes, line endings too
+    if not found:
+        return new, beyond
+    if exact and [text(line) for line in out] == [text(line) for line in a]:
+        return old, beyond
     if last and a and out and text(out[-1]) == text(a[-1]):
         out[-1] = fit(a[-1])  # with or without a newline at the end, as before
     for i, line in enumerate(out[:-1]):
@@ -653,7 +656,7 @@ class Session:
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
         self._by_command: dict[tuple[int, str], tuple[str, int]] = {}  # copies kept for a command: what it left, old mode
-        self._gone: tuple[set, set] = set(), set()  # messages: nothing left to undo, a file left alone (`_log_undo`)
+        self._gone: tuple[set, set] = set(), set()  # what `store.note_undo` collects, for a chat that is not saved
         self._held: set[str] = set()                # files the last undo left as they are
         self._undone: list[str] = []                # files put back by undo, to tell the model next turn
         self.extra_mcp: list[dict] = []             # MCP servers a client handed over ({"name", "spec"}), see acp.py
@@ -1476,7 +1479,7 @@ class Session:
             span = None
         if span is None:
             raise ValueError(f"{target.name} changed since this was shown. Look at it again.")
-        after = _turn_back(old, new, span)[0].encode("utf-8")
+        after = _turn_back(old, new, span, exact=True)[0].encode("utf-8")
         if after == (before or b""):
             self.revert_file(path)  # that was the last block
             return
@@ -1534,25 +1537,28 @@ class Session:
             number = str(m.id or "").removeprefix(TURN_ID_PREFIX)
             if isinstance(m, HumanMessage) and str(m.id or "").startswith(TURN_ID_PREFIX) and number.isdigit():
                 edits[int(number)] = False
-            elif edits and isinstance(m, ToolMessage) and (m.name in ("edit_file", "write_file") or (
+            elif edits and isinstance(m, ToolMessage) and m.status != "error" and (m.name in ("edit_file", "write_file") or (
                     m.name == "run_command" and "[changed: " in text_of(m.content).partition("\n")[0])):
                 edits[max(edits)] = True
         starts = sorted(edits)
 
-        def owners(turns) -> set[int]:  # a message without edits is not the one: the right one was rewound
-            return {o for t in turns if (i := bisect.bisect_right(starts, t)) and edits[o := starts[i - 1]]}
+        def owner(turn: int) -> int:  # 0 for a message without edits: the one that made them was rewound
+            i = bisect.bisect_right(starts, turn)
+            return starts[i - 1] if i and edits[starts[i - 1]] else 0
 
-        done = owners(r[0] for r in rows) - owners(r[0] for r in self._checkpoint_rows())
-        held = owners(r[0] for r in rows if r[1] in self._held)
-        self._gone[0].update(done)
-        self._gone[1].update(held)
-        self._log("undo", detail={"paths": paths, "turns": sorted(done), "held": sorted(held), **detail})
+        done = {owner(r[0]) for r in rows} - {owner(r[0]) for r in self._checkpoint_rows()} - {0}
+        held = {(owner(r[0]), r[1]) for r in rows if r[1] in self._held}
+        detail = {"paths": paths, "turns": sorted(done), "held": sorted(held),
+                  "since": min((owner(r[0]) or r[0] for r in rows), default=0), **detail}
+        note_undo(self._gone, detail)
+        self._log("undo", detail=detail)
 
     def undone(self) -> dict[str, bool]:
         """The user's messages with nothing left to undo: whether all their file changes were put back."""
         done, held = self.store.undone_turns(self.id) if self.store is not None and self._saved else self._gone
         known = {str(m.id) for m in self.history if isinstance(m, HumanMessage)}
-        return {turn: t not in held for t in sorted(done) if (turn := f"{TURN_ID_PREFIX}{t}") in known}
+        partly = {t for t, _ in held}
+        return {turn: t not in partly for t in sorted(done) if (turn := f"{TURN_ID_PREFIX}{t}") in known}
 
     def _on_cwd(self, path) -> None:
         self._pending.append(("cwd", {"path": str(path)}))
