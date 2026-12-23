@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from pathlib import Path
 
 TRIES = 2  # times the model may correct an answer that does not match
@@ -65,11 +65,11 @@ def load(given: str) -> dict:
         raise SchemaError("The schema is too long.")
     if not isinstance(schema, dict):
         raise SchemaError("The schema must be a JSON object.")
-    _known(schema, schema, 0)
+    _known(schema, schema, 0, set())
     return schema
 
 
-def _known(node, root: dict, depth: int) -> None:
+def _known(node, root: dict, depth: int, followed: set[str]) -> None:
     if isinstance(node, bool):
         return
     if not isinstance(node, dict):
@@ -86,8 +86,12 @@ def _known(node, root: dict, depth: int) -> None:
         if name not in (*TYPES, "number", "integer"):
             raise SchemaError(f"Unknown type in the schema: {name}")
     if "$ref" in node:
-        if not isinstance(_follow(node["$ref"], root), (dict, bool)):
+        target = _follow(node["$ref"], root)
+        if not isinstance(target, (dict, bool)):
             raise SchemaError(f"The schema refers to {node['$ref']}, which is no schema.")
+        if node["$ref"] not in followed:  # it can lead to a place that nothing else checks
+            followed.add(node["$ref"])
+            _known(target, root, depth + 1, followed)
     try:
         re.compile(node.get("pattern", ""))
     except (re.error, TypeError):
@@ -96,7 +100,7 @@ def _known(node, root: dict, depth: int) -> None:
              *node.get("anyOf", []), *node.get("oneOf", []), *node.get("allOf", []),
              *(node[k] for k in ("items", "additionalProperties", "not") if k in node)]
     for part in inner:
-        _known(part, root, depth + 1)
+        _known(part, root, depth + 1, followed)
 
 
 def _follow(ref, root: dict):
@@ -196,10 +200,7 @@ def problems(value, schema, root: dict | None = None, at: str = "", depth: int =
 
 
 def _multiple(value, step) -> bool:
-    try:
-        return Decimal(str(value)) % Decimal(str(step)) == 0
-    except InvalidOperation:  # far more digits than anyone means
-        return False
+    return Fraction(str(value)) % Fraction(str(step)) == 0  # as written: 0.3 is a multiple of 0.1
 
 
 def _strict(text: str):

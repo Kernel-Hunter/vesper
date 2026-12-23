@@ -36,7 +36,7 @@ def test_true_is_not_one_and_oneof_wants_exactly_one():
 @pytest.mark.parametrize("bad", ['{"patternProperties": {}}', '{"type": "text"}', '{"$ref": "https://x.y/z"}', '{"$ref": "#/$defs/no"}', '{"pattern": "("}', "[1]", "{", "/no/such/file.json",
                                  '{"properties": [1]}', '{"anyOf": 5}', '{"anyOf": []}', '{"required": 5}', '{"required": "ab"}', '{"enum": 5}', '{"minLength": "3"}',
                                  '{"multipleOf": 0}', '{"maximum": 10, "exclusiveMaximum": true}', '{"$ref": "#/title", "title": "x"}', '{"items": 5}', '{"type": []}',
-                                 '{"minimum": 1e400}', '{"properties": {"a": 1}}', "[" * 100_000])
+                                 '{"$ref": "#/default", "default": {"required": 5}}', '{"minimum": 1e400}', '{"properties": {"a": 1}}', "[" * 100_000])
 def test_a_schema_that_cannot_be_checked_is_refused(bad):
     with pytest.raises(schema.SchemaError):
         schema.load(bad)
@@ -58,6 +58,7 @@ def test_odd_numbers():
     assert schema.read("1e400", {"type": "number"})[1] and schema.read("[" * 100_000, {})[1]
     assert not schema.read("9" * 400, {"type": "integer"})[1] and schema.read("9" * 400, {"multipleOf": 0.7})
     assert not schema.problems(100000000.3, {"multipleOf": 0.1}) and not schema.problems(4, {"multipleOf": 2})
+    assert not schema.problems(10**30, {"multipleOf": 1}) and not schema.problems(1e30, {"multipleOf": 5}) and schema.problems(10**30 + 1, {"multipleOf": 2})
 
 
 def test_no_json_and_nan():
