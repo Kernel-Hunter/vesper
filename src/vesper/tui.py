@@ -784,11 +784,11 @@ class App:
             note(f"Could not put the files back: {exc}", ERR)
             return
         if not paths:
-            note("Nothing to undo: Vesper has not changed a file in this conversation.")
+            note(self.session.undo_note or "Nothing to undo: Vesper has not changed a file in this conversation.")
             return
         for path in paths:
             console.print(Text.assemble(("  ↩ ", ACCENT_2), (self.workspace.rel(Path(path)), "")))
-        note(f"{len(paths)} file{'s' if len(paths) != 1 else ''} put back. Commands Vesper ran are not undone.")
+        note(f"{len(paths)} file{'s' if len(paths) != 1 else ''} put back.")
         if self.session.undo_note:
             note(self.session.undo_note)
 
@@ -829,6 +829,8 @@ class App:
             console.print(Text.assemble(("  ↩ ", ACCENT_2), (self.workspace.rel(Path(path)), "")))
         if files and not out["files_known"]:
             note("Only the conversation went back: that message is older than file tracking.", WARN)
+        if files and out.get("note"):
+            note(out["note"], WARN)
         note("Went back. Your message is in the prompt: edit it and press Enter, or clear it.")
         self._prefill = out["text"]
 
@@ -1014,6 +1016,8 @@ class App:
         for path in paths:
             console.print(Text.assemble(("  ↩ ", ACCENT_2), (self.workspace.rel(Path(path)), "")))
         note("Files are back. Vesper will be told before your next message.")
+        if self.session.undo_note:
+            note(self.session.undo_note)
 
     def export(self, arg: str) -> None:
         """/export [md|html] [path]: write this conversation to a file (default: here, Markdown)."""

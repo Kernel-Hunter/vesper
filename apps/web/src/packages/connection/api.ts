@@ -441,7 +441,7 @@ export const api = {
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/stop`, { method: 'POST' })).json()) as { stopped: boolean }).stopped,
   /** Forgets one of the user's messages and everything after it; `files` also puts back files changed since. */
   rewindChat: async (chatId: string, sessionId: string | undefined, fromEnd: number, text: string, files: boolean, turn?: string):
-    Promise<{ text: string; restored: string[]; files_known: boolean }> =>
+    Promise<{ text: string; restored: string[]; files_known: boolean; note?: string }> =>
     (await request(`/api/chats/${encodeURIComponent(chatId)}/rewind`, {
       method: 'POST', json: { session_id: sessionId, from_end: fromEnd, text, files, turn },
     })).json(),
@@ -450,8 +450,8 @@ export const api = {
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/changes${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)).json()) as { files: ChangedFile[] }).files,
   checkpoints: async (chatId: string, sessionId?: string): Promise<Checkpoint[]> =>
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)).json()) as { checkpoints: Checkpoint[] }).checkpoints,
-  restoreCheckpoint: async (chatId: string, turn: string, sessionId?: string): Promise<string[]> =>
-    ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints/restore`, { method: 'POST', json: { turn, session_id: sessionId } })).json()) as { restored: string[] }).restored,
+  restoreCheckpoint: async (chatId: string, turn: string, sessionId?: string): Promise<{ restored: string[]; note?: string }> =>
+    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints/restore`, { method: 'POST', json: { turn, session_id: sessionId } })).json()) as { restored: string[]; note?: string },
   revertFile: async (chatId: string, path: string, sessionId?: string): Promise<void> => {
     await request(`/api/chats/${encodeURIComponent(chatId)}/changes/revert`, { method: 'POST', json: { path, session_id: sessionId } })
   },

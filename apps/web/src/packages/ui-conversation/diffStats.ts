@@ -16,6 +16,12 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
   return { add, del }
 }
 
+/** Whether a step changed files that undo can put back: an edit, or a command that says so in its last line. */
+export function changedFiles(step: ToolStep): boolean {
+  if (step.name === 'run_command') return /^\[changed: .+\]$/m.test(step.output ?? '')
+  return (step.name === 'edit_file' || step.name === 'write_file') && !!step.ok
+}
+
 /** The change an edit asked for, when no diff came with it (a conversation loaded from history). */
 export function argsDiff(step: ToolStep): string {
   const lines = (value: unknown, sign: string): string[] => (typeof value === 'string' && value ? value.replace(/\r?\n$/, '').split('\n').map(l => sign + l) : [])

@@ -4,6 +4,7 @@ import {
   type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
 } from '../connection/api'
 import { APPEARANCE_KEY, applyAppearance, loadAppearance, saveAppearance, type Appearance } from '../ui-theme/appearance'
+import { changedFiles } from '../ui-conversation/diffStats'
 import { blankMsg, MAX_TOOL_OUTPUT, turnsToMessages, uid } from './history'
 
 /** One tool call the agent made, drawn inline at text offset `at`. */
@@ -946,10 +947,9 @@ export async function undoChanges(): Promise<void> {
   if (!chat || state.streamingIds.includes(chat.id)) return
   try {
     const { paths, note } = await api.undo(chat.id, chat.sessionId)
-    if (!paths.length) { toast('Nothing to undo in this chat.'); return }
+    if (!paths.length) { toast(note || 'Nothing to undo in this chat.'); return }
     window.dispatchEvent(new Event('vesper:git-changed')) // the panel shows the files as they are now
-    const changed = (m: Msg): boolean => m.tools.some(t => (t.name === 'edit_file' || t.name === 'write_file') && t.ok)
-    const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && changed(m))
+    const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && m.tools.some(changedFiles))
     if (target) patchMessage(chat.id, target.id, () => ({ undone: true }))
     toast(`${paths.length} file${paths.length === 1 ? '' : 's'} put back: ${paths.map(folderName).slice(0, 4).join(', ')}${paths.length > 4 ? ', …' : ''}${note ? `. ${note}` : ''}`)
   } catch (e) {
@@ -971,7 +971,7 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
   const msg = chat.messages[at]
   if (at < 0 || !msg || msg.role !== 'user') return false
   const fromEnd = chat.messages.slice(at + 1).filter(m => m.role === 'user').length
-  let result: { text: string; restored: string[]; files_known: boolean }
+  let result: { text: string; restored: string[]; files_known: boolean; note?: string }
   try {
     result = await api.rewindChat(chatId, chat.sessionId, fromEnd, msg.text, opts.files, msg.turnId)
   } catch (e) {
@@ -987,7 +987,8 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
     : c)) }))
   const n = result.restored.length
   if (n) window.dispatchEvent(new Event('vesper:git-changed'))
-  if (n) toast(`${n} file${n === 1 ? '' : 's'} put back: ${result.restored.map(folderName).slice(0, 4).join(', ')}${n > 4 ? ', …' : ''}`)
+  if (n) toast(`${n} file${n === 1 ? '' : 's'} put back: ${result.restored.map(folderName).slice(0, 4).join(', ')}${n > 4 ? ', …' : ''}${result.note ? `. ${result.note}` : ''}`)
+  else if (opts.files && result.note) toast(result.note)
   else if (opts.files && !result.files_known) toast('Only the conversation went back: this message is older than file tracking.')
   else if (opts.files) toast('Went back. No files had changed since that message.')
   if (state.currentId !== chatId) selectChat(chatId)

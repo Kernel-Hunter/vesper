@@ -7,6 +7,7 @@ import { TOOL_VERBS, ToolGroup, ToolRow } from './ToolRow'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { LogoMark } from '../ui-primitives/Logo'
+import { changedFiles } from './diffStats'
 import { onCodeCopy, renderMarkdown } from './markdown'
 import { tokenCount as count } from '../ui-layout/context'
 const seconds = (s: number): string => (s < 60 ? `${s < 10 ? s.toFixed(1) : Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`)
@@ -143,7 +144,7 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
   const transcript = useStore(s => s.transcript)
   const planning = useStore(s => s.server?.settings.agent_mode === 'plan')
   const busy = useStore(s => s.streamingIds.includes(chatId))
-  const edited = !msg.undone && msg.tools.some(t => (t.name === 'edit_file' || t.name === 'write_file') && t.ok)
+  const edited = !msg.undone && msg.tools.some(changedFiles)
   // Text, thinking and tool calls in the order they happened.
   const parts = useMemo(() => {
     type Part = { kind: 'text'; html: string; key: string } | { kind: 'tool'; index: number; key: string }

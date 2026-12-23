@@ -763,7 +763,7 @@ class Engine:
         entry, session = self._idle_session(chat_id, session_id)
         try:
             paths = session.undo()
-            return paths, session.undo_note if paths else ""
+            return paths, session.undo_note
         except OSError as exc:
             raise HTTPException(500, f"Could not put the files back: {exc}") from exc
         finally:
@@ -860,10 +860,10 @@ class Engine:
             entry = self._folder_session(chat_id, [], session_id)
         return entry["session"].checkpoints()
 
-    def restore_chat_checkpoint(self, chat_id: str, turn: str, session_id: str | None = None) -> list[str]:
+    def restore_chat_checkpoint(self, chat_id: str, turn: str, session_id: str | None = None) -> tuple[list[str], str]:
         entry, session = self._idle_session(chat_id, session_id)
         try:
-            return session.restore_checkpoint(turn)
+            return session.restore_checkpoint(turn), session.undo_note
         except ValueError as exc:
             raise HTTPException(400, str(exc)) from exc
         except OSError as exc:
@@ -1186,8 +1186,8 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, "Bad chat or session id.")
         if not isinstance(turn, str) or not turn:
             raise HTTPException(400, "Send the turn to go back to.")
-        paths = await run_in_threadpool(engine.restore_chat_checkpoint, chat_id, turn, session_id)
-        return {"restored": paths}
+        paths, note = await run_in_threadpool(engine.restore_chat_checkpoint, chat_id, turn, session_id)
+        return {"restored": paths, "note": note}
 
     @app.post("/api/chats/{chat_id}/compact", dependencies=[Depends(auth)])
     async def compact(request: Request, chat_id: str):

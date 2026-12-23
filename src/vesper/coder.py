@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import logging
 import math
 import re
@@ -589,6 +590,7 @@ class Session:
         self._helper_tool = None                    # the subagent tool (subagents.py), made once
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
+        self._by_command: dict[tuple[int, str], tuple[str, int]] = {}  # copies kept for a command: what it left, old mode
         self._undone: list[str] = []                # files put back by undo, to tell the model next turn
         self.extra_mcp: list[dict] = []             # MCP servers a client handed over ({"name", "spec"}), see acp.py
         self._told_trimmed = False                  # the "shortened copy" notice is shown once per session
@@ -610,6 +612,7 @@ class Session:
         self.emit = None                            # front ends that can show events at once set this
         workspace.on_cwd = self._on_cwd
         workspace.on_change = self._on_change
+        workspace.on_command = self._on_command
         workspace.on_tasks = lambda items: self._pending.append(("tasks", {"items": [dict(t) for t in items]}))
         if store is not None and session_id:
             row = store.get_session(session_id)
@@ -633,6 +636,7 @@ class Session:
         self.id = new_id()
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._copies, self._undone, self.workspace.tasks = [], [], []
+        self._by_command = {}
 
     def _mcp_servers(self) -> list:
         """Start this folder's MCP servers (once per process) and give their tools to the agent.
@@ -1110,7 +1114,8 @@ class Session:
         the turn changed nothing."""
         from vesper import gitnet
 
-        files = sorted({p for turn, p, _ in self._copies if turn >= turn_start})
+        by_command = self._command_files()  # a test run's leftovers are not part of the work
+        files = sorted({p for turn, p, _ in self._copies if turn >= turn_start and (turn, p) not in by_command})
         inside = [f for f in files if Path(f).resolve().is_relative_to(repo)]
         if not inside:
             return None
@@ -1139,50 +1144,104 @@ class Session:
         self._edited = True
         if self._review_due is False:
             self._review_due = True
-        if any(turn == self._turn_id and p == str(path) for turn, p, _ in self._copies):
+        key = (self._turn_id, str(path))
+        if any((turn, p) == key for turn, p, _ in self._copies):
+            if self._by_command.pop(key, None) is not None and self.store is not None and self._saved:
+                self.store.unmark_command(self.id, *key)  # edited after a command changed it: the agent's own work now
             return
+        self._keep(path, before)
+
+    def _keep(self, path: Path, before: bytes | None) -> bool:
         if before is not None and len(before) > MAX_CHECKPOINT_BYTES:
-            return
+            return False
         self._copies.append((self._turn_id, str(path), before))
         if self.store is not None and self._saved:
             try:
                 self.store.add_checkpoint(self.id, self._turn_id, path, before)
             except Exception:  # noqa: BLE001 - a missing undo copy must not stop the edit
                 pass
+        return True
+
+    def _on_command(self, changes: list | None) -> None:
+        """A command changed these files (shellwatch.Change). They count for undo, not as edits: no checks, no commit."""
+        if changes is None:
+            self._pending.append(("notice", {"text": "That command changed too many files to keep copies: undo does not cover it."}))
+            return
+        for c in changes:
+            key = (self._turn_id, str(c.path))
+            if not any((turn, p) == key for turn, p, _ in self._copies):
+                if not self._keep(c.path, c.before):
+                    continue
+                self._by_command[key] = (c.after, c.mode)
+            elif key in self._by_command:
+                self._by_command[key] = (c.after, self._by_command[key][1])
+            else:
+                continue  # the agent edited it earlier in this turn, and that copy is older
+            if self.store is not None and self._saved:
+                try:
+                    self.store.mark_command(self.id, *key, *self._by_command[key])
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _command_files(self) -> dict[tuple[int, str], tuple[str, int]]:
+        if self.store is not None and self._saved:
+            return self.store.command_files(self.id)
+        return dict(self._by_command)
+
+    def _put_back(self, rows: list[tuple[int, str, bytes | None]]) -> tuple[list[str], str]:
+        """Writes the oldest copy of every file in `rows`. (paths, what was left alone and why)"""
+        from vesper import shellwatch
+
+        by_command, first, last = self._command_files(), {}, {}
+        for turn, path, before in sorted(rows, key=lambda r: r[0]):
+            first.setdefault(path, (turn, before))
+            last[path] = turn
+        paths, kept = [], []
+        for path, (turn, before) in first.items():
+            target = Path(path)
+            after = by_command.get((last[path], path))
+            if after is not None and shellwatch.digest(target) != after[0]:
+                kept.append(target.name)  # somebody worked on it after the command: do not lose that
+                continue
+            if before is None:
+                target.unlink(missing_ok=True)
+            else:
+                gone = not target.exists()
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(before)
+                mode = by_command.get((turn, path), ("", 0))[1]
+                if gone and mode and os.name != "nt":
+                    target.chmod(mode)
+            paths.append(path)
+        return paths, (f"Left alone, because it changed again after the command: {', '.join(kept)}." if kept else "")
 
     def undo(self) -> list[str]:
         """Put files back to how they were before the latest turn that changed any.
 
-        Returns the paths restored (empty when there is nothing to undo). Commands the agent
-        ran are not undone. The model is told about it with the next message.
+        Returns the paths restored (empty when there is nothing to undo). Files that commands changed
+        in a git repository are part of it (`shellwatch`); what else a command did stays done. The model
+        is told about it with the next message.
         """
         rows = self._copies
         if self.store is not None and self._saved:
             rows = self.store.checkpoints(self.id)
+        self.undo_note = ""
         if not rows:
             return []
         turn = max(r[0] for r in rows)
-        paths = []
-        for _, path, before in [r for r in rows if r[0] == turn]:
-            target = Path(path)
-            if before is None:
-                target.unlink(missing_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(before)
-            paths.append(path)
+        paths, self.undo_note = self._put_back([r for r in rows if r[0] == turn])
         self._copies = [r for r in self._copies if r[0] != turn]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints(self.id, turn)
         self.workspace.forget_reads()
         self._undone += paths
-        self.undo_note = ""
         made = [c for c in self._commits if c["turn"] <= turn]  # the commit of the turn just undone
         if made and any(p in paths for p in made[-1]["files"]):
             from vesper import gitnet
 
             last = made[-1]
-            self.undo_note = gitnet.undo_commit(Path(last["repo"]), last["sha"], last["files"])
+            said = gitnet.undo_commit(Path(last["repo"]), last["sha"], last["files"])
+            self.undo_note = f"{said} {self.undo_note}".strip()
             self._commits.remove(last)
         self._log("undo", detail={"paths": paths, "commit": self.undo_note})
         return paths
@@ -1475,7 +1534,7 @@ class Session:
         from that message on are put back as they were (as far as undo copies go back).
         `turn` (the message's id, "vesper-turn-N") names it exactly; the position is the fallback for
         messages saved before ids were kept.
-        Returns {"text": the message, "restored": [paths], "files_known": bool}.
+        Returns {"text": the message, "restored": [paths], "files_known": bool, "note": files left alone}.
         """
         starts = self.user_turns()
         if turn:
@@ -1494,13 +1553,14 @@ class Session:
         restored: list[str] = []
         turn_id = str(msg.id or "")
         files_known = turn_id.startswith(TURN_ID_PREFIX)
+        self.undo_note = ""
         if files and files_known:
             restored = self._restore_since(int(turn_id.removeprefix(TURN_ID_PREFIX)))
         self.history = self.history[:i]
         self._undone = []
         self._save()
         self._log("rewind", detail={"text": text[:200], "restored": restored})
-        return {"text": text, "restored": restored, "files_known": files_known}
+        return {"text": text, "restored": restored, "files_known": files_known, "note": self.undo_note}
 
     def _checkpoint_rows(self) -> list[tuple[int, str, bytes | None]]:
         if self.store is not None and self._saved:
@@ -1509,21 +1569,12 @@ class Session:
 
     def _restore_since(self, turn: int) -> list[str]:
         """Put every file changed from user turn `turn` on back as it was before it. Returns the paths."""
-        first: dict[str, bytes | None] = {}
-        for _, path, before in sorted((r for r in self._checkpoint_rows() if r[0] >= turn), key=lambda r: r[0]):
-            first.setdefault(path, before)  # the oldest copy is how the file was before that message
-        for path, before in first.items():
-            target = Path(path)
-            if before is None:
-                target.unlink(missing_ok=True)
-            else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(before)
+        paths, self.undo_note = self._put_back([r for r in self._checkpoint_rows() if r[0] >= turn])
         self._copies = [r for r in self._copies if r[0] < turn]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_since(self.id, turn)
         self.workspace.forget_reads()
-        return list(first)
+        return paths
 
     def checkpoints(self) -> list[dict]:
         """The turns that changed files, newest first: the checkpoint timeline.

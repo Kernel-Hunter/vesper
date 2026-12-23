@@ -204,6 +204,7 @@ class Workspace:
     on_output: Callable[[str], None] | None = None      # a line of output from a running command
     on_rule: Callable[[str, str], None] | None = None   # the user saved a rule: (config key, rule)
     on_change: Callable[[Path, bytes | None], None] | None = None  # a file is about to change (its old bytes)
+    on_command: Callable[[list | None], None] | None = None  # files a command changed (shellwatch); None: too many to keep
     on_tasks: Callable[[list], None] | None = None      # the agent updated its task list
     always: set[str] = field(default_factory=set)       # "edit", or exact commands, allowed for this session
     sandbox: bool | None = None  # auto-edit runs unlisted commands in a sandbox; None: config "sandbox" (on)
@@ -223,6 +224,7 @@ class Workspace:
     confined: bool = False  # `--read-only`: reads files below the root and does nothing else
     parent: "Workspace | None" = field(default=None, repr=False)  # a helper's: stopping the parent stops it
     hooks: object = field(default=None, repr=False)  # hooks.Runner: the user's commands around each step
+    _unwatched: set = field(default_factory=set, repr=False)  # folders where looking at the repository takes too long
     _turn: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def __post_init__(self) -> None:
@@ -843,18 +845,55 @@ class Workspace:
                            strict=bool(DANGEROUS_COMMAND.search(command)), sandboxable=bool(sandbox))
         if background:
             return self._start_job(command, boxed)
-        code, text = self._run(command, timeout, boxed)
+        before, files = self._look(command), ""
+        try:
+            code, text = self._run(command, timeout, boxed)
+        finally:
+            if before is not None:  # also after Stop: half of the work is still a change
+                files = self._report_changes(before)
         if self.stopped:
-            raise ToolError(f"The user stopped this command.\n{_middle(text)}".rstrip())
+            raise ToolError(f"The user stopped this command.\n{_middle(text)}".rstrip() + files)
         if code is None:
-            return f"Error: the command did not finish within {timeout} s and was stopped.\n{_middle(text)}".rstrip()
+            return f"Error: the command did not finish within {timeout} s and was stopped.\n{_middle(text)}".rstrip() + files
         hint = ""
         if boxed:
             from vesper import sandbox as sb
 
             hint = sb.note(code, text)
         text = _middle(text).strip()
-        return (f"exit code {code}\n{text}" if text else f"exit code {code} (no output)") + hint
+        return (f"exit code {code}\n{text}" if text else f"exit code {code} (no output)") + hint + files
+
+    def _look(self, command: str):
+        """The state of the repository before `command`, for undo. None when it only reads or nobody asks."""
+        if self.on_command is None or self.root in self._unwatched or permissions.is_safe(command):
+            return None
+        from vesper import shellwatch
+
+        started = time.monotonic()
+        try:
+            state = shellwatch.look(self.root)
+        except Exception:  # noqa: BLE001 - undo must never stop a command
+            return None
+        if time.monotonic() - started > shellwatch.SLOW_S:
+            self._unwatched.add(self.root)
+        return state
+
+    def _report_changes(self, before) -> str:
+        """Hands what the command changed to `on_command`. Returns a last line for the output that names it."""
+        from vesper import shellwatch
+
+        try:
+            changes = shellwatch.changed(before)
+            if not changes:
+                return ""
+            self.on_command(changes)
+        except shellwatch.TooMuch:
+            self.on_command(None)
+            return ""
+        except Exception:  # noqa: BLE001
+            return ""
+        names = [c.path.relative_to(before.repo).as_posix() for c in changes]
+        return f"\n[changed: {', '.join(names[:8])}{f' and {len(names) - 8} more' if len(names) > 8 else ''}]"
 
     def _run(self, command: str, timeout: int, boxed: bool = False) -> tuple[int | None, str]:
         """Runs `command` in a shell. Returns (exit code, output); the code is None after a timeout.

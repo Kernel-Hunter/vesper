@@ -7,6 +7,16 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.55.0
+
+- [ ] * In a git repository, ask Vesper to run `del README.md`, then to run a formatter or a script that rewrites
+      a few files. Each result ends with `[changed: ...]`, the answer gets the undo button, and undo brings the
+      files back byte for byte: compare with `git status` and `git diff`, with `core.autocrlf` true and false.
+- [ ] The same with a name that has a space or é, in a deep folder, and with a path over 200 characters.
+- [ ] Undo while an editor or a server holds one of the files open: the message names the problem, and nothing
+      is half restored.
+- [ ] No console window flashes before or after a command in the desktop app, and commands do not feel slower.
+
 ## 0.54.0
 
 - [ ] * `@` in the message box of the app and in the terminal: a list of files of the project appears while you

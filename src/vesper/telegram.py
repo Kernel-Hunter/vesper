@@ -1273,9 +1273,9 @@ class Bot:
                 self.send(chat.id, "Vesper is working. /stop first, then /undo.")
                 return
             paths = chat.session.undo()
-            note = f"\n{esc(chat.session.undo_note)}" if paths and chat.session.undo_note else ""
+            note = f"\n{esc(chat.session.undo_note)}" if chat.session.undo_note else ""
             self.send(chat.id, ("↩️ Put back:\n" + "\n".join(f"<code>{esc(p)}</code>" for p in paths) + note)
-                      if paths else "Nothing to undo.")
+                      if paths else (note.strip() or "Nothing to undo."))
         elif cmd == "/status":
             from vesper.ui import model_label
 
