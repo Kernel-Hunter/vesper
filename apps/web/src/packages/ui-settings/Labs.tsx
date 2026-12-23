@@ -95,7 +95,6 @@ export function LabsModal() {
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [open])
-  if (!open) return null
   return (
     <div className="scrim" onPointerDown={e => { if (e.target === e.currentTarget) closeLabs() }}>
       <div className="settings" role="dialog" aria-modal="true" aria-label="Labs" ref={ref}>

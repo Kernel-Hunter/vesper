@@ -23,17 +23,19 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import math
 import re
 import sys
 import threading
 from dataclasses import dataclass
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import after_model, before_model, wrap_model_call
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
@@ -46,7 +48,7 @@ from langchain_core.messages import (
 from vesper.attachments import human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id
-from vesper.workspace import Workspace
+from vesper.workspace import Workspace, as_lines
 from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
@@ -111,6 +113,24 @@ def reasoning_of(msg: BaseMessage) -> str:
 
 class Halted(Exception):
     """The turn was stopped while it waited to try a failed model call again."""
+
+
+class CutOnStop(BaseCallbackHandler):
+    """Ends a model call at its next piece once the turn is stopped. Without it the model writes on to the
+    end of its answer unseen: it costs tokens, and the chat stays locked until then."""
+
+    raise_error = True
+
+    def __init__(self, workspace: Workspace) -> None:
+        self.workspace = workspace
+
+    def on_llm_new_token(self, token, **kwargs) -> None:
+        if self.workspace.stopped:
+            raise Halted
+
+
+# LangChain warns about every callback that raises. Here that is the point, and the line would land in the terminal.
+logging.getLogger("langchain_core.callbacks.manager").addFilter(lambda record: "CutOnStop" not in record.getMessage())
 
 
 class ThinkSplitter:
@@ -190,7 +210,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
                 turns.append({"role": "assistant", "parts": []})
             turns[-1]["parts"].append({"type": "tool", "id": m.id or "", "name": "run_check",
                                        "args": {"command": check.get("command", "")},
-                                       "output": check.get("output", ""), "ok": False})
+                                       "output": check.get("output", ""), "ok": check.get("code") == 0})
             continue
         if isinstance(m, HumanMessage) and m.additional_kwargs.get(IMAGES_KEY):
             continue  # images a tool produced: the tool step already shows them
@@ -223,15 +243,19 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
             if answer:
                 parts.append({"type": "text", "text": answer})
             for call in m.tool_calls or []:
+                args = call.get("args", {})
+                if call["name"] == "update_tasks":  # the app draws the list from this, one task per line
+                    args = {**args, "tasks": as_lines(args.get("tasks") or "")}
                 part = {"type": "tool", "id": call.get("id") or "", "name": call["name"],
-                        "args": call.get("args", {}), "output": None, "ok": None}
+                        "args": args, "output": None, "ok": None}
                 tools[part["id"]] = part
                 parts.append(part)
         elif isinstance(m, ToolMessage):
             part = tools.get(m.tool_call_id or "")
             if part is not None:
                 out = text_of(m.content)
-                part["output"], part["ok"] = out, m.status != "error" and not out.startswith("Error:")
+                part["output"] = out
+                part["ok"] = m.status != "error" and not out.startswith("Error:") and out != INTERRUPTED
     return turns
 
 
@@ -549,6 +573,8 @@ class Session:
         self._saved = False                     # a row exists in the store
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._llm = llm
+        self.max_wait_s = 6 * 3600.0                # how long one turn may wait for limits to reset
+        self._waited_s, self._resets_waited = 0.0, 0
         self.limits: Limits | None = None           # for runs nobody watches (`--max-turns` and friends)
         self.small_llm = None                       # cheaper model for summaries and titles (None: use the main one)
         self.switcher = None                        # fallback.Switcher when automatic switching is on
@@ -696,6 +722,8 @@ class Session:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
+                    if session.workspace.stopped:
+                        raise Halted from exc  # nobody waits for this answer: ask no other model
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1
@@ -704,7 +732,7 @@ class Session:
                         continue
                     passing = session._may_pass(exc) and not session.workspace.stopped
                     # while one failure is waited out, the other models were already found unable to take over
-                    if not (tries and passing) and switched < 40 and session._switch_after(exc):
+                    if not (tries and passing) and switched < 40 and session._switch_after(exc, lambda: tell(request, "notice")):
                         switched += 1
                         tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
@@ -714,7 +742,7 @@ class Session:
                             request = request.override(messages=messages)
                         continue
                     if passing and tries < len(fallback.WAITS):
-                        what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
+                        what = "The model did not answer" if fallback.silent(exc) else "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
                         session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
                                                           f"({tries + 1} of {len(fallback.WAITS)})."})
                         tell(request, "notice")  # shown now, not after the wait
@@ -886,11 +914,12 @@ class Session:
         if not ANNOUNCED.search(tail) or tail.endswith("?"):
             return None
         self._nudged = True
-        self._event("notice", {"text": "The model said what it would do but stopped; Vesper asked it to go on."})
         self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        call_id, said = f"check-{self._turn_id}", "The model said what it would do and stopped. Vesper asked it to go on."
+        self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Follow-through"}})
+        self._event("tool_end", {"id": call_id, "name": "run_check", "output": said, "ok": True, "ms": 0})
         note = HumanMessage(FOLLOW_THROUGH_HINT, id=f"vesper-check-{self._turn_id}",
-                            additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 1,
-                                                           "output": "Stopped before doing the announced step."}})
+                            additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 0, "output": said}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_goal(self, messages: list[BaseMessage]) -> dict | None:
@@ -1283,7 +1312,45 @@ class Session:
         p = prov.PROVIDERS.get(self.provider)
         return fallback.passing(exc) and not (p is not None and p.local)
 
-    def _switch_after(self, exc: BaseException) -> bool:
+    def _await_reset(self, exc: BaseException, show: Callable[[], None]) -> bool:
+        """No model can take over: wait until the first limit ends, when a provider said when that is.
+        False when nobody said, or when it takes longer than this run may wait."""
+        from vesper import fallback
+
+        if fallback.classify(exc) not in ("rate", "credits"):
+            return False  # another model's limit says nothing about this error
+        if self.switcher is not None and self.switcher.switching:
+            entry, seconds = self.switcher.first_reset() or (None, None)
+        else:
+            entry, seconds = {"provider": self.provider, "model": self.model}, fallback.resets_in(exc)
+        if seconds is None:
+            return False
+        self._resets_waited += 1
+        seconds += min(60.0, 2.0 ** self._resets_waited)  # a little later, and later again when that was too early
+        left = self.max_wait_s - self._waited_s
+        if self.limits is not None and self.limits.seconds and self.spent is not None:
+            left = min(left, self.limits.seconds - (time.monotonic() - self.spent.began))
+        name = f"{entry['provider']}/{entry['model']}"
+        if seconds > left:
+            self._event("notice", {"text": f"The limit of {name} ends in {fallback.in_words(seconds)}, which is longer than this run may wait."})
+            return False
+        at = time.localtime(time.time() + seconds)
+        self._event("notice", {"text": f"{name} is at its limit. Vesper goes on by itself in {fallback.in_words(seconds)}, "
+                                       f"at {time.strftime('%H:%M', at)}. Stop the turn if you do not want to wait."})
+        self._log("limit_wait", detail={"model": name, "seconds": round(seconds)})
+        show()
+        self._waited_s += seconds
+        if not fallback.pause(seconds, lambda: self.workspace.stopped):
+            raise Halted from exc
+        if self.switcher is not None:
+            self.switcher.forgive(entry["provider"], entry["model"])
+        if (entry["provider"], entry["model"]) != (self.provider, self.model):
+            if not self._use_model(entry):
+                return False
+            self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
+        return True
+
+    def _switch_after(self, exc: BaseException, show: Callable[[], None] = lambda: None) -> bool:
         """After a failed model call: move to the next model in the fallback order when the
         error is about credits, quota, rate limits, the key or a missing model."""
         from vesper import fallback
@@ -1296,6 +1363,8 @@ class Session:
                 and not re.search(r"timed? ?out|timeout", f"{type(exc).__name__}: {exc}", re.I)):
             # A local model whose server is down or crashed: a hosted model is not affected.
             reason = "broken"
+        if reason is None and fallback.silent(exc) and not (p is not None and p.local):
+            reason = "silent"
         if (reason is None and self.switcher is not None and self.switcher.failed and self._stand_in_hops < 3
                 and not fallback.too_long(exc) and not fallback.offline(exc)):
             # Already on a stand-in model: another failure (a model that cannot chat, a refused
@@ -1304,7 +1373,7 @@ class Session:
             self._stand_in_hops += 1
             reason = "broken"
         if self.switcher is None or reason is None or not self.switcher.switching:
-            return False
+            return self._await_reset(exc, show)
         before = f"{self.provider}/{self.model}"
         why = fallback.REASONS[reason]
         # Several keys for this provider: the next key with the same model comes first.
@@ -1319,16 +1388,20 @@ class Session:
                         {"provider": self.provider, "model": self.model}, key_index=idx):
                     self._log("switch", detail={"from": f"{before} key {old + 1}", "to": f"key {idx + 1}", "reason": reason})
                     self._event("notice", {"text": f"{before} {why} on key {old + 1}, so Vesper moved to key {idx + 1} "
-                                                   "with the same model and kept going."})
+                                                   "with the same model and kept going.", "about": "model"})
                     return True
-        self.switcher.mark(self.provider, self.model, reason)
+        self.switcher.mark(self.provider, self.model, reason, fallback.resets_in(exc))
         while (nxt := self.switcher.next_after(self.provider, self.model)) is not None:
             if self._use_model(nxt):
                 self._log("switch", detail={"from": before, "to": f"{nxt['provider']}/{nxt['model']}", "reason": reason})
-                self._event("notice", {"text": f"{before} {why}, so Vesper switched to {nxt['label']} {nxt['model']} and kept going."})
+                self._event("notice", {"text": f"{before} {why}, so Vesper switched to {nxt['label']} {nxt['model']} and kept going.", "about": "model"})
                 self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
                 return True
             self.switcher.mark(nxt["provider"], nxt["model"], "auth")
+        if reason in ("rate", "credits") and self._await_reset(exc, show):
+            return True
+        if reason == "silent":
+            return False  # nobody can take over: the same model is asked again
         self._event("notice", {"text": f"{before} {why}, and no other model in the fallback list "
                                        "can take over right now. Add a key or wait for the limits to reset."})
         return False
@@ -1361,8 +1434,18 @@ class Session:
         """Ask the small model for a short title of a new conversation. Returns it ("" when none)."""
         if self.small_llm is None or self.store is None or not self._saved:
             return ""
+        from vesper import providers as prov
+
+        asked = [SystemMessage(TITLE_PROMPT), HumanMessage(first_text[:2000])]
         try:
-            reply = self.small_llm.invoke([SystemMessage(TITLE_PROMPT), HumanMessage(first_text[:2000])])
+            try:
+                reply = self.small_llm.invoke(asked)
+            except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
+                fixed = prov.adapt(self.small_llm, exc)
+                if fixed is None:
+                    raise
+                self.small_llm = fixed
+                reply = fixed.invoke(asked)
         except Exception as exc:  # noqa: BLE001 - the first words of the message stay the title
             self._log("error", detail={"error": f"title: {type(exc).__name__}: {exc}"[:2000]})
             return ""
@@ -1607,10 +1690,13 @@ class Session:
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
 
-        def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False) -> None:
+        def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])
             if partial.strip():  # an answer cut off while it was being written
-                turn.append(AIMessage(content=partial + ("\n\n[cut off by an error]" if failed else "\n\n[stopped]")))
+                why = "\n\n[cut off by an error]" if failed else "" if partial == reached else "\n\n[stopped]"
+                turn.append(AIMessage(content=partial + why))  # a reached limit says itself that it stopped
+            elif ended and not failed and self.workspace.stopped and turn and isinstance(turn[-1], HumanMessage):
+                turn.append(AIMessage(content="[stopped]"))  # before its first word: the question is not left hanging
             self.history = [HumanMessage(without_images(m.content), id=m.id, additional_kwargs=m.additional_kwargs)
                             if isinstance(m, HumanMessage) else m
                             for m in repair_history(before + turn)]
@@ -1629,13 +1715,15 @@ class Session:
         tools = 0
         splitter = ThinkSplitter()
         drafts: dict[int, dict] = {}  # tool calls the model is still writing, by position
+        if not more:
+            self._waited_s, self._resets_waited = 0.0, 0
         spent = self.spent = Spent(self.limits, self, self.spent if more else None)
         reached = ""
         steps = None
         try:
             steps = self._agent_for_cwd().stream(
                 {"messages": messages},
-                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1)},
+                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1), "callbacks": [CutOnStop(self.workspace)]},
                 stream_mode=["messages", "updates", "values", "custom"],
             )
             for mode, chunk in steps:
@@ -1742,7 +1830,7 @@ class Session:
                 steps.close()
             # Keep what happened even if the turn was stopped or failed half way.
             unused = self._end_steering()
-            keep(final or messages, partial or reached, failed)
+            keep(final or messages, partial or reached, failed, ended=True)
         if reached:
             self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
             self._log("interrupt", detail={"reason": reached})
@@ -1756,7 +1844,7 @@ class Session:
         yield "usage", usage
         if unused:  # sent too late for this turn: the front end sends them as new messages
             yield "unsteered", {"texts": unused}
-        if new_chat and (title := self.name_with_small_model(shown or text)):
+        if new_chat and not self.workspace.stopped and (title := self.name_with_small_model(shown or text)):
             yield "title", {"title": title}
         yield "done", {}
 

@@ -33,7 +33,7 @@ export function turnsToMessages(turns: Turn[]): Msg[] {
     const msg = blankMsg('bot')
     for (const part of turn.parts) {
       const n = msg.tools.length + msg.thoughts.length
-      if (part.type === 'text') msg.text += (msg.text ? '\n\n' : '') + part.text
+      if (part.type === 'text') msg.text += (msg.text ? '\n\n' : '') + part.text.replace(/(^|\n)\[(stopped|cut off by an error)\]$/, (_, start: string, why: string) => `${start}_${why === 'stopped' ? 'Stopped' : 'Cut off by an error'}._`)
       else if (part.type === 'reasoning') msg.thoughts.push({ at: msg.text.length, n, text: part.text })
       else if (part.name === 'update_tasks' && part.ok !== false) msg.tasks = parseTasks(part.args?.tasks)
       else {

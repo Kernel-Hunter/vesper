@@ -190,6 +190,12 @@ ipcMain.handle('vesper:update-install', async () => {
   return { ok: true }
 })
 
+// The window's own parts (the sidebar's glass, the title bar buttons, dialogs) follow the theme picked in Vesper.
+ipcMain.on('vesper:scheme', (event, scheme: unknown) => {
+  if (!sameOrigin(event.senderFrame?.url ?? '') || (scheme !== 'system' && scheme !== 'light' && scheme !== 'dark')) return
+  if (nativeTheme.themeSource !== scheme) nativeTheme.themeSource = scheme
+})
+
 ipcMain.handle('vesper:pick-files', async (event) => {
   if (!sameOrigin(event.senderFrame?.url ?? '')) return []
   const owner = BrowserWindow.fromWebContents(event.sender)

@@ -26,6 +26,13 @@ def test_the_answer_goes_back_to_the_agent(tmp_path):
                      "options": ["SQLite: one file", "Postgres"], "multiple": False}]
 
 
+@pytest.mark.parametrize("options", ["SQLite | Postgres", '["SQLite", "Postgres"]', '[{"label": "SQLite"}, {"label": "Postgres"}]', "SQLite\nPostgres"])
+def test_options_in_the_shapes_models_write_them(tmp_path, options):
+    ws, seen = asking(tmp_path, "SQLite")
+    ws.ask_user("Which?", options)
+    assert seen[0]["options"] == ["SQLite", "Postgres"]
+
+
 def test_a_question_works_in_plan_mode_and_waiting_is_not_the_tools_time(tmp_path):
     ws, _ = asking(tmp_path, "", mode="plan")
     ws.ask = lambda action: time.sleep(0.05) or "yes"

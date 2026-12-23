@@ -262,7 +262,7 @@ export function applyAppearance(a: Appearance): void {
         const css = getComputedStyle(html)
         const surfaces = ['--bg', '--bg-side', '--layer-1', '--layer-2'].map(n => css.getPropertyValue(n).trim())
         for (const [name, color] of Object.entries(light
-          ? { '--ok': '#15803d', '--warn': '#b45309', '--err': '#b91c1c' }
+          ? { '--ok': '#14733a', '--warn': '#a34a08', '--err': '#b91c1c' }
           : { '--ok': '#4ade80', '--warn': '#fbbf24', '--err': '#f87171' })) set(name, accessibleAccent(color, surfaces))
       }
     }
@@ -289,4 +289,7 @@ export function applyAppearance(a: Appearance): void {
   html.classList.toggle('is-desktop', /Electron\//.test(ua))
   html.classList.toggle('is-mac', /Macintosh|Mac OS X/.test(ua))
   html.classList.toggle('is-win', /Windows/.test(ua))
+  // The desktop window draws glass and buttons around the page: a light theme on a dark system needs light ones.
+  const desktop = (globalThis as { vesperDesktop?: { setScheme?: (scheme: 'system' | 'light' | 'dark') => void } }).vesperDesktop
+  desktop?.setScheme?.(a.theme === 'system' ? 'system' : getComputedStyle(html).colorScheme.includes('light') ? 'light' : 'dark')
 }

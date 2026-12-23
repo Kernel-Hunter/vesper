@@ -1,0 +1,39 @@
+/* One movement for everything that opens: the sidebar's slide. Panels come from the edge they live on,
+   menus from the button that opened them, and what folds makes room as it opens. Closing is the same way
+   back, a little faster. Someone who asked their system for less motion gets none (primitives.css). */
+.presence { display: contents; }
+.presence.fold { display: grid; grid-template-rows: 1fr; animation: fold-in .24s var(--ease); }
+.presence.fold > .fold-in { min-height: 0; min-width: 0; animation: fold-clip .24s; }
+.presence.fold.leaving { grid-template-rows: 0fr; opacity: 0; animation: fold-out .22s var(--ease); }
+.presence.fold.leaving > .fold-in { overflow: hidden; }
+.presence.still, .presence.still > .fold-in { animation: none; }
+@keyframes fold-in { from { grid-template-rows: 0fr; opacity: 0; } to { grid-template-rows: 1fr; opacity: 1; } }
+@keyframes fold-out { from { grid-template-rows: 1fr; opacity: 1; } to { grid-template-rows: 0fr; opacity: 0; } }
+@keyframes fold-clip { from, to { overflow: hidden; } } /* only while it moves, or focus rings would be cut */
+
+.app { overflow: clip; }
+.presence > .environment { animation: details-in var(--t-slow) var(--ease); }
+.presence.leaving > .environment { margin-right: -304px; opacity: 0; animation: details-out .24s var(--ease); }
+@keyframes details-in { from { margin-right: -304px; opacity: 0; } }
+@keyframes details-out { from { margin-right: 0; opacity: 1; } }
+
+.presence > .review-backdrop, .presence > .scrim { animation: fade var(--t-mid) var(--ease); }
+.presence > .review-backdrop > .review { animation: slide-left var(--t-slow) var(--ease); }
+.presence > .scrim > .settings { animation: slide-up var(--t-slow) var(--ease); }
+.presence.leaving > .review-backdrop, .presence.leaving > .scrim { opacity: 0; animation: leave .22s var(--ease); }
+.presence.leaving > .review-backdrop > .review { transform: translateX(48px); animation: leave .22s var(--ease); }
+.presence.leaving > .scrim > .settings { transform: translateY(18px); animation: leave .22s var(--ease); }
+.set-page { animation: slide-page var(--t-mid) var(--ease); }
+
+.presence > .picker, .presence > .slash-menu, .presence > .add-menu { transform-origin: 20% 100%; animation: grow .2s var(--ease); }
+.presence.leaving > .picker, .presence.leaving > .slash-menu, .presence.leaving > .add-menu { opacity: 0; transform: translateY(8px) scale(.98); animation: leave .2s var(--ease); }
+.session-menu { transform-origin: 80% 0; animation: drop .18s var(--ease); }
+.toast.leaving { opacity: 0; transform: translateX(24px); transition: opacity .2s var(--ease), transform .2s var(--ease); }
+.toast { animation: slide-left var(--t-mid) var(--ease); }
+
+@keyframes slide-left { from { opacity: 0; transform: translateX(48px); } }
+@keyframes slide-up { from { opacity: 0; transform: translateY(18px); } }
+@keyframes slide-page { from { opacity: 0; transform: translateX(14px); } }
+@keyframes grow { from { opacity: 0; transform: translateY(8px) scale(.98); } }
+@keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+@keyframes leave { from { opacity: 1; transform: none; } }

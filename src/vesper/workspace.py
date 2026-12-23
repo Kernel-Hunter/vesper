@@ -32,8 +32,10 @@ import weakref
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Annotated
 
 from langchain.tools import tool
+from pydantic import BeforeValidator
 
 from vesper import diagnostics, hooks, permissions
 from vesper.providers import HIDDEN, child_env, hide_keys, key_hider
@@ -156,6 +158,39 @@ def _refuse_hidden(new: str, old: str) -> None:
         raise ToolError(f"{HIDDEN} stands for an API key of the user that is hidden from you, so writing it would "
                         "destroy or break the key. Change only the other lines with edit_file, or read the key from "
                         "an environment variable.")
+
+
+_MARKS = {"done": "x", "completed": "x", "complete": "x", "active": ">", "in_progress": ">", "in-progress": ">", "doing": ">"}
+
+
+def as_lines(value) -> str:
+    """One item per line. Many models send such a list as JSON, the way other agents' tools want it.
+    What is not understood comes back as it was sent, never as nothing."""
+    sent = value
+    if isinstance(value, str):
+        if not value.lstrip().startswith(("[{", '["', "[\n", '{"')):
+            return value
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value
+    if isinstance(value, dict):  # {"tasks": [...]}
+        value = next((v for v in value.values() if isinstance(v, list)), None) or value.get("tasks") or value.get("todos") or [value]
+    if isinstance(value, str):
+        return value
+    lines = []
+    for item in value if isinstance(value, list) else []:
+        if isinstance(item, dict):
+            text = next((str(item[k]) for k in ("text", "content", "subject", "title", "task", "label", "option", "value", "description", "name") if item.get(k)), "")
+            status = str(item.get("status") or "").lower()
+            item = f"[{_MARKS.get(status, ' ')}] {text}" if status and text else text
+        lines.append(" ".join(str(item).split()))
+    if lines and all(lines):
+        return "\n".join(lines)
+    return sent if isinstance(sent, str) else json.dumps(sent, ensure_ascii=False)
+
+
+Lines = Annotated[str, BeforeValidator(lambda v: as_lines(v) if isinstance(v, (list, dict)) else v)]
 
 
 @dataclass
@@ -674,7 +709,9 @@ class Workspace:
         question = (question or "").strip()[:1000]
         if not question:
             raise ToolError("Give the question.")
-        lines = (re.sub(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+", "", line).strip()[:200] for line in (options or "").splitlines())
+        listed = as_lines(options).strip()
+        listed = listed.split(" | ") if "\n" not in listed else listed.splitlines()  # "A | B" on one line is a list too
+        lines = (re.sub(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+", "", line).strip()[:200] for line in listed)
         choices = list(dict.fromkeys(line for line in lines if line))[:MAX_OPTIONS]
         decide = "Choose the most sensible way yourself, go on, and say in your answer what you assumed."
         if self.ask is None:
@@ -692,7 +729,7 @@ class Workspace:
 
     def update_tasks(self, tasks: str) -> str:
         items = []
-        for line in (tasks or "").splitlines():
+        for line in as_lines(tasks).splitlines():
             m = re.match(r"\s*(?:[-*]\s*|\d+[.)]\s*)?\[(.?)\]\s*(.+)", line)
             mark, text = (m.group(1).lower(), m.group(2)) if m else (" ", line.strip(" \t-*"))
             if text.strip():
@@ -1068,12 +1105,12 @@ class Workspace:
             return safe(ws.command_output, job, stop)
 
         @tool
-        def update_tasks(tasks: str) -> str:
+        def update_tasks(tasks: Lines) -> str:
             """Show the user your task list. One task per line: '[x] done', '[>] in progress', '[ ] to do'. Send the whole list each time."""
             return safe(ws.update_tasks, tasks)
 
         @tool
-        def ask_user(question: str, options: str = "", multiple: bool = False) -> str:
+        def ask_user(question: str, options: Lines = "", multiple: bool = False) -> str:
             """Ask the user one question and wait for the answer. `options`: up to 8 choices, one per line, the one you recommend first; the user can also write their own answer. multiple=true lets them pick several."""
             return safe(ws.ask_user, question, options, multiple)
 

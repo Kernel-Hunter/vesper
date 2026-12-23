@@ -89,9 +89,17 @@ export interface Attachment {
 
 export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'appearance'
 
+/** The first line of a request as a title, never cut in the middle of a word. */
+export function shortTitle(text: string): string {
+  const line = text.trim().replace(/\s+/g, ' ')
+  return line.length <= 60 ? line : `${line.slice(0, 60).replace(/\s+\S*$/, '')}…`
+}
+
 export interface Toast {
   id: number
   text: string
+  leaving?: boolean
+  about?: string
   kind: 'info' | 'error'
 }
 
@@ -175,10 +183,13 @@ const errorText = (e: unknown): string => (e instanceof Error ? e.message : Stri
 
 // ---------------- toasts ----------------
 let toastId = 0
-export function toast(text: string, kind: Toast['kind'] = 'info'): void {
+/** `about`: a new message about the same thing takes the place of the one before. */
+export function toast(text: string, kind: Toast['kind'] = 'info', about = ''): void {
   const id = ++toastId
-  set(s => ({ toasts: [...s.toasts.filter(t => t.text !== text), { id, text, kind }].slice(-4) }))
-  setTimeout(() => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), kind === 'error' ? 7000 : 3200)
+  set(s => ({ toasts: [...s.toasts.filter(t => t.text !== text && !(about && t.about === about)), { id, text, kind, about }].slice(-4) }))
+  const stay = kind === 'error' ? 7000 : 3200
+  setTimeout(() => set(s => ({ toasts: s.toasts.map(t => t.id === id ? { ...t, leaving: true } : t) })), stay - 200)
+  setTimeout(() => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), stay)
 }
 
 // ---------------- server state ----------------
@@ -231,7 +242,7 @@ export const toggleSidebar = (): void => set(s => ({ sidebar: !s.sidebar }))
 export function toggleTranscript(): void {
   set(s => ({ transcript: !s.transcript }))
   try { localStorage.setItem('vesper.transcript', state.transcript ? '1' : '0') } catch { /* private mode */ }
-  toast(state.transcript ? 'Transcript view: thinking, commands and output in full' : 'Transcript view off')
+  toast(state.transcript ? 'Transcript view: thinking, commands and output in full' : 'Transcript view off', 'info', 'transcript')
 }
 
 export function setAppearance(patch: Partial<Appearance>): void {
@@ -309,6 +320,7 @@ export async function resumeLast(): Promise<void> {
   for (let i = 0; i < 40 && !state.server; i++) await new Promise(r => setTimeout(r, 500)) // the engine is starting
   if (state.currentId || currentDraft(state)) return // the user already started something else
   try { await api.session(id) } catch { saveResume({ session: '' }); return } // deleted since
+  if (state.currentId || currentDraft(state)) return // or while it loaded
   await openSession(id)
 }
 
@@ -484,7 +496,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   if (!chatId || !state.chats.some(c => c.id === chatId)) {
     chatId = uid()
     draftAliases.set(attachmentKey, chatId)
-    const chat: Chat = { id: chatId, title: (question || attached[0]!.name).slice(0, 60), updated: Date.now(), messages: [],
+    const chat: Chat = { id: chatId, title: shortTitle(question || attached[0]!.name), updated: Date.now(), messages: [],
       cwd: state.server?.settings.workspace || state.server?.home || '' }
     set(st => ({ chats: [chat, ...st.chats], currentId: chatId }))
   }
@@ -632,7 +644,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, cwd: e.data.path } : c) }))
           break
         case 'notice':
-          toast(e.data.text)
+          toast(e.data.text, 'info', e.data.about)
           break
         case 'model': // automatic switching moved this chat to another model
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, liveModel: { provider: e.data.provider, model: e.data.model, why: e.data.why } } : c) }))
@@ -678,7 +690,12 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
     const finished = state.chats.find(c => c.id === cid)
     if (finished?.sessionId && state.currentId !== cid) void updateSidebar(finished.sessionId, { unread: true })
     void loadHistory()
-    const next = state.queued[cid]?.[0]
+    const waiting = state.queued[cid] ?? []
+    if (stopped && waiting.length) { // nothing goes out by itself after Stop: back into the message box, ready to edit or send
+      set(st => ({ queued: { ...st.queued, [cid]: [] } }))
+      setDraft(old => [...waiting, old].filter(Boolean).join('\n'), cid)
+    }
+    const next = waiting[0]
     if (next !== undefined && !stopped) { // typed while it worked: send it now, in the same chat
       unqueue(cid, 0)
       void send(next, { chatId: cid })
@@ -770,7 +787,12 @@ export async function loadHistory(): Promise<void> {
       // list is complete: a full page may leave out an old conversation that still exists.
       const ids = new Set(history.map(h => h.id))
       const complete = history.length < HISTORY_LIMIT
+      const names = new Map(history.map(h => [h.id, h.title]))
       const chats = s.chats.filter(c => !complete || !c.sessionId || ids.has(c.sessionId) || s.streamingIds.includes(c.id))
+        .map(c => { // renamed in another window or the terminal
+          const name = c.sessionId && !s.streamingIds.includes(c.id) ? names.get(c.sessionId) : ''
+          return name && name !== c.title ? { ...c, title: name } : c
+        })
       return {
         history,
         historyLoaded: true,
@@ -918,7 +940,7 @@ export async function undoChanges(): Promise<void> {
   try {
     const { paths, note } = await api.undo(chat.id, chat.sessionId)
     if (!paths.length) { toast('Nothing to undo in this chat.'); return }
-    if (note) window.dispatchEvent(new Event('vesper:git-changed'))
+    window.dispatchEvent(new Event('vesper:git-changed')) // the panel shows the files as they are now
     const changed = (m: Msg): boolean => m.tools.some(t => (t.name === 'edit_file' || t.name === 'write_file') && t.ok)
     const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && changed(m))
     if (target) patchMessage(chat.id, target.id, () => ({ undone: true }))
@@ -957,6 +979,7 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
     ? { ...c, messages: c.messages.slice(0, at), updated: Date.now(), ...(emptied ? { sessionId: undefined, syncedAt: undefined } : {}) }
     : c)) }))
   const n = result.restored.length
+  if (n) window.dispatchEvent(new Event('vesper:git-changed'))
   if (n) toast(`${n} file${n === 1 ? '' : 's'} put back: ${result.restored.map(folderName).slice(0, 4).join(', ')}${n > 4 ? ', …' : ''}`)
   else if (opts.files && !result.files_known) toast('Only the conversation went back: this message is older than file tracking.')
   else if (opts.files) toast('Went back. No files had changed since that message.')
@@ -990,7 +1013,7 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/transcript', hint: 'show thinking and output in full' },
   { name: '/rename', hint: 'rename this conversation: /rename New title' },
   { name: '/delete', hint: 'delete this conversation' },
-  { name: '/model', hint: 'pick a model' },
+  { name: '/model', hint: 'pick a model, or name one: /model groq/openai/gpt-oss-120b' },
   { name: '/permissions', hint: 'what runs without asking' },
   { name: '/check', hint: 'tests or lint after edits: /check npm test, /check off' },
 ]
@@ -1044,7 +1067,15 @@ export function runCommand(text: string): boolean {
     case '/new': case '/clear': newChat(); return true
     case '/transcript': case '/verbose': toggleTranscript(); return true
     case '/permissions': case '/think': openSettings('agent'); return true
-    case '/model': case '/key': openSettings('models'); return true
+    case '/model': case '/key': {
+      const [, id = '', model = ''] = /^([\w-]+)\/(\S+)$/.exec(rest[0] ?? '') ?? []
+      const provider = state.server?.providers.find(p => p.id === id)
+      if (!rest.length || word.toLowerCase() === '/key') openSettings('models')
+      else if (!provider) toast(`Write it as provider/model, for example /model groq/openai/gpt-oss-120b. Providers: ${state.server?.providers.map(p => p.id).join(', ') ?? ''}`, 'error')
+      else if (provider.needs_key && !provider.has_key) openSettings('models', provider.id)
+      else void saveSettings({ provider: id, model }, `Using ${provider.label} · ${model}`)
+      return true
+    }
     case '/rename':
       if (chat && rest.length) void renameSession(chat.sessionId ?? chat.id, rest.join(' '))
       else toast('Use /rename New title in an open conversation.', 'error')

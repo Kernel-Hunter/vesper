@@ -89,6 +89,19 @@ describe('appearance', () => {
     expect(styles.get('--phos-rgb')).toBe('18, 52, 86')
   })
 
+  it('tells the desktop window which scheme the theme has', () => {
+    const html = { dataset: {} as Record<string, string>, style: { setProperty: vi.fn(), removeProperty: vi.fn() }, classList: { toggle: vi.fn() } }
+    const setScheme = vi.fn()
+    vi.stubGlobal('document', { documentElement: html })
+    vi.stubGlobal('navigator', { userAgent: 'test' })
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    vi.stubGlobal('vesperDesktop', { setScheme })
+    vi.stubGlobal('getComputedStyle', () => ({ getPropertyValue: () => '#ffffff', colorScheme: html.dataset.theme === 'light' ? 'light' : 'dark' }))
+    for (const theme of ['light', 'midnight', 'system'] as const) applyAppearance({ ...DEFAULT_APPEARANCE, theme })
+    expect(setScheme.mock.calls.flat()).toEqual(['light', 'dark', 'system'])
+    vi.stubGlobal('vesperDesktop', undefined)
+  })
+
   it('applies custom colors, restores the theme default, and keeps terminal phosphors independent', () => {
     const styles = new Map<string, string>()
     const html = { dataset: {} as Record<string, string>, style: {

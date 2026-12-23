@@ -4,11 +4,21 @@ import type { Task } from '../connection/api'
 import type { Msg, Thought } from '../store/store'
 import { folderName, retry, rewindTo, runPlan, toast, undoChanges, useStore } from '../store/store'
 import { TOOL_VERBS, ToolGroup, ToolRow } from './ToolRow'
+import { Presence } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { LogoMark } from '../ui-primitives/Logo'
 import { onCodeCopy, renderMarkdown } from './markdown'
 import { tokenCount as count } from '../ui-layout/context'
 const seconds = (s: number): string => (s < 60 ? `${s < 10 ? s.toFixed(1) : Math.round(s)}s` : `${Math.floor(s / 60)}m ${Math.round(s % 60)}s`)
+
+/** How long nothing new came, once that is long enough to wonder. */
+function Waited() {
+  const [from] = useState(() => Date.now())
+  const [now, setNow] = useState(from)
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
+  const s = Math.round((now - from) / 1000)
+  return s < 8 ? null : <span className="waited">{seconds(s).replace(/\.0s$/, 's')}</span>
+}
 
 /** The model's thinking. Open while it is being written and in transcript view, one line otherwise. */
 function ThoughtBlock({ thought, live, expanded }: { thought: Thought; live: boolean; expanded: boolean }) {
@@ -22,7 +32,7 @@ function ThoughtBlock({ thought, live, expanded }: { thought: Thought; live: boo
         <span className={live ? 'shimmer' : ''}>{live ? 'Thinking' : `Thought (${words} word${words === 1 ? '' : 's'})`}</span>
         <Icon name="chevron" size={13} className={`tool-chev${shown ? ' rot' : ''}`} />
       </button>
-      {shown && <div className="thought-text">{thought.text.trim()}</div>}
+      <Presence fold open={shown}><div className="thought-text">{thought.text.trim()}</div></Presence>
     </div>
   )
 }
@@ -203,6 +213,7 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
               {msg.draft ? `Preparing ${TOOL_VERBS[msg.draft.name] ?? msg.draft.name} (${count(msg.draft.chars)} characters)`
                 : msg.tools.length ? 'Thinking' : 'Working on it'}
             </span>
+            <Waited key={`${parts.length} ${msg.draft?.name ?? ''} ${msg.draft?.chars ?? 0}`} />
           </div>
         )}
         {msg.error && (

@@ -77,6 +77,9 @@ def test_store_roundtrip(store, tmp_path):
     assert row["messages"] == 4 and row["cwd"] == str(tmp_path) and row["model"] == "qwen"
     assert store.get_session(sid[:5])["id"] == sid and store.get_session("zzz") is None
     assert store.latest(tmp_path)["id"] == sid and store.latest(tmp_path / "other") is None
+    used = store.get_session(sid)["updated_at"]
+    store.update_session(sid, title="only a new name")
+    assert store.get_session(sid)["updated_at"] == used  # it keeps its place in the list
     store.update_session(sid, cwd=tmp_path / "other", title="renamed")
     assert store.latest(tmp_path / "other")["title"] == "renamed"
     store.add_event(sid, "tool", "read_file", {"args": {"path": "a.txt"}, "output": "x" * 50_000}, ok=True, ms=12)
@@ -84,6 +87,14 @@ def test_store_roundtrip(store, tmp_path):
     assert event["ok"] is True and event["ms"] == 12 and len(event["detail"]["output"]) < 21_000
     store.delete_session(sid)
     assert store.get_session(sid) is None and store.events(sid) == [] and store.load_messages(sid) == []
+
+
+def test_an_edit_that_never_ran_is_not_shown_as_done():
+    """Vesper was closed while the edit waited for approval; the reopened chat said "edited a file"."""
+    call = {"name": "edit_file", "args": {"path": "a.py", "old_string": "a", "new_string": "b"}, "id": "c1"}
+    turns = transcript(repair_history([HumanMessage("fix it"), AIMessage("", tool_calls=[call])]))
+    part = turns[-1]["parts"][-1]
+    assert part["ok"] is False and part["output"].startswith("Interrupted")
 
 
 def test_search_sessions_matches_saved_conversation_text_without_tool_results(store, tmp_path):

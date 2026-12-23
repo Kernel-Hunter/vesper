@@ -3,7 +3,7 @@
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 
-from vesper.coder import ANNOUNCED, Session
+from vesper.coder import ANNOUNCED, Session, transcript
 from vesper.store import Store
 from vesper.workspace import Workspace
 
@@ -35,8 +35,15 @@ def test_an_announced_step_is_sent_back_once_and_then_taken(tmp_path):
         AIMessage("I'll also add a test."),  # second announcement in the same turn: no second nudge
     )
     assert "Hi, {name}" in (proj / "greet.py").read_text()
-    notices = [d["text"] for k, d in events if k == "notice"]
-    assert sum("asked it to go on" in t for t in notices) == 1
+    # A row of its own, so the text after it does not run on from the text before; the same after a reload.
+    rows = [d["output"] for k, d in events if k == "tool_end" and d["name"] == "run_check"]
+    assert len(rows) == 1 and "asked it to go on" in rows[0]
+    kinds = [k if k != "tool_end" else d["name"] for k, d in events if k in ("token", "tool_end")]
+    assert kinds == ["token", "run_check", "edit_file", "token"]
+    store = Store(tmp_path / "db" / "v.db")
+    parts = transcript(store.load_messages(store.list_sessions(1)[0]["id"]))[-1]["parts"]
+    store.close()
+    assert [(p["output"], p["ok"]) for p in parts if p.get("name") == "run_check"] == [(rows[0], True)]
 
 
 def test_a_finished_answer_or_a_question_is_left_alone():

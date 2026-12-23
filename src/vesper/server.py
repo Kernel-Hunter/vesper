@@ -47,7 +47,7 @@ MAX_CHAT_BYTES = 48 * 1024 * 1024  # a question with pasted images
 MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_ATTACHMENTS = 20
 STOP_GRACE_S = 1.5  # after Stop, how long the answer may take to finish cleanly before it is cut
-STOP_WAIT_S = 30  # how long a new message waits for a stopped answer's model call to return
+STOP_WAIT_S = 95  # how long a new message waits for a stopped answer's model call to return: a silent one ends after providers.SILENCE_S
 MAX_MODEL_LEN = 200
 MAX_KEY_LEN = 500
 AGENT_MODES = ("ask", "auto-edit", "yolo", "plan")
@@ -520,8 +520,8 @@ class Engine:
             # A stopped answer lets go as soon as the model call it was waiting on returns.
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
-            yield "error", {"message": ("The stopped answer is still finishing (a local model reads the whole prompt "
-                                        "first). Send your message again in a moment." if entry.get("stopping") else
+            yield "error", {"message": ("The model has not let go of the stopped answer yet. "
+                                        "Send your message again in a moment." if entry.get("stopping") else
                                         "This chat is still answering. Wait for it or stop it first.")}
             yield "done", {}
             return
@@ -766,19 +766,17 @@ class Engine:
             entry["lock"].release()
 
     # ----- git safety net -----
-    def git_state(self, folder: str) -> dict:
-        """What the Git section of the Environment panel shows for a chat's folder."""
-        from vesper import gitnet
+    def chat_workspace(self, chat_id: str):
+        """The workspace of a chat that is open in this engine, or None. Starts nothing."""
+        entry = self._sessions.get(chat_id)
+        return entry["session"].workspace if entry else None
 
-        root = Path(folder).expanduser()
-        repo = gitnet.repo_root(root) if root.is_dir() else None
-        if repo is None:
-            return {"repo": None}
-        wt = gitnet.worktree_of(root)
-        return {"repo": str(repo), "branch": gitnet.git(repo, "branch", "--show-current")[1].strip(),
-                "auto": gitnet.enabled(root), "blocked": gitnet.blocked(repo),
-                "worktree": None if wt is None else {"branch": wt["branch"], "base": wt["base"], "main": str(wt["main"]),
-                                                     "lost": list(gitnet.discard_counts(wt))}}
+    def stop_job(self, chat_id: str, number: int) -> bool:
+        ws = self.chat_workspace(chat_id)
+        if ws is None or number not in ws.jobs:
+            return False
+        ws.jobs[number].stop()
+        return True
 
     def git_action(self, chat_id: str, session_id: str | None, action: str, name: str = "") -> dict:
         """auto_on / auto_off for the chat's folder; worktree / merge / discard move the chat."""
@@ -790,6 +788,20 @@ class Engine:
             if action in ("auto_on", "auto_off"):
                 gitnet.set_enabled(ws.root, action == "auto_on")
                 return {"message": "Auto-commit is on for this folder." if action == "auto_on" else "Auto-commit is off."}
+            if action in ("commit", "push"):
+                from vesper import surroundings
+
+                repo = gitnet.repo_root(ws.root)
+                if repo is None:
+                    raise HTTPException(409, "This folder is not in a git repository.")
+                if action == "commit" and any(
+                        e["lock"].locked() and not e.get("stopping") and Path(e["session"].workspace.root).resolve().is_relative_to(repo)
+                        for e in list(self._sessions.values()) if e is not entry):
+                    raise HTTPException(409, "Another chat is working in this folder. Wait for it, then commit.")
+                try:
+                    return {"message": surroundings.commit_all(repo, name) if action == "commit" else surroundings.push(repo)}
+                except ValueError as exc:
+                    raise HTTPException(409, str(exc)) from None
             info = gitnet.worktree_of(ws.root)
             if action == "worktree":
                 if info is not None:
@@ -803,7 +815,7 @@ class Engine:
             if info is None:
                 raise HTTPException(409, "This chat is not in a separate copy.")
             if action == "merge":
-                busy = [e for e in self._sessions.values() if e is not entry and e["lock"].locked()
+                busy = [e for e in self._sessions.values() if e is not entry and e["lock"].locked() and not e.get("stopping")
                         and Path(e["session"].workspace.root).resolve().is_relative_to(info["main"])]
                 if busy:
                     raise HTTPException(409, "Another chat is working in the main checkout. Wait for it, then merge.")
@@ -881,11 +893,18 @@ class Engine:
 
     # ----- saved sessions (the SQLite database the terminal app writes too) -----
     def saved_sessions(self, limit: int = 100, query: str | None = None) -> list[dict]:
+        from vesper import gitnet
+
         db = self.history_db()
         rows = db.list_sessions(limit, query=query) if db is not None else []
         with self._sessions_lock:
-            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked()}
-        return [{**row, "working": row["id"] in working} for row in rows]
+            # A stopped answer whose model call has not returned yet is over for the user: the next message waits for it.
+            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked() and not entry.get("stopping")}
+        copies = str(gitnet.worktrees_home())
+        return [{**row, "working": row["id"] in working,
+                 # A separate copy belongs to the project it was made from.
+                 "project": str(gitnet.settings_folder(row["cwd"])) if row["cwd"].startswith(copies) else row["cwd"]}
+                for row in rows]
 
     def saved_session(self, session_id: str) -> dict | None:
         """One saved conversation with its turns, ready for the app to draw."""
@@ -924,7 +943,7 @@ class Engine:
     def busy_count(self) -> int:
         """How many answers are running right now (the desktop app asks before quitting)."""
         with self._sessions_lock:
-            return len({id(e) for e in self._sessions.values() if e["lock"].locked()})
+            return len({id(e) for e in self._sessions.values() if e["lock"].locked() and not e.get("stopping")})
 
     def delete_saved_session(self, session_id: str) -> None:
         db = self.history_db()
@@ -938,7 +957,8 @@ class Engine:
             matching = [(chat_id, entry) for chat_id, entry in self._sessions.items()
                         if entry["session"].id == session_id]
             if any(entry["lock"].locked() for _, entry in matching):
-                raise HTTPException(409, "Stop this conversation and wait for it to finish first.")
+                raise HTTPException(409, "The stopped answer is still finishing. Try again in a moment." if any(
+                    entry.get("stopping") for _, entry in matching) else "Stop this conversation and wait for it to finish first.")
             for chat_id, _ in matching:
                 del self._sessions[chat_id]
             db.delete_session(session_id)
@@ -1089,9 +1109,25 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         paths, note = await run_in_threadpool(engine.undo_chat, chat_id, session_id)
         return {"paths": paths, "note": note}
 
-    @app.get("/api/git", dependencies=[Depends(auth)])
-    def get_git(folder: str = ""):
-        return engine.git_state(str(check_folder(folder)))
+    @app.get("/api/environment", dependencies=[Depends(auth)])
+    def get_environment(folder: str = "", chat_id: str = ""):
+        from vesper import surroundings
+
+        path = Path(folder or engine.settings["workspace"] or Path.home()).expanduser()
+        ws = engine.chat_workspace(chat_id) if CHAT_ID.match(chat_id) else None
+        return {**surroundings.describe(path), "running": surroundings.running(ws) if ws is not None else []}
+
+    @app.get("/api/pull-request", dependencies=[Depends(auth)])
+    def get_pull_request(folder: str = ""):
+        from vesper import surroundings
+
+        return surroundings.pull_request(check_folder(folder))
+
+    @app.post("/api/chats/{chat_id}/jobs/{number}/stop", dependencies=[Depends(auth)])
+    async def stop_job(chat_id: str, number: int):
+        if not CHAT_ID.match(chat_id) or not await run_in_threadpool(engine.stop_job, chat_id, number):
+            raise HTTPException(404, "That command is not running any more.")
+        return {"ok": True}
 
     @app.post("/api/chats/{chat_id}/git", dependencies=[Depends(auth)])
     async def chat_git(request: Request, chat_id: str):
@@ -1102,10 +1138,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         if session_id is not None and not (isinstance(session_id, str) and SESSION_ID.match(session_id)):
             raise HTTPException(400, "session_id is not a session id.")
         action = body.get("action") if isinstance(body, dict) else None
-        if action not in ("auto_on", "auto_off", "worktree", "merge", "discard"):
-            raise HTTPException(400, 'Send {"action": "auto_on" | "auto_off" | "worktree" | "merge" | "discard"}.')
+        if action not in ("auto_on", "auto_off", "worktree", "merge", "discard", "commit", "push"):
+            raise HTTPException(400, 'Send {"action": "auto_on" | "auto_off" | "worktree" | "merge" | "discard" | "commit" | "push"}.')
         name = body.get("name") if isinstance(body.get("name"), str) else ""  # body is a dict: action was checked
-        return await run_in_threadpool(engine.git_action, chat_id, session_id, action, name[:60])
+        return await run_in_threadpool(engine.git_action, chat_id, session_id, action, name[:5000 if action == "commit" else 60])
 
     @app.get("/api/chats/{chat_id}/changes", dependencies=[Depends(auth)])
     def chat_changes(chat_id: str, session_id: str = ""):

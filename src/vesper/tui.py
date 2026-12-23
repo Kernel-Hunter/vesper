@@ -240,7 +240,8 @@ def make_switcher(cfg: dict):
         return None
     pid = cfg.get("provider") or "ollama"
     model = cfg.get("model") or (prov.PROVIDERS[pid].chat_model if pid in prov.PROVIDERS else "")
-    return fallback.Switcher(lambda: fallback.chain_for(pid, model), switching=fb["enabled"], routing=fb["routing"])
+    routing = fb["routing"] and not cfg.get("named")  # a model named with --model is the one to use
+    return fallback.Switcher(lambda: fallback.chain_for(pid, model), switching=fb["enabled"], routing=routing)
 
 
 def context_tokens(cfg: dict) -> int:
@@ -1241,6 +1242,7 @@ class App:
         word = arg.strip().lower()
         if word in ("on", "off"):
             fallback.save(routing=word == "on")
+            self.cfg.pop("named", None)
             self.session.switcher = make_switcher(self.cfg)
             note("Routing is on: hard requests (build, fix, refactor, debug, review) run on the strongest model "
                  "your keys reach, quick ones on your small model or a fast free one. A local model you chose stays."
@@ -2149,6 +2151,8 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                           provider=cfg.get("provider", ""), model=cfg.get("model", ""),
                           context_tokens=context_tokens(cfg))
         session.limits = limits
+        if not (limits and limits.seconds):
+            session.max_wait_s = 600.0  # a script must not hang for hours unless it says how long it may take
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
@@ -2559,7 +2563,7 @@ def _dispatch(argv: list[str]) -> int:
         if pid not in prov.PROVIDERS:
             err_console.print(f"Unknown provider {pid!r}. Choose one of: {', '.join(prov.PROVIDERS)}", style=ERR)
             return 2
-        cfg.update(provider=pid, model=model)
+        cfg.update(provider=pid, model=model, named=True)
     mode = args.mode or (cfg.get("agent_mode") if cfg.get("agent_mode") in MODES and cfg["agent_mode"] != "plan" else "ask")
 
     piped = read_piped(bool(args.prompt))

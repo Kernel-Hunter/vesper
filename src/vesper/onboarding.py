@@ -277,17 +277,24 @@ def first_run(cfg: dict) -> bool:
 
 
 # ---------------------------------------------------------------- trust and the desktop app
-def trust_folder(root: Path) -> bool:
-    """Ask once per starting folder: text inside files can try to steer an AI model."""
+def _trusted() -> set[str]:
+    try:
+        return set(json.loads((home() / "trusted.json").read_text(encoding="utf-8-sig")))
+    except (OSError, ValueError, TypeError):
+        return set()
+
+
+def is_trusted(root: Path) -> bool:
     from vesper.gitnet import settings_folder
 
-    path = home() / "trusted.json"
-    try:
-        trusted = set(json.loads(path.read_text(encoding="utf-8-sig")))
-    except (OSError, ValueError, TypeError):
-        trusted = set()
-    if str(root) in trusted or str(settings_folder(root)) in trusted:  # a chat's worktree: its repository
+    return bool({str(root), str(settings_folder(root))} & _trusted())  # a chat's worktree: its repository
+
+
+def trust_folder(root: Path) -> bool:
+    """Ask once per starting folder: text inside files can try to steer an AI model."""
+    if is_trusted(root):
         return True
+    path, trusted = home() / "trusted.json", _trusted()
     console.print(Panel(Text.assemble(
         ("Start Vesper in this folder?\n\n", "bold"),
         (short_path(root) + "\n", ACCENT),

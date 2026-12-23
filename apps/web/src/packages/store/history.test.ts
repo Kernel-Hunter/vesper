@@ -23,6 +23,13 @@ describe('turnsToMessages', () => {
     expect(bot.tools.map(t => [t.name, t.at, t.n, t.ok])).toEqual([['read_file', 0, 1, true], ['run_command', 9, 2, false]])
     expect(bot.tools[1]!.output).toMatch(/Stopped/)
   })
+
+  it('says a stopped answer the way it was said live', () => {
+    const text = (t: string) => turnsToMessages([{ role: 'assistant', parts: [{ type: 'text', text: t }] }])[0]!.text
+    expect(text('one two\n\n[stopped]')).toBe('one two\n\n_Stopped._')
+    expect(text('one\n\n[cut off by an error]')).toBe('one\n\n_Cut off by an error._')
+    expect(text('it printed [stopped]')).toBe('it printed [stopped]')
+  })
 })
 
 describe('parseTasks', () => {

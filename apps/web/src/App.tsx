@@ -9,6 +9,7 @@ import { Topbar } from './packages/ui-layout/Topbar'
 import { Environment } from './packages/ui-layout/Environment'
 import { Review } from './packages/ui-layout/Review'
 import { Thread } from './packages/ui-conversation/Thread'
+import { Presence } from './packages/ui-primitives/Motion'
 import { Settings } from './packages/ui-settings/Settings'
 import { LabsModal } from './packages/ui-settings/Labs'
 import { Icon } from './packages/ui-primitives/Icon'
@@ -24,10 +25,13 @@ import './packages/ui-model-selection/model.css'
 import './packages/ui-settings/settings.css'
 import './packages/ui-effects/effects.css'
 import './packages/ui-theme/polish.css'
+import './packages/ui-theme/motion.css'
 import './packages/ui-theme/designs.css'
 
 export function App() {
   const sidebar = useStore(s => s.sidebar)
+  const settingsOpen = useStore(s => s.settings.open)
+  const labsOpen = useStore(s => s.labsOpen)
   const [dragging, setDragging] = useState(false)
   const [environment, setEnvironment] = useState(() => {
     // Below 1100px the panel lies over the conversation, so it starts closed there until someone opens it.
@@ -115,11 +119,11 @@ export function App() {
           <Thread />
           <Composer />
         </main>
-        {environment && <Environment onClose={toggleEnvironment} />}
+        <Presence open={environment}><Environment onClose={toggleEnvironment} /></Presence>
       </div>
-      {review && <Review onClose={() => setReview(false)} />}
-      <Settings />
-      <LabsModal />
+      <Presence open={review}><Review onClose={() => setReview(false)} /></Presence>
+      <Presence open={settingsOpen}><Settings /></Presence>
+      <Presence open={labsOpen}><LabsModal /></Presence>
       {dragging && (
         <div className="drop-overlay"><div><Icon name="paperclip" size={34} />Drop to attach to your message</div></div>
       )}

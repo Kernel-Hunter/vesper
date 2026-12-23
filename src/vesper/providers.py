@@ -373,9 +373,22 @@ def _fake_chat_model():
 
 
 THINKING = ("off", "low", "medium", "high")
+SILENCE_S = 90
 # Claude models from before adaptive thinking: they take a fixed thinking budget instead.
 OLD_CLAUDE = ("claude-3", "claude-haiku-4", "claude-sonnet-4-0", "claude-sonnet-4-5", "claude-opus-4-0",
               "claude-opus-4-1", "claude-opus-4-5", "claude-sonnet-4-2", "claude-opus-4-2")
+
+
+def _patience(p: Provider, thinking: str) -> dict:
+    """How long a hosted model may send nothing at all before Vesper asks another one. OpenAI's models
+    and a model told to think can be quiet for minutes, a local one may still be reading its weights.
+    Always streamed, so this is the silence between two pieces and never the length of an answer (helpers,
+    titles and summaries included). No retries inside the client: the session tries again itself and says so."""
+    if p.local:
+        return {}
+    quiet = 300 if p.id == "openai" or thinking != "off" else SILENCE_S
+    # The timeouts: connect, read, write, wait for a free connection.
+    return {"timeout": (20, quiet, 60, 20), "max_retries": 0, "streaming": True, "stream_usage": True}
 
 
 def get_llm(provider: str | None = None, model: str | None = None, temperature: float = 0,
@@ -401,7 +414,7 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
             extra = {"thinking": {"type": "enabled", "budget_tokens": 4096}, "max_tokens": 16_000}
         elif thinking != "off":
             extra = {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": thinking}}
-        return ChatAnthropic(model=model, api_key=key or "not-set", **extra)
+        return ChatAnthropic(model=model, api_key=key or "not-set", timeout=300.0, max_retries=0, streaming=True, **extra)
     if p.id == "ollama":
         from langchain_ollama import ChatOllama
 
@@ -421,16 +434,17 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
         extra = {"reasoning": {"effort": thinking, "summary": "auto"}} if thinking != "off" else {}
         # No key yet: build anyway (the openai package refuses a missing key at construction);
         # the first request then fails with a clear "add your key" error instead of a crash.
-        return ChatOpenAI(model=model, api_key=key or "not-set", use_responses_api=True, **extra)
+        return ChatOpenAI(model=model, api_key=key or "not-set", use_responses_api=True, **_patience(p, thinking), **extra)
     chat = gemini_chat() if p.id == "google" else ChatOpenAI
     if thinking != "off":  # reasoning models take an effort level and no temperature
         return chat(model=model, base_url=_base_url(p), api_key=key or "not-needed",
-                    reasoning_effort=thinking)
+                    reasoning_effort=thinking, **_patience(p, thinking))
     return chat(
         model=model,
         temperature=temperature,
         base_url=_base_url(p),
         api_key=key or "not-needed",  # local servers ignore it
+        **_patience(p, thinking),
     )
 
 
@@ -483,6 +497,7 @@ OPTIONAL_SETTINGS = {
     "reasoning": ("reasoning_effort", "reasoning"),
     "thinking": ("thinking", "output_config", "reasoning"),
     "think": ("reasoning",),
+    "stream_options": ("stream_usage",),  # the token counts of a streamed answer
 }
 
 

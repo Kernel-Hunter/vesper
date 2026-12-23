@@ -121,6 +121,8 @@ export interface SavedSession {
   id: string
   title: string
   cwd: string
+  /** The project's own folder, also for a chat in a separate copy of it. */
+  project?: string
   provider: string
   model: string
   source: 'terminal' | 'print' | 'desktop'
@@ -189,15 +191,38 @@ export interface Usage {
 export interface ChangedFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number; del: number; diff: string; binary: boolean }
 export interface Checkpoint { turn: string; text: string; time: number; files: Omit<ChangedFile, 'diff' | 'binary'>[] }
 export interface CheckState { folder: string; command: string; suggestion: string }
-/** The Git section of the Environment panel. `lost` is [uncommitted files, unmerged commits]. */
+export interface GitFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number | null; del: number | null }
+/** Git beside a chat. `changes` is what differs from the last commit, whoever changed it (in a separate copy: from
+ *  the branch it started on). `lost` is [uncommitted files, unmerged commits]. */
 export interface GitState {
   repo: string | null
-  branch?: string
-  auto?: boolean
-  blocked?: string | null
-  worktree?: { branch: string; base: string; main: string; lost: [number, number] } | null
+  branch: string
+  head: string
+  upstream: boolean
+  ahead: number
+  behind: number
+  remote: boolean
+  web: string
+  default_branch: string
+  auto: boolean
+  blocked: string | null
+  changes: { files: GitFile[]; count: number; add: number; del: number; uncommitted: number; failed: boolean }
+  worktree: { branch: string; base: string; main: string; lost: [number, number] } | null
 }
-export type GitAction = 'auto_on' | 'auto_off' | 'worktree' | 'merge' | 'discard'
+export interface Surroundings {
+  folder: string
+  exists: boolean
+  instructions: { name: string; path: string; scope: 'you' | 'project' }[]
+  notes: { scope: 'user' | 'project'; text: string }[]
+  servers: { name: string; status: string }[]
+  git: GitState | { repo: null }
+  running: { number: number; command: string; seconds: number }[]
+}
+export interface PullRequest {
+  number: number; title: string; url: string; state: 'open' | 'draft' | 'merged' | 'closed'
+  checks: { pass: number; fail: number; pending: number }
+}
+export type GitAction = 'auto_on' | 'auto_off' | 'worktree' | 'merge' | 'discard' | 'commit' | 'push'
 export interface GitResult { message: string; notes?: string[]; cwd?: string }
 
 export type StreamEvent =
@@ -217,7 +242,7 @@ export type StreamEvent =
   | { event: 'commit'; data: { sha: string; message: string; files: string[]; skipped: string[]; error: string } }
   | { event: 'usage'; data: Usage }
   | { event: 'cwd'; data: { path: string } }
-  | { event: 'notice'; data: { text: string } }
+  | { event: 'notice'; data: { text: string; about?: string } }
   /** The model starts its step again after a failure: this text, already streamed, is void. */
   | { event: 'retract'; data: { text: string } }
   | { event: 'approval'; data: ApprovalRequest }
@@ -425,8 +450,13 @@ export const api = {
   /** Puts back the files the agent's latest edits changed. */
   undo: async (chatId: string, sessionId?: string): Promise<{ paths: string[]; note?: string }> =>
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string },
-  git: async (folder: string): Promise<GitState> =>
-    (await (await request(`/api/git?folder=${encodeURIComponent(folder)}`)).json()) as GitState,
+  surroundings: async (folder: string, chatId = ''): Promise<Surroundings> =>
+    (await (await request(`/api/environment?folder=${encodeURIComponent(folder)}&chat_id=${encodeURIComponent(chatId)}`)).json()) as Surroundings,
+  pullRequest: async (folder: string): Promise<PullRequest | null> =>
+    ((await (await request(`/api/pull-request?folder=${encodeURIComponent(folder)}`)).json()) as { pull: PullRequest | null }).pull,
+  stopJob: async (chatId: string, number: number): Promise<void> => {
+    await request(`/api/chats/${encodeURIComponent(chatId)}/jobs/${number}/stop`, { method: 'POST' })
+  },
   gitAction: async (chatId: string, sessionId: string | undefined, action: GitAction, name?: string): Promise<GitResult> =>
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/git`, { method: 'POST', json: { session_id: sessionId, action, name } })).json()) as GitResult,
   /** Replaces the older turns of a chat with a summary. */

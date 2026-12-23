@@ -23,6 +23,7 @@ function Timeline({ chatId, sessionId, busy, onRestored }: {
     setConfirm('')
     try {
       const paths = await api.restoreCheckpoint(chatId, turn, sessionId)
+      window.dispatchEvent(new Event('vesper:git-changed'))
       toast(`Put back ${paths.length} ${paths.length === 1 ? 'file' : 'files'}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not put the files back.', 'error')
@@ -109,6 +110,7 @@ export function Review({ onClose }: { onClose: () => void }) {
     setConfirm(false)
     try {
       await api.revertFile(chatId, file.path, sessionId)
+      window.dispatchEvent(new Event('vesper:git-changed'))
       toast(`Reverted ${baseName(file.path)}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not revert the file.', 'error')

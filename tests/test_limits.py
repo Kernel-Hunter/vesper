@@ -39,6 +39,19 @@ def test_max_turns_stops_between_steps_and_keeps_the_work(tmp_path):
     assert sum(e == "tool_end" for e, _ in events) == 3 and len(why) == 1 and "3" in why[0]
     assert events[-1][0] == "done" and any(e == "usage" for e, _ in events)
     assert isinstance(session.history[-1], AIMessage) and not session.history[-1].tool_calls  # the next message can follow
+    assert session.history[-1].content == why[0]  # told once, not "stopped" twice
+
+
+def test_an_answer_stopped_before_its_first_word_still_says_so(tmp_path):
+    """Nothing was saved for it, so the question stood alone after a reload."""
+    class Quiet(Model):
+        def _stream(self, *a, **k):
+            session.workspace.cancel()
+            yield from super()._stream(*a, **k)
+
+    session = Session(Quiet(messages=iter([AIMessage("too late")])), Workspace(tmp_path, mode="yolo"), None)
+    list(session.ask("go"))
+    assert [m.content for m in session.history] == ["go", "[stopped]"]
 
 
 def test_an_answer_that_fits_is_not_cut(tmp_path):

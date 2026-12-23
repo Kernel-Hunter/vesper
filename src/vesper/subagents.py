@@ -93,7 +93,7 @@ def build(session: Session, child: Workspace):
                 response = handler(request)
                 break
             except Exception as exc:  # noqa: BLE001 - re-raised unless it may pass by itself
-                if (tries == len(fallback.WAITS) or not session._may_pass(exc)
+                if (tries == len(fallback.WAITS) or not (session._may_pass(exc) or fallback.classify(exc) == "rate")
                         or not fallback.wait(tries, lambda: session.workspace.stopped)):
                     raise
         msg = response if isinstance(response, AIMessage) else next(
@@ -106,7 +106,7 @@ def build(session: Session, child: Workspace):
 
 
 def run(session: Session, task: str, number: int) -> str:
-    from vesper.coder import split_thinking, text_of
+    from vesper.coder import CutOnStop, split_thinking, text_of
 
     parent = session.workspace
     if not task.strip():
@@ -128,7 +128,7 @@ def run(session: Session, task: str, number: int) -> str:
         out_of_steps = False
         try:
             agent = build(session, child)
-            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * MAX_STEPS + 1},
+            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * MAX_STEPS + 1, "callbacks": [CutOnStop(parent)]},
                                        stream_mode="updates"):
                 for data in (update or {}).values():
                     for m in (data.get("messages", []) if isinstance(data, dict) else []):
@@ -143,6 +143,8 @@ def run(session: Session, task: str, number: int) -> str:
             out_of_steps = True
         except Exception as exc:  # noqa: BLE001 - the agent gets the reason and can carry on alone
             session._add_helper_usage(messages)
+            if parent.stopped:
+                return "Error: the user stopped this request."
             return f"Error: the helper failed: {str(exc)[:300]}"
         finally:
             child.stopped = True

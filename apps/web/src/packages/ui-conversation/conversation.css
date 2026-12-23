@@ -168,7 +168,7 @@
 .tool.run .tool-head > svg:first-child, .tool.wait .tool-head > svg:first-child, .pulse-icon { color: var(--accent) !important; animation: pulse 1.2s ease-in-out infinite; }
 .tool-verb { font-weight: 550; color: var(--text); flex: none; }
 .tool-arg { font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.tool-sum { margin-left: auto; padding-left: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; font-variant-numeric: tabular-nums; }
+.tool-sum { flex: none; margin-left: auto; padding-left: 8px; color: var(--text-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45%; font-variant-numeric: tabular-nums; }
 .tool.bad .tool-sum { color: var(--err); }
 .tool-chev { transition: transform var(--t-fast); opacity: .7; }
 .tool-head .tool-chev, .group-head .tool-chev { opacity: 0; }
@@ -266,3 +266,4 @@
   color: var(--text-2); font-size: 13.5px; animation: rise var(--t-mid) var(--ease);
 }
 .cut-off span { flex: 1; }
+.waited { margin-left: 2px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }

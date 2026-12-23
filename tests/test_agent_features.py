@@ -200,6 +200,19 @@ def test_task_list_tool(proj):
         {"text": "run the tests", "status": "pending"}, {"text": "just a line", "status": "pending"}]
     with pytest.raises(ToolError):
         ws.update_tasks("  \n")
+    as_json = [{"content": "read", "status": "completed"}, {"content": "fix", "status": "in_progress"}, {"text": "test", "status": "pending"}, "tell"]
+    want = [("read", "done"), ("fix", "active"), ("test", "pending"), ("tell", "pending")]
+    tool = next(t for t in ws.tools() if t.name == "update_tasks")
+    assert tool.args["tasks"]["type"] == "string"  # what the model is told stays one short string
+    for sent in (as_json, json.dumps(as_json), json.dumps(as_json, indent=2), json.dumps({"todos": as_json})):
+        ws.tasks = []
+        assert "1 of 4" in tool.invoke({"tasks": sent})
+        assert [(t["text"], t["status"]) for t in ws.tasks] == want
+    for sent, first in ((json.dumps([{"subject": "A"}]), "A"), (json.dumps({"tasks": "a\nb"}), "a"), ('[{"odd": 1}]', '[{"odd": 1}]')):
+        ws.update_tasks(sent)
+        assert ws.tasks[0]["text"] == first  # never an empty list
+    ws.update_tasks("[ ] keep [brackets] as they are")
+    assert ws.tasks[0]["text"] == "keep [brackets] as they are"
     s = Session(fake(call("update_tasks", tasks="[>] one\n[ ] two"), AIMessage("ok")), Workspace(proj))
     events = list(s.ask("plan it"))
     assert ("tasks", {"items": [{"text": "one", "status": "active"}, {"text": "two", "status": "pending"}]}) in events
