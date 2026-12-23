@@ -8,6 +8,7 @@ import {
 import { ACCENTS, EFFECTS, contrastRatio, withThemeColor, type ColorField, type EffectChoice, type Phosphor, type ThemeChoice, type ThemeColors, type ThemeStyle } from '../ui-theme/appearance'
 import { THEME_PALETTES, paletteFromColor, samePalette } from '../ui-theme/palettes'
 import { Icon, type IconName } from '../ui-primitives/Icon'
+import { SchedulesTab } from './Schedules'
 import { PluginsTab } from './Plugins'
 
 const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
@@ -15,6 +16,7 @@ const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
   { id: 'agent', label: 'Agent', icon: 'shield' },
   { id: 'plugins', label: 'Plugins', icon: 'bolt' },
   { id: 'tools', label: 'Tools (MCP)', icon: 'plug' },
+  { id: 'schedules', label: 'Schedules', icon: 'clock' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
 ]
 
@@ -772,6 +774,7 @@ export function Settings() {
             {tab === 'models' && <ModelsTab />}
             {tab === 'plugins' && <PluginsTab />}
             {tab === 'tools' && <ToolsTab />}
+            {tab === 'schedules' && <SchedulesTab />}
             {tab === 'appearance' && <AppearanceTab />}
           </div></div>
         </div>

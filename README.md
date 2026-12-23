@@ -652,8 +652,12 @@ edits and commands are refused unless an allow rule matches them. Give a recipe
 stopped after 30 minutes. If the computer was asleep at a run's time, the recipe runs once
 when it wakes, without catching up on every missed run. On macOS and Linux one login job
 (launchd, or a systemd user timer) checks every minute; it is added with the first recipe
-and removed with the last. Elsewhere, run `vesper schedule tick` every minute from the
-system's task scheduler.
+and removed with the last. On Windows and with the AppImage, recipes run while the desktop app
+is open; to run them always, start `vesper schedule tick` every minute from the system's task
+scheduler.
+
+In the desktop app, Settings → Schedules does all of this with a form, and opens the chat of the
+last run.
 
 ## Reviews on GitHub
 

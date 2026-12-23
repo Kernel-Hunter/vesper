@@ -8,6 +8,7 @@ Modes:
   --engine    for the Electron shell: start the API, print one handshake line on
               stdout, and exit as soon as stdin closes (parent quit or crashed).
   --serve     API only, for development; prints the URL to open.
+  --cli ...   the terminal app, for what the packaged app starts itself (scheduled runs).
   --smoke     prove a packaged build starts, using a throwaway home folder.
 
 Handshake printed by --engine once the server is listening (one line, flushed):
@@ -214,8 +215,11 @@ def adopt_login_path(timeout: float = 5.0) -> None:
 
 def engine_mode() -> int:
     """`--engine`: child process of the Electron shell."""
+    from vesper import schedules
+
     token = _token()
     app, port, thread = start_server(token, _port())
+    schedules.keep_ticking()
     sys.stdout.write(f"{READY_PREFIX} {json.dumps({'port': port, 'token': token})}\n")
     sys.stdout.flush()
     # Electron gives the engine 3 seconds after closing stdin; running answers get 2 of them to save.
@@ -242,7 +246,7 @@ def smoke_test() -> int:
     page = urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10).read()
     import importlib
 
-    for name in ("mcp", "commands", "documents", "webtools", "attachments"):  # loaded lazily: prove they are packaged
+    for name in ("mcp", "commands", "documents", "webtools", "attachments", "schedules", "tui"):  # loaded lazily: prove they are packaged
         importlib.import_module(f"vesper.{name}")
     extras = {}
     for path in ("/api/mcp", "/api/commands"):
@@ -266,6 +270,11 @@ def serve_only():
 
 
 def main():
+    if sys.argv[1:2] == ["--cli"]:
+        from vesper.tui import main as terminal
+
+        sys.argv[1:2] = []
+        sys.exit(terminal())
     if "--smoke" in sys.argv:
         sys.exit(smoke_test())
     if "--engine" in sys.argv:
@@ -276,6 +285,9 @@ def main():
 
     token = secrets.token_urlsafe(24)
     _, port, _ = start_server(token)
+    from vesper import schedules
+
+    schedules.keep_ticking()
     url = f"http://127.0.0.1:{port}/#token={token}"
 
     if not _app_mode_browser(url):

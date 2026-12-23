@@ -9,6 +9,9 @@ is due as its own `vesper schedule run NAME` process, which runs the one-shot pa
 (`vesper --json PROMPT`) with a time limit and records the result. Every run is saved as a
 normal conversation, so `vesper sessions`, `vesper -r ID` and the desktop app show it.
 
+The desktop app starts what is due as well while it is open (`keep_ticking`), so schedules work where
+there is no login job: on Windows and in an AppImage. The lock keeps the two from starting a run twice.
+
 When a run was missed (the computer slept), the next tick runs it once; there is no backlog.
 Nobody can answer an approval in a scheduled run, so in `ask` mode (the default) edits and
 commands are refused unless an allow rule matches; `auto-edit` and `yolo` are per recipe.
@@ -26,6 +29,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -109,10 +113,15 @@ def last_slot(spec: dict, now: float) -> float | None:
     return None
 
 
+def _since(recipe: dict, now: float) -> float:
+    """From when a scheduled time counts: the last run, or a later change of the recipe."""
+    return max(recipe.get("last_run") or 0, recipe.get("created") or 0) or now
+
+
 def next_time(recipe: dict, now: float) -> float:
     spec = parse_when(recipe["when"])
     if "every" in spec:
-        return max(now, (recipe.get("last_run") or recipe.get("created") or now) + spec["every"])
+        return max(now, _since(recipe, now) + spec["every"])
     today = dt.datetime.fromtimestamp(now).date()
     for ahead in range(8):
         day = today + dt.timedelta(days=ahead)
@@ -128,7 +137,7 @@ def is_due(recipe: dict, now: float) -> bool:
     if recipe.get("paused"):
         return False
     spec = parse_when(recipe["when"])
-    since = recipe.get("last_run") or recipe.get("created") or now
+    since = _since(recipe, now)
     if "every" in spec:
         return now - since >= spec["every"]
     slot = last_slot(spec, now)
@@ -182,21 +191,44 @@ def update(name: str, **fields) -> dict:
         return recipe
 
 
+def _checked(fields: dict) -> dict:
+    """The parts of a recipe the user writes, as they are saved. Raises ScheduleError on a wrong one."""
+    out = dict(fields)
+    if "prompt" in out:
+        out["prompt"] = out["prompt"].strip()
+        if not out["prompt"]:
+            raise ScheduleError("The recipe needs a prompt.")
+    if "folder" in out:
+        if not str(out["folder"]).strip():
+            raise ScheduleError("Choose the folder to work in.")
+        folder = Path(out["folder"]).expanduser().resolve()
+        if not folder.is_dir():
+            raise ScheduleError(f"{folder} is not a folder.")
+        out["folder"] = str(folder)
+    if out.get("mode", "ask") not in MODES:
+        raise ScheduleError(f"Mode must be one of: {', '.join(MODES)}.")
+    if "when" in out:
+        parse_when(out["when"])
+        out["when"] = " ".join(out["when"].split())
+    return out
+
+
+def change(name: str, now: float | None = None, **fields) -> dict:
+    """Changes the prompt, folder, times, mode or model. Times that passed before the change are not missed runs."""
+    return update(name, **_checked(fields), created=now or time.time())
+
+
+def pause(name: str, on: bool, now: float | None = None) -> dict:
+    """Stops or continues a recipe. What it would have run during the pause is not run after it."""
+    return update(name, paused=on, **({} if on else {"created": now or time.time()}))
+
+
 def add(name: str, prompt: str, folder: Path, when: str, mode: str = "ask", model: str | None = None,
         now: float | None = None) -> dict:
     if not NAME.match(name):
         raise ScheduleError("A name is letters, digits, dots, dashes or underscores, up to 40 characters.")
-    if not prompt.strip():
-        raise ScheduleError("The recipe needs a prompt.")
-    folder = Path(folder).expanduser().resolve()
-    if not folder.is_dir():
-        raise ScheduleError(f"{folder} is not a folder.")
-    if mode not in MODES:
-        raise ScheduleError(f"Mode must be one of: {', '.join(MODES)}.")
-    parse_when(when)
-    recipe = {"name": name, "prompt": prompt.strip(), "folder": str(folder), "when": " ".join(when.split()),
-              "mode": mode, "model": model or None, "paused": False, "created": now or time.time(),
-              "last_run": None, "pid": None, "last": None}
+    recipe = {"name": name, **_checked({"prompt": prompt, "folder": folder, "when": when, "mode": mode}), "model": model or None,
+              "paused": False, "created": now or time.time(), "last_run": None, "pid": None, "last": None}
     with locked():
         recipes = load()
         if any(r["name"] == name for r in recipes):
@@ -248,8 +280,20 @@ def _alive_windows(pid) -> bool:
 
 
 def vesper_command() -> list[str]:
-    """How to start Vesper again: the same Python, so a run uses the installed version."""
+    """How to start Vesper again: the same Python (or the app's own engine), so a run uses the installed version."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--cli"]
     return [sys.executable, "-c", "import sys; from vesper.tui import main; sys.exit(main())"]
+
+
+def job_command() -> list[str] | None:
+    """What the login job starts. None when this app's place is gone once it quits (an AppImage, a disk image)
+    and the terminal app is not installed either."""
+    if getattr(sys, "frozen", False) and ("APPIMAGE" in os.environ or "/AppTranslocation/" in sys.executable
+                                          or sys.executable.startswith("/Volumes/")):
+        found = shutil.which("vesper")
+        return [found] if found else None
+    return vesper_command()
 
 
 def run(name: str, limit: int = RUN_LIMIT) -> dict:
@@ -324,6 +368,31 @@ def _stop(proc) -> None:
     except subprocess.TimeoutExpired:
         _kill(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
         proc.wait()
+
+
+def start(name: str) -> None:
+    """Runs one recipe now, in its own process."""
+    with locked():
+        recipes = load()
+        recipe = _find(recipes, name)
+        if alive(recipe.get("pid")):
+            raise ScheduleError(f"{name} is already running.")
+        recipe.update(last_run=time.time(), pid=_spawn(name))
+        save(recipes)
+
+
+def keep_ticking(every: float = 30) -> threading.Event:
+    """Starts what is due while this process lives. Set the returned event to end it."""
+    stop = threading.Event()
+
+    def rounds() -> None:
+        while not stop.wait(every):
+            with contextlib.suppress(Exception):  # a full disk now must not end schedules for good
+                if path().exists():
+                    tick()
+
+    threading.Thread(target=rounds, daemon=True, name="schedules").start()
+    return stop
 
 
 def tick(now: float | None = None, spawn=None) -> list[str]:
@@ -437,7 +506,10 @@ def job_installed() -> bool:
 
 def install_job() -> str | None:
     """Starts the every-minute tick at login. Returns why it could not, or None."""
-    args = vesper_command() + ["schedule", "tick"]
+    program = job_command()
+    if program is None:
+        return "Schedules run while Vesper is open. Move the app to a permanent place, or install the terminal app, to run them always."
+    args = program + ["schedule", "tick"]
     log = log_path()
     log.parent.mkdir(parents=True, exist_ok=True)
     if sys.platform == "darwin":
@@ -454,8 +526,8 @@ def install_job() -> str | None:
         _sh(["systemctl", "--user", "daemon-reload"])
         done = _sh(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"])
         return None if done.returncode == 0 else f"systemd did not start it: {done.stderr.strip() or done.returncode}"
-    return ("Schedules run by themselves on macOS and Linux. Here, run  vesper schedule tick  every minute "
-            "from the system's task scheduler.")
+    return ("Schedules run while the Vesper app is open. To run them always, let the system's task scheduler start "
+            "vesper schedule tick  every minute.")
 
 
 def remove_job() -> None:
@@ -483,9 +555,10 @@ def _ago(seconds: float) -> str:
 
 def describe(recipe: dict, now: float) -> dict:
     """One recipe for `list`: its next run and how the last one went."""
+    next_at = None
     try:
-        upcoming = ("paused" if recipe.get("paused")
-                    else dt.datetime.fromtimestamp(next_time(recipe, now)).strftime("%a %H:%M"))
+        next_at = None if recipe.get("paused") else next_time(recipe, now)
+        upcoming = "paused" if next_at is None else dt.datetime.fromtimestamp(next_at).strftime("%a %H:%M")
     except ScheduleError as exc:
         upcoming = str(exc)
     last = recipe.get("last") or {}
@@ -499,7 +572,8 @@ def describe(recipe: dict, now: float) -> dict:
         state = f"failed {_ago(now - last.get('at', now))} ago: {last.get('error') or 'unknown error'}"
     return {"name": recipe["name"], "when": recipe["when"], "mode": recipe.get("mode", "ask"),
             "folder": recipe["folder"], "next": upcoming, "last": state, "session": last.get("session"),
-            "prompt": recipe["prompt"]}
+            "prompt": recipe["prompt"], "model": recipe.get("model"), "paused": bool(recipe.get("paused")),
+            "running": state == "running", "next_at": next_at, "result": recipe.get("last")}
 
 
 USAGE = """usage: vesper schedule add NAME (--at WHEN | --every N) [-C DIR] [--mode MODE] [--model P/M] PROMPT
@@ -581,7 +655,7 @@ def command(argv: list[str]) -> int:
                 out_console.print(f"Saved as a conversation: vesper -r {result['session'][:8]}", highlight=False)
             return 0 if result.get("ok") else 1
         if action in ("pause", "resume"):
-            update(name, paused=action == "pause")
+            pause(name, action == "pause")
             out_console.print(f"{name} is {'paused' if action == 'pause' else 'back on'}.", highlight=False)
             return 0
         if action in ("rm", "remove", "delete"):

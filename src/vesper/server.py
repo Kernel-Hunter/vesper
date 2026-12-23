@@ -1376,6 +1376,54 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         except plugins.PluginError as exc:
             raise HTTPException(400, str(exc)) from None
 
+    def schedule_rows(note: str | None = None) -> dict:
+        from vesper import schedules
+
+        now = time.time()
+        return {"schedules": [schedules.describe(r, now) for r in schedules.load()], "background": schedules.job_installed(), "note": note}
+
+    @app.get("/api/schedules", dependencies=[Depends(auth)])
+    def schedules_list():
+        return schedule_rows()
+
+    @app.post("/api/schedules", dependencies=[Depends(auth)])
+    async def schedules_change(request: Request):
+        """{"action": "add" | "change", "name", "prompt", "folder", "when", "mode", "model"?} |
+        {"action": "run" | "pause" | "resume" | "remove", "name"}"""
+        from vesper import schedules
+
+        body = await json_body(request)
+        body = body if isinstance(body, dict) else {}
+        action, name = body.get("action"), body.get("name")
+        fields = {k: body[k] for k in ("prompt", "folder", "when", "mode", "model") if body.get(k) is not None}
+        if not isinstance(name, str) or not all(isinstance(v, str) and len(v) <= 20_000 for v in fields.values()):
+            raise HTTPException(400, "A schedule needs a name, a prompt, a folder and a time.")
+
+        def act() -> dict:
+            note = None
+            if action == "add":
+                schedules.add(name, fields.get("prompt", ""), fields.get("folder", ""), fields.get("when", ""),
+                              fields.get("mode", "ask"), fields.get("model"))
+                note = None if schedules.job_installed() else schedules.install_job()
+            elif action == "change":
+                schedules.change(name, **fields)
+            elif action in ("pause", "resume"):
+                schedules.pause(name, action == "pause")
+            elif action == "run":
+                schedules.start(name)
+            elif action == "remove":
+                schedules.remove(name)
+                if not schedules.load():
+                    schedules.remove_job()
+            else:
+                raise HTTPException(400, "Unknown action.")
+            return schedule_rows(note)
+
+        try:
+            return await run_in_threadpool(act)
+        except (schedules.ScheduleError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
     @app.get("/api/plugins", dependencies=[Depends(auth)])
     def plugins_list():
         from vesper import plugins

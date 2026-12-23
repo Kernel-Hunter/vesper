@@ -2099,7 +2099,11 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
     {"type": "token" | "tool_start" | "tool_end" | ..., ...} and a last {"type": "result", ...}.
     Returns the exit code: 0 done, 1 an error, 2 wrong use, 3 a limit was reached, 130 stopped.
     """
+    session = None
+
     def emit(kind: str, data: dict) -> None:
+        if kind == "result" and session is not None and session._saved:
+            data = {"session": session.id, **data}  # a run that failed is saved too
         print(json.dumps({"type": kind, **data}, ensure_ascii=False, default=str), flush=True)
 
     from vesper import providers as prov

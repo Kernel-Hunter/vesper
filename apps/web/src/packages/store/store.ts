@@ -87,7 +87,7 @@ export interface Attachment {
   preview?: string
 }
 
-export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'appearance'
+export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'schedules' | 'appearance'
 
 /** The first line of a request as a title, never cut in the middle of a word. */
 export function shortTitle(text: string): string {
@@ -1015,6 +1015,7 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/delete', hint: 'delete this conversation' },
   { name: '/model', hint: 'pick a model, or name one: /model groq/openai/gpt-oss-120b' },
   { name: '/permissions', hint: 'what runs without asking' },
+  { name: '/schedule', hint: 'tasks Vesper does by itself at set times' },
   { name: '/check', hint: 'tests or lint after edits: /check npm test, /check off' },
 ]
 
@@ -1066,6 +1067,7 @@ export function runCommand(text: string): boolean {
     case '/plan': void togglePlan(); return true
     case '/new': case '/clear': newChat(); return true
     case '/transcript': case '/verbose': toggleTranscript(); return true
+    case '/schedule': case '/schedules': openSettings('schedules'); return true
     case '/permissions': case '/think': openSettings('agent'); return true
     case '/model': case '/key': {
       const [, id = '', model = ''] = /^([\w-]+)\/(\S+)$/.exec(rest[0] ?? '') ?? []
@@ -1107,6 +1109,8 @@ export async function respond(chatId: string, msgId: string, approvalId: string,
 
 // ---------------- the working folder ----------------
 export const canPickFolder = isDesktop
+/** Asks for a folder and changes nothing. */
+export const askFolder = async (): Promise<string | null> => (await desktop()?.pickFolder?.()) ?? null
 
 /** Native folder dialog in the desktop app; the Agent settings tab everywhere else. */
 export async function pickFolder(): Promise<void> {

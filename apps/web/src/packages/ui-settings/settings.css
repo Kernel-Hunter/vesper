@@ -286,3 +286,20 @@
   .mcp-row:not(.plugin-offer) { justify-content: flex-end; }
   .mcp-row:not(.plugin-offer) .mcp-main { flex-basis: 100%; }
 }
+
+/* Schedules */
+.sched-row > .presence { flex-basis: 100%; min-width: 0; }
+.sched-row .dim { overflow: hidden; text-overflow: ellipsis; }
+.sched-prompt { margin: 2px 0 6px; font-size: 13px; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.sched-row .mcp-detail .set-desc { margin: 0 0 6px; overflow-wrap: anywhere; }
+.sched-form { display: flex; flex-direction: column; gap: 11px; padding: 4px 1px 2px; }
+.sched-form label { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--text-2); }
+.sched-form textarea { resize: vertical; line-height: 1.5; min-height: 64px; height: auto; padding-top: 8px; padding-bottom: 8px; }
+.sched-form .set-desc { margin: -4px 0 0; }
+.sched-form .set-desc.sched-warn { color: var(--warn); }
+.sched-line { display: flex; flex-wrap: wrap; gap: 10px; }
+.sched-line .grow { flex: 1 1 200px; }
+.sched-folder { display: flex; gap: 8px; }
+.sched-folder .input { flex: 1; min-width: 0; }
+.sched-new { margin-top: 10px; }
+.sched-note { margin: 10px 0 0; }
