@@ -208,6 +208,9 @@ def test_task_list_tool(proj):
         ws.tasks = []
         assert "1 of 4" in tool.invoke({"tasks": sent})
         assert [(t["text"], t["status"]) for t in ws.tasks] == want
+    for sent, first in ((json.dumps([{"subject": "A"}]), "A"), (json.dumps({"tasks": "a\nb"}), "a"), ('[{"odd": 1}]', '[{"odd": 1}]')):
+        ws.update_tasks(sent)
+        assert ws.tasks[0]["text"] == first  # never an empty list
     ws.update_tasks("[ ] keep [brackets] as they are")
     assert ws.tasks[0]["text"] == "keep [brackets] as they are"
     s = Session(fake(call("update_tasks", tasks="[>] one\n[ ] two"), AIMessage("ok")), Workspace(proj))

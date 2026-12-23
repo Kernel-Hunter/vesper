@@ -106,7 +106,7 @@ def build(session: Session, child: Workspace):
 
 
 def run(session: Session, task: str, number: int) -> str:
-    from vesper.coder import split_thinking, text_of
+    from vesper.coder import CutOnStop, split_thinking, text_of
 
     parent = session.workspace
     if not task.strip():
@@ -128,7 +128,7 @@ def run(session: Session, task: str, number: int) -> str:
         out_of_steps = False
         try:
             agent = build(session, child)
-            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * MAX_STEPS + 1},
+            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * MAX_STEPS + 1, "callbacks": [CutOnStop(parent)]},
                                        stream_mode="updates"):
                 for data in (update or {}).values():
                     for m in (data.get("messages", []) if isinstance(data, dict) else []):

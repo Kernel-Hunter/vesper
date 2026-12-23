@@ -66,9 +66,12 @@ function Checks({ workspace }: { workspace: string }) {
   </Fact>
 }
 
-function EnvironmentCard({ workspace, home, info, busy, title }: { workspace: string; home: string; info: Surroundings | null; busy: boolean; title: string }) {
+function EnvironmentCard({ workspace, home, info, busy: answering, title }: { workspace: string; home: string; info: Surroundings | null; busy: boolean; title: string }) {
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const closeMenu = useCallback(() => setMenu(null), [])
+  const [doing, setDoing] = useState(false) // a copy or a merge takes a moment: no second click meanwhile
+  const busy = answering || doing
+  const act = (...args: Parameters<typeof gitAction>): void => { setDoing(true); void gitAction(...args).finally(() => setDoing(false)) }
   const mac = /Mac/.test(navigator.userAgent)
   const git = info?.git.repo ? info.git as GitState : null
   const discard = (): void => {
@@ -76,7 +79,7 @@ function EnvironmentCard({ workspace, home, info, busy, title }: { workspace: st
     if (!wt) return
     const [files, commits] = wt.lost
     const lost = [files && `${files} changed file${files === 1 ? '' : 's'}`, commits && `${commits} unmerged commit${commits === 1 ? '' : 's'}`].filter(Boolean)
-    if (window.confirm(`Delete this copy and its branch ${wt.branch}${lost.length ? `, with ${lost.join(' and ')}` : ''}? This cannot be undone.`)) void gitAction('discard')
+    if (window.confirm(`Delete this copy and its branch ${wt.branch}${lost.length ? `, with ${lost.join(' and ')}` : ''}? This cannot be undone.`)) act('discard')
   }
   const ready = info?.servers.filter(s => s.status === 'ready').length ?? 0
   const failed = info?.servers.filter(s => s.status === 'failed').length ?? 0
@@ -103,13 +106,13 @@ function EnvironmentCard({ workspace, home, info, busy, title }: { workspace: st
     {git && (git.worktree ? <div className="rail-open flat">
       <p>A separate copy, started from {git.worktree.base || 'HEAD'}. The main folder and other chats stay as they are.</p>
       <div className="rail-actions">
-        <button type="button" className="btn sm ghost" disabled={busy} onClick={() => void gitAction('merge')}>Merge into {git.worktree.base || 'main folder'}</button>
+        <button type="button" className="btn sm ghost" disabled={busy} onClick={() => act('merge')}>Merge into {git.worktree.base || 'main folder'}</button>
         <button type="button" className="btn sm ghost danger" disabled={busy} onClick={discard}>Delete copy…</button>
       </div>
     </div> : <Switch on={false} disabled={busy} label="Work in a separate copy" title="A worktree on its own branch. Merge it back when the work is done."
-      onChange={() => void gitAction('worktree', title)} />)}
+      onChange={() => act('worktree', title)} />)}
     {git && <Switch on={git.auto} disabled={busy} label="Commit every answer" title="Commits the files Vesper changed after each answer. Undo takes the commit back."
-      onChange={on => void gitAction(on ? 'auto_on' : 'auto_off')} />}
+      onChange={on => act(on ? 'auto_on' : 'auto_off')} />}
     <div className="rail-rule" />
     <Checks workspace={workspace} />
     {info && <Fact icon="doc" label="Instructions" value={info.instructions.length || 'None'}>

@@ -34,6 +34,7 @@ from pathlib import Path
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import after_model, before_model, wrap_model_call
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import (
     AIMessage,
     AIMessageChunk,
@@ -111,6 +112,20 @@ def reasoning_of(msg: BaseMessage) -> str:
 
 class Halted(Exception):
     """The turn was stopped while it waited to try a failed model call again."""
+
+
+class CutOnStop(BaseCallbackHandler):
+    """Ends a model call at its next piece once the turn is stopped. Without it the model writes on to the
+    end of its answer unseen: it costs tokens, and the chat stays locked until then."""
+
+    raise_error = True
+
+    def __init__(self, workspace: Workspace) -> None:
+        self.workspace = workspace
+
+    def on_llm_new_token(self, token, **kwargs) -> None:
+        if self.workspace.stopped:
+            raise Halted
 
 
 class ThinkSplitter:
@@ -1413,8 +1428,18 @@ class Session:
         """Ask the small model for a short title of a new conversation. Returns it ("" when none)."""
         if self.small_llm is None or self.store is None or not self._saved:
             return ""
+        from vesper import providers as prov
+
+        asked = [SystemMessage(TITLE_PROMPT), HumanMessage(first_text[:2000])]
         try:
-            reply = self.small_llm.invoke([SystemMessage(TITLE_PROMPT), HumanMessage(first_text[:2000])])
+            try:
+                reply = self.small_llm.invoke(asked)
+            except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
+                fixed = prov.adapt(self.small_llm, exc)
+                if fixed is None:
+                    raise
+                self.small_llm = fixed
+                reply = fixed.invoke(asked)
         except Exception as exc:  # noqa: BLE001 - the first words of the message stay the title
             self._log("error", detail={"error": f"title: {type(exc).__name__}: {exc}"[:2000]})
             return ""
@@ -1689,7 +1714,7 @@ class Session:
         try:
             steps = self._agent_for_cwd().stream(
                 {"messages": messages},
-                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1)},
+                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1), "callbacks": [CutOnStop(self.workspace)]},
                 stream_mode=["messages", "updates", "values", "custom"],
             )
             for mode, chunk in steps:
@@ -1810,7 +1835,7 @@ class Session:
         yield "usage", usage
         if unused:  # sent too late for this turn: the front end sends them as new messages
             yield "unsteered", {"texts": unused}
-        if new_chat and (title := self.name_with_small_model(shown or text)):
+        if new_chat and not self.workspace.stopped and (title := self.name_with_small_model(shown or text)):
             yield "title", {"title": title}
         yield "done", {}
 

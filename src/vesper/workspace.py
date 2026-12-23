@@ -164,7 +164,9 @@ _MARKS = {"done": "x", "completed": "x", "complete": "x", "active": ">", "in_pro
 
 
 def as_lines(value) -> str:
-    """One item per line. Many models send such a list as JSON, the way other agents' tools want it."""
+    """One item per line. Many models send such a list as JSON, the way other agents' tools want it.
+    What is not understood comes back as it was sent, never as nothing."""
+    sent = value
     if isinstance(value, str):
         if not value.lstrip().startswith(("[{", '["', "[\n", '{"')):
             return value
@@ -173,15 +175,19 @@ def as_lines(value) -> str:
         except ValueError:
             return value
     if isinstance(value, dict):  # {"tasks": [...]}
-        value = next((v for v in value.values() if isinstance(v, list)), [value])
+        value = next((v for v in value.values() if isinstance(v, list)), None) or value.get("tasks") or value.get("todos") or [value]
+    if isinstance(value, str):
+        return value
     lines = []
     for item in value if isinstance(value, list) else []:
         if isinstance(item, dict):
-            text = next((str(item[k]) for k in ("text", "content", "title", "task", "label", "description", "name") if item.get(k)), "")
+            text = next((str(item[k]) for k in ("text", "content", "subject", "title", "task", "label", "option", "value", "description", "name") if item.get(k)), "")
             status = str(item.get("status") or "").lower()
             item = f"[{_MARKS.get(status, ' ')}] {text}" if status and text else text
         lines.append(" ".join(str(item).split()))
-    return "\n".join(lines)
+    if lines and all(lines):
+        return "\n".join(lines)
+    return sent if isinstance(sent, str) else json.dumps(sent, ensure_ascii=False)
 
 
 Lines = Annotated[str, BeforeValidator(lambda v: as_lines(v) if isinstance(v, (list, dict)) else v)]

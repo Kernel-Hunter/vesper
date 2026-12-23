@@ -387,7 +387,8 @@ def _patience(p: Provider, thinking: str) -> dict:
     if p.local:
         return {}
     quiet = 300 if p.id == "openai" or thinking != "off" else SILENCE_S
-    return {"timeout": (20, quiet, 60, 20), "max_retries": 0, "streaming": True}  # connect, read, write, wait for a free connection
+    # The timeouts: connect, read, write, wait for a free connection.
+    return {"timeout": (20, quiet, 60, 20), "max_retries": 0, "streaming": True, "stream_usage": True}
 
 
 def get_llm(provider: str | None = None, model: str | None = None, temperature: float = 0,
@@ -496,6 +497,7 @@ OPTIONAL_SETTINGS = {
     "reasoning": ("reasoning_effort", "reasoning"),
     "thinking": ("thinking", "output_config", "reasoning"),
     "think": ("reasoning",),
+    "stream_options": ("stream_usage",),  # the token counts of a streamed answer
 }
 
 

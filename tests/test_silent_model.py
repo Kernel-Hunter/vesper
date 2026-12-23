@@ -102,6 +102,10 @@ def slow_words():
                          "choices": [{"index": 0, "delta": {"role": "assistant", "content": word}, "finish_reason": None}]}
                 self.wfile.write(f"data: {json.dumps(piece)}\n\n".encode())
                 self.wfile.flush()
+            if bodies[-1].get("stream_options", {}).get("include_usage"):
+                counts = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m", "choices": [],
+                          "usage": {"prompt_tokens": 700, "completion_tokens": 5, "total_tokens": 705}}
+                self.wfile.write(f"data: {json.dumps(counts)}\n\n".encode())
             self.wfile.write(b"data: [DONE]\n\n")
 
         def log_message(self, *a):
@@ -123,6 +127,63 @@ def test_a_helper_may_take_longer_than_the_silence_and_waits_out_a_rate_limit(tm
     s = Session(prov.get_llm("nvidia", "m"), Workspace(tmp_path, mode="yolo"), None, provider="nvidia", model="m")
     assert "one two three four five" in subagents.run(s, "count", 1)
     assert len(bodies) == 2 and bodies[-1]["stream"] is True
+    assert s._helper_tokens["input"] == 700  # the provider's own count, also when streamed
+
+
+def test_a_provider_that_refuses_to_count_is_asked_without(monkeypatch):
+    monkeypatch.setenv("NVIDIA_API_KEY", "not-a-key")
+    llm = prov.get_llm("nvidia", "m")
+    said = Exception("422: [{'type': 'extra_forbidden', 'loc': ['body', 'stream_options'], 'msg': 'Extra inputs are not permitted'}]")
+    assert llm.stream_usage is True and prov.adapt(llm, said).stream_usage is None
+
+
+def test_stop_cuts_the_answer_the_model_is_writing(tmp_path, monkeypatch):
+    """The provider sees the connection close; nothing goes on writing, and being paid for, unseen."""
+    sent, gone = [], threading.Event()
+
+    class Endless(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["content-length"]))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.end_headers()
+            try:
+                for i in range(400):
+                    piece = {"id": "x", "object": "chat.completion.chunk", "created": 1, "model": "m",
+                             "choices": [{"index": 0, "delta": {"role": "assistant", "content": f"w{i} "}, "finish_reason": None}]}
+                    self.wfile.write(f"data: {json.dumps(piece)}\n\n".encode())
+                    self.wfile.flush()
+                    sent.append(i)
+                    time.sleep(0.02)
+            except OSError:
+                gone.set()
+
+        def log_message(self, *a):
+            pass
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endless)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(prov, "_base_url", lambda p: f"http://127.0.0.1:{server.server_port}/v1")
+    monkeypatch.setenv("NVIDIA_API_KEY", "not-a-key")
+    s = Session(prov.get_llm("nvidia", "m"), Workspace(tmp_path, mode="yolo"), None, provider="nvidia", model="m")
+    try:
+        began, events = time.monotonic(), []
+        for kind, data in s.ask("count"):
+            events.append(kind)
+            if kind == "token" and "w5" in data["text"]:
+                s.workspace.cancel()
+        assert time.monotonic() - began < 5 and events[-1] == "done" and "title" not in events
+        assert gone.wait(5) and len(sent) < 300
+        assert s.history[-1].content.startswith("w0 w1") and s.history[-1].content.endswith("[stopped]")
+        s.workspace.stopped = False
+        helper = threading.Timer(0.3, s.workspace.cancel)
+        helper.start()
+        began = time.monotonic()
+        subagents.run(s, "count", 1)
+        assert time.monotonic() - began < 5
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_what_counts_as_silence():
