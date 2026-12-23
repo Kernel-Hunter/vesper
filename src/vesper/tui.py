@@ -2090,7 +2090,8 @@ def _sum_cost(a: dict, b: dict) -> float | None:
 
 
 def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resume: dict | None = None,
-               json_out: bool = False, limits=None, schema: dict | None = None) -> int:
+               json_out: bool = False, limits=None, schema: dict | None = None,
+               piped: str = "", read_only: bool = False) -> int:
     """`vesper "question"`: the answer on stdout, tool activity on stderr, no prompts.
 
     Nobody can answer an approval prompt here, so in "ask" mode edits and commands are refused.
@@ -2112,7 +2113,7 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
     from vesper import permissions
 
     ws = Workspace(root, mode=mode, rules=permissions.load_rules("allow_commands"),
-                   hosts=permissions.load_rules("allow_hosts"))
+                   hosts=permissions.load_rules("allow_hosts"), confined=read_only)
 
     def on_sigint(signum, frame):  # stop a running command first, or it would outlive us
         ws.cancel()
@@ -2151,7 +2152,11 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
-        message, images = attach_mentions(ws, expand(root, question) or question, err_console)
+        message, images = attach_mentions(ws, (None if read_only else expand(root, question)) or question, err_console) if question else ("", [])
+        if piped:  # `git diff | vesper "write a commit message"`. An @name in it is no file to attach: others may have written it
+            def with_input(text: str) -> str:
+                return f"{text}\n\n<stdin>\n{piped}\n</stdin>" if text else piped
+            message, question = with_input(message), with_input(question)
         if schema is not None:
             from vesper import schema as js
 
@@ -2533,6 +2538,7 @@ def _dispatch(argv: list[str]) -> int:
     ap.add_argument("--mode", choices=list(MODES), help="ask (default), auto-edit, yolo or plan")
     ap.add_argument("--model", help="provider/model, e.g. openai/gpt-4.1-mini or ollama/llama3.2")
     ap.add_argument("--json", action="store_true", help="with a prompt: print one JSON object per event (for scripts and CI)")
+    ap.add_argument("--read-only", action="store_true", help="with a prompt: only read files of the folder; no edits, commands or web, nothing outside")
     ap.add_argument("--schema", metavar="FILE", help="with a prompt: answer with JSON that matches this JSON Schema (a file, or the schema itself)")
     ap.add_argument("--max-turns", type=positive, metavar="N", help="with a prompt: stop after N calls of the model")
     ap.add_argument("--max-time", type=duration, metavar="TIME", help="with a prompt: stop after this long, e.g. 90s, 10m or 1h")
@@ -2561,6 +2567,9 @@ def _dispatch(argv: list[str]) -> int:
         piped = piped[:MAX_PIPED_CHARS] + "\n[... input cut off]"
     one_shot = bool(args.prompt or piped)
 
+    if args.read_only and not one_shot:
+        err_console.print("--read-only needs a question: vesper --read-only \"how does the login work?\"", style=ERR)
+        return 2
     schema = None
     if args.schema is not None:
         from vesper import schema as js
@@ -2603,9 +2612,7 @@ def _dispatch(argv: list[str]) -> int:
 
     if one_shot:
         question = " ".join(args.prompt)
-        if piped:  # `git diff | vesper "write a commit message"`: the piped text comes with the question
-            question = f"{question}\n\n<stdin>\n{piped}\n</stdin>" if question else piped
-        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits, schema=schema)
+        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits, schema=schema, piped=piped, read_only=args.read_only)
 
     console.print()
     if not trust_folder(root):

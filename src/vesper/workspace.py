@@ -185,6 +185,7 @@ class Workspace:
     stopped: bool = False  # the user stopped the turn: tools refuse to start until the next one
     mcp_servers: list = field(default_factory=list, repr=False)  # MCP servers whose tools the agent gets
     jobs: dict = field(default_factory=dict, repr=False)  # background commands: {number: _Job}
+    confined: bool = False  # `--read-only`: reads files below the root and does nothing else
     parent: "Workspace | None" = field(default=None, repr=False)  # a helper's: stopping the parent stops it
     hooks: object = field(default=None, repr=False)  # hooks.Runner: the user's commands around each step
     _turn: threading.RLock = field(default_factory=threading.RLock, repr=False)
@@ -205,7 +206,10 @@ class Workspace:
             for part in raw.parts[1 if raw.anchor else 0:]:
                 if part.split(".")[0].rstrip(" ").upper() in DEVICE_NAMES:
                     raise ToolError(f"{part!r} is a reserved device name on Windows, not a file. Use another name.")
-        return (raw if raw.is_absolute() else self.root / raw).resolve()
+        found = (raw if raw.is_absolute() else self.root / raw).resolve()
+        if self.confined and not (found == self.root or self.root in found.parents and ".git" not in found.relative_to(self.root).parts):
+            raise ToolError(f"{path} is outside the folder this run may read.")
+        return found
 
     def rel(self, path: Path) -> str:
         """How a path is shown: relative inside the working directory, `~/...` or absolute outside."""
@@ -294,6 +298,8 @@ class Workspace:
                     budget[0] -= 1
                 if closed and permissions.guard("deny", "file", Path(dirpath) / name):
                     continue
+                if self.confined and os.path.islink(os.path.join(dirpath, name)):
+                    continue  # it can lead out of the folder; the file itself is found when it is inside
                 yield Path(dirpath) / name
 
     @staticmethod
@@ -403,7 +409,7 @@ class Workspace:
                     continue
                 if p.is_dir():
                     lines.append(f"{'  ' * level}{p.name}/")
-                    if level + 1 < depth:
+                    if level + 1 < depth and not (self.confined and p.is_symlink()):
                         walk(p, level + 1)
                 else:
                     try:
@@ -1088,6 +1094,8 @@ class Workspace:
 
         builtin = [list_files, read_file, glob, grep, change_directory, write_file, edit_file,
                    run_command, command_output, update_tasks, ask_user, remember, web_fetch, web_search]
+        if self.confined:
+            return [t for t in builtin if t.name in ("list_files", "read_file", "glob", "grep", "update_tasks")]
         from vesper import browser as br
 
         if br.find_binary() is not None:
@@ -1206,12 +1214,14 @@ def _middle(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     """Long output keeps its start and end; the middle is cut."""
     if len(text) <= limit:
         return text
+    text = hide_keys(text)  # before the cut: half a key would not be recognized later
     half = limit // 2
     return text[:half] + f"\n... ({len(text) - limit} characters cut) ...\n" + text[-half:]
 
 
 def _clip(line: str, limit: int = MAX_LINE_CHARS) -> str:
-    return line if len(line) <= limit else line[:limit] + " …"
+    # keys first: half a key at the cut would not be recognized later
+    return line if len(line) <= limit else hide_keys(line)[:limit] + " …"
 
 
 def _mtime(p: Path) -> float:

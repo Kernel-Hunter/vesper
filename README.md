@@ -520,6 +520,9 @@ vesper --schema '{"type":"object","required":["risky"],"properties":{"risky":{"t
   "does the last commit change how passwords are stored?" | jq .risky
 ```
 
+`--read-only` is for text you do not trust, such as a pull request of a stranger: Vesper can read the
+files of the folder and nothing else. No commands, no edits, no web, nothing outside the folder.
+
 A run nobody watches can have limits. It stops between two steps, keeps the work done so far
 and exits with code 3 (0 is done, 1 an error, 2 wrong use):
 
@@ -646,6 +649,46 @@ when it wakes, without catching up on every missed run. On macOS and Linux one l
 (launchd, or a systemd user timer) checks every minute; it is added with the first recipe
 and removed with the last. Elsewhere, run `vesper schedule tick` every minute from the
 system's task scheduler.
+
+## Reviews on GitHub
+
+Vesper can review pull requests and answer `@vesper` comments, with your own key and any model.
+Save the key as a repository secret and add `.github/workflows/vesper.yml`:
+
+```yaml
+name: Vesper
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  vesper:
+    if: github.event_name == 'pull_request' || contains(github.event.comment.body, '@vesper')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
+      - uses: Kernel-Hunter/vesper@v0.52.0
+        with:
+          model: google/gemini-2.5-flash
+          api_key: ${{ secrets.GEMINI_API_KEY }}
+```
+
+A review has a summary and remarks on the lines they are about. In a comment, `@vesper review` asks
+for a new one and `@vesper why is this loop needed?` gets an answer. Only people who can
+write to the repository can call it. Drafts and forks are not reviewed by themselves; a maintainer can ask.
+
+Vesper only reads the checked out files. It has no commands, no web and no edits there, and the
+model never gets the GitHub token or your other secrets. What it posts has no images and no links
+to other sites. `instructions` adds what your project cares about, `max_time` and `max_turns` keep the
+bill small, and `dry_run: "true"` writes the answer to the log only.
 
 ## When something does not work
 

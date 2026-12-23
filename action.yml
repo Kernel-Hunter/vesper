@@ -1,0 +1,64 @@
+name: Vesper
+description: Reviews pull requests and answers @vesper comments with the model you choose. It reads and never pushes.
+author: Karim Masmoudi
+branding:
+  icon: message-square
+  color: orange
+inputs:
+  model:
+    description: provider/model, for example google/gemini-2.5-flash or anthropic/claude-sonnet-5-6
+    required: true
+  api_key:
+    description: The key of that provider. Keep it in a repository secret.
+    required: true
+  github_token:
+    description: Used only to read the pull request and to post the answer. The model never gets it.
+    default: ${{ github.token }}
+  instructions:
+    description: What a review should look at, on top of bugs. For example "Check that public functions have tests."
+    default: ""
+  max_time:
+    description: Stop after this long
+    default: 10m
+  max_turns:
+    description: Stop after this many calls of the model
+    default: "40"
+  dry_run:
+    description: "true: write the answer to the log and post nothing"
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - id: plan
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        VESPER_INSTRUCTIONS: ${{ inputs.instructions }}
+        VESPER_DRY_RUN: ${{ inputs.dry_run }}
+      run: python -I "$GITHUB_ACTION_PATH/action/vesper_action.py" plan
+    - if: steps.plan.outputs.run == 'true'
+      shell: bash
+      run: |
+        # -I: nothing in the checked out code may stand in for a module
+        python -I -m venv "$RUNNER_TEMP/vesper-venv"
+        if [ -d "$RUNNER_TEMP/vesper-venv/Scripts" ]; then bin=Scripts; else bin=bin; fi
+        "$RUNNER_TEMP/vesper-venv/$bin/python" -I -m pip install -q "$GITHUB_ACTION_PATH"
+        echo "VESPER_PYTHON=$RUNNER_TEMP/vesper-venv/$bin/python" >> "$GITHUB_ENV"
+    - if: steps.plan.outputs.run == 'true'
+      shell: bash
+      env:
+        VESPER_MODEL: ${{ inputs.model }}
+        VESPER_API_KEY: ${{ inputs.api_key }}
+        VESPER_MAX_TIME: ${{ inputs.max_time }}
+        VESPER_MAX_TURNS: ${{ inputs.max_turns }}
+      run: '"$VESPER_PYTHON" -I "$GITHUB_ACTION_PATH/action/vesper_action.py" run'
+    - if: always() && steps.plan.outputs.run == 'true'
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github_token }}
+        VESPER_MODEL: ${{ inputs.model }}
+        VESPER_DRY_RUN: ${{ inputs.dry_run }}
+      run: python -I "$GITHUB_ACTION_PATH/action/vesper_action.py" post

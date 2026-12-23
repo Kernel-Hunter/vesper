@@ -324,7 +324,7 @@ def start_ollama(wait: float = 25) -> bool:
     return False
 
 
-FAKE_ANSWER = "Hello from the Vesper demo model."
+FAKE_ANSWER = os.getenv("VESPER_FAKE_ANSWER") or "Hello from the Vesper demo model."
 
 
 def fake_llm_enabled() -> bool:
@@ -347,7 +347,7 @@ def _fake_chat_model():
 
         def bind_tools(self, tools, **kwargs):
             names = {getattr(t, "name", "") for t in tools}
-            if "write_file" in names:
+            if "write_file" in names and not os.getenv("VESPER_FAKE_ANSWER"):
                 return FakeChat(messages=self.messages, folder=True, disable_streaming=True)
             return self
 
