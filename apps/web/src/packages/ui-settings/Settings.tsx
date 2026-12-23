@@ -37,29 +37,69 @@ const AGENT_MODES: { id: AgentMode; label: string; hint: string }[] = [
 ]
 const THINKING: Thinking[] = ['off', 'low', 'medium', 'high']
 
-/** Commands and web sites the user answered "always allow" to. */
+type RuleKind = 'commands' | 'hosts' | 'deny' | 'ask'
+const RULE_WORDS: Record<string, string> = { file: 'file or folder', site: 'web site', mcp: 'MCP server' }
+
+function RuleRow({ kind, rule, onRemove }: { kind: RuleKind; rule: string; onRemove: () => void }) {
+  const [first = '', ...rest] = rule.split(' ')
+  const about = kind === 'hosts' ? 'web site' : kind === 'commands' ? (rule.startsWith('mcp__') ? 'MCP tool' : 'command') : (RULE_WORDS[first] ?? 'command')
+  return (
+    <div className="rule-row">
+      {(kind === 'deny' || kind === 'ask') && <strong className={`rule-effect ${kind}`}>{kind === 'deny' ? 'Never' : 'Always ask'}</strong>}
+      <code title={rule}>{(kind === 'deny' || kind === 'ask') && RULE_WORDS[first] ? rest.join(' ') : rule}</code>
+      <span className="dim">{about}</span>
+      <button type="button" className="icon-btn sm" aria-label={`Remove the rule ${rule}`} title="Remove" onClick={onRemove}><Icon name="trash" size={14} /></button>
+    </div>
+  )
+}
+
+const RULE_ABOUT = [
+  { id: '', label: 'command', example: 'git push' }, { id: 'file ', label: 'file or folder', example: 'secrets or *.env' },
+  { id: 'site ', label: 'web site', example: 'example.com' }, { id: 'mcp ', label: 'MCP server', example: 'linear' },
+]
+
+/** What the agent may never do, what it always asks for, and what the user answered "always allow" to. */
 function Rules() {
   const [perms, setPerms] = useState<Permissions | null>(null)
+  const [effect, setEffect] = useState<'deny' | 'ask'>('deny')
+  const [about, setAbout] = useState('')
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
   useEffect(() => { api.permissions().then(setPerms, () => undefined) }, [])
   if (!perms) return null
-  const rows = [...perms.commands.map(rule => ({ kind: 'commands' as const, rule })), ...perms.hosts.map(rule => ({ kind: 'hosts' as const, rule }))]
+  const change = async (next: Promise<Permissions>): Promise<boolean> => {
+    setError('')
+    try { setPerms(await next); return true } catch (e) { setError((e as Error).message); return false }
+  }
+  const list = (kinds: RuleKind[]): { kind: RuleKind; rule: string }[] => kinds.flatMap(kind => (perms[kind] ?? []).map(rule => ({ kind, rule })))
+  const rows = (items: { kind: RuleKind; rule: string }[]) => (
+    <div className="rule-list">
+      {items.map(r => <RuleRow key={`${r.kind}:${r.rule}`} {...r} onRemove={() => void change(api.removePermission(r.kind, r.rule))} />)}
+    </div>
+  )
+  const guards = list(['deny', 'ask'])
+  const free = list(['commands', 'hosts'])
   return (
-    <Section title="Runs without asking" desc={`Rules you saved with "Always allow". Read-only commands such as ${perms.safe.slice(0, 4).join(', ')} never ask.`}>
-      {rows.length === 0 ? <p className="set-desc">No saved rules yet.</p> : (
-        <div className="rule-list">
-          {rows.map(r => (
-            <div key={`${r.kind}:${r.rule}`} className="rule-row">
-              <code>{r.rule}</code>
-              <span className="dim">{r.kind === 'hosts' ? 'web site' : r.rule.startsWith('mcp__') ? 'MCP tool' : 'command'}</span>
-              <button type="button" className="icon-btn sm" aria-label={`Remove the rule ${r.rule}`} title="Remove"
-                onClick={() => { api.removePermission(r.kind, r.rule).then(setPerms, () => undefined) }}>
-                <Icon name="trash" size={14} />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-    </Section>
+    <>
+      <Section title="Your rules" desc="These count in every mode, Full access too. They keep the agent from doing what you don't want; a program it runs can still do it.">
+        <form className="rule-add" onSubmit={e => { e.preventDefault(); void change(api.addPermission(effect, about + text)).then(ok => { if (ok) setText('') }) }}>
+          <select className="input" aria-label="What happens" value={effect} onChange={e => setEffect(e.target.value as 'deny' | 'ask')}>
+            <option value="deny">Never allow</option>
+            <option value="ask">Always ask for</option>
+          </select>
+          <select className="input" aria-label="What the rule is about" value={about} onChange={e => setAbout(e.target.value)}>
+            {RULE_ABOUT.map(a => <option key={a.id} value={a.id}>{a.label}</option>)}
+          </select>
+          <input className="input" aria-label="Name" value={text} maxLength={480} onChange={e => setText(e.target.value)} placeholder={RULE_ABOUT.find(a => a.id === about)?.example} />
+          <button type="submit" className="btn" disabled={!text.trim()}>Add</button>
+        </form>
+        <div role="status">{error && <p className="mcp-error">{error}</p>}</div>
+        {rows(guards)}
+      </Section>
+      <Section title="Runs without asking" desc={`Rules you saved with "Always allow". Read-only commands such as ${perms.safe.slice(0, 4).join(', ')} never ask.`}>
+        {free.length === 0 ? <p className="set-desc">No saved rules yet.</p> : rows(free)}
+      </Section>
+    </>
   )
 }
 

@@ -20,6 +20,7 @@ ACTIONS = {
     "transcript": ("c-o", "transcript view on or off"),
     "newline": (["escape enter", "c-j"], "new line in the message"),
     "clear": ([], "clear the message being typed"),
+    "editor": ("c-g", "write the message in your editor ($VISUAL or $EDITOR)"),
 }
 
 

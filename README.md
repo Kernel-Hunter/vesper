@@ -145,6 +145,14 @@ command line and all tool output, where the normal view prints one summary line 
 | `/verbose` or `Ctrl+O` | transcript view: thinking and full tool output while it works |
 | `/transcript` | print the whole conversation in detail: thinking, commands, edits, output |
 | `/export` | save the conversation as a Markdown file here (`/export html [path]` for a web page) |
+| `/btw` | a quick question on the side, answered from the conversation and not added to it |
+| `/copy` | copy the last answer; `/copy code` its last code block, `/copy code 2` the second |
+| `/diff` | what this conversation changed in your files; `/diff NAME` for one file |
+| `/context` | what fills the model's context window |
+| `/fork` | continue in a copy of the conversation; the original stays as it is |
+| `/init` | look at the project and write an `AGENTS.md` for it |
+| `/sound` | a sound when a long answer ends or Vesper waits for you: `/sound on`, `/sound off` |
+| `Ctrl+G` | write the message in your editor (`$VISUAL` or `$EDITOR`) |
 | `/status` | model, folder, session id, tokens used and how full the context is |
 | `/doctor` | checks the model, keys, sandbox, MCP servers, hooks and plugins, and says how to fix what is wrong |
 | `/plan` | plan mode on or off: Vesper reads and proposes a plan, and works after you approve it |
@@ -152,10 +160,10 @@ command line and all tool output, where the normal view prints one summary line 
 | `/git` | the git safety net: `/git auto on` commits each turn's changes; `/git worktree` gives this chat its own copy |
 | `/rewind` | go back to before one of your messages to change it; can also put files back |
 | `/checkpoints` | the files each of your messages changed; `/checkpoints N` puts them back as they were before it |
-| `/compact` | replace the older part of the conversation with a summary to free context |
+| `/compact` | replace the older part of the conversation with a summary to free context; `/compact WHAT TO KEEP` steers it |
 | `/plugin` | Claude Code plugins: `/plugin search`, `/plugin install NAME`, `/plugin list` |
 | `/mcp` | MCP servers, their status and tools; `/mcp approve`, `/mcp restart` |
-| `/permissions` | list the commands and web sites that run without asking; remove one |
+| `/permissions` | what runs without asking, always asks or is never allowed: `/permissions never git push`, `/permissions ask npm publish`, `/permissions remove N` |
 | `/think` | how hard reasoning models think: `off`, `low`, `medium`, `high` |
 | `/model`, `/key` | switch provider and model, set the API key |
 | `/mode` or `Shift+Tab` | cycle `ask`, `auto-edit`, `yolo`, `plan` |
@@ -499,6 +507,21 @@ commands there. Pass `--mode auto-edit` or `--mode yolo` when you want them.
 vesper --json --mode auto-edit "fix the failing test" | jq -c 'select(.type == "result")'
 ```
 
+A run nobody watches can have limits. It stops between two steps, keeps the work done so far
+and exits with code 3 (0 is done, 1 an error, 2 wrong use):
+
+```bash
+vesper --max-turns 30 --max-time 15m --max-cost 0.50 --mode auto-edit "fix the failing test"
+```
+
+`--max-turns` counts calls of the model. `--max-time` also ends a command that is still running. A model that does not
+answer gets 15 more seconds.
+`--max-cost` uses list prices, so it needs a model whose price is known. The last step can go a
+little over a limit.
+
+In every mode, an agent that repeats the same calls with the same results is told so, and
+stopped when that does not help.
+
 ## Pick up an earlier conversation
 
 Press **Ctrl+R** at the prompt, or type `/resume`. A list of your conversations opens,
@@ -663,9 +686,15 @@ be continued in the app and the other way round, and one deleted or renamed in e
 is gone or renamed in the other. Inside a session, `/sessions rm N` and
 `/sessions rename N title` do the same.
 
-A project can tell Vesper how to work in it. If the working directory has a `VESPER.md`,
-`AGENTS.md`, `CLAUDE.md` or `.cursorrules` file, the first one found is added to the
-system prompt.
+A project can tell Vesper how to work in it, with a `VESPER.md`, `AGENTS.md`, `CLAUDE.md` or
+`.cursorrules` file (the first one found in a folder counts; `/init` writes one):
+
+- `~/.vesper/AGENTS.md` is yours and counts in every project.
+- In a git repository, the files from its top folder down to the working directory all count.
+- The file of a subfolder is added when Vesper first reads something in it.
+- A line with only `@docs/style.md` takes in that file, if it belongs to the same project.
+
+Searches leave out what `.gitignore` leaves out. To search an ignored folder, name it.
 
 ## Desktop app
 
@@ -809,8 +838,15 @@ An agent that can edit files and run commands should be boring about permissions
   pipe, redirect or `;`.
 - **"Always allow" saves a narrow rule.** Answering `a` to `git commit -m "..."` saves the
   prefix `git commit`, which then covers later `git commit` commands in every session. It
-  never covers a chained or piped command, and commands such as `rm`, `sudo`, `curl` or
+  covers a chain such as `cd web && npm test` only when every part is allowed, never a redirect or
+  `$(...)`, and commands such as `rm`, `sudo`, `curl` or
   `python script.py` cannot become a rule. `/permissions` lists and removes rules.
+- **Your own rules count in every mode.** `/permissions never git push` forbids a command,
+  `/permissions ask npm publish` makes it ask every time, also in `yolo`. Rules work for files
+  (`never file secrets`, `never file *.env`), sites (`never site example.com`) and MCP servers
+  (`never mcp linear`) too, and the desktop app has them under Settings, Agent. A command rule is
+  found inside `a && b`, behind `sudo` and in `bash -c "..."`. A script the agent runs can still
+  do the forbidden thing, so a rule stops a mistake, not a hostile program.
 - **Plan mode changes nothing.** Edits and commands are refused until you approve the plan.
 - **Some things always ask.** Commands that can wipe a disk or a home folder (`rm -rf /`,
   `mkfs`, `dd` to a device, `shutdown`) and edits inside credential folders (`~/.ssh`,

@@ -113,13 +113,20 @@ SLASH = {
     "/logs": "what the agent did in this conversation (/logs full for details)",
     "/verbose": "transcript view: show thinking and full tool output while working (ctrl+o)",
     "/transcript": "print this whole conversation in detail: thinking, commands, edits, output",
+    "/btw": "a quick question on the side: answered from this conversation, not added to it",
+    "/copy": "copy the last answer (/copy code: its last code block, /copy code 2: the second)",
+    "/diff": "what this conversation changed in your files (/diff NAME for one file)",
+    "/context": "what fills the model's context window",
+    "/fork": "continue in a copy of this conversation; the original stays as it is",
+    "/init": "look at the project and write an AGENTS.md for it",
+    "/sound": "a sound when a long answer ends or Vesper waits for you (/sound on, /sound off)",
     "/status": "model, folder, session and token use",
     "/doctor": "check the model, keys, sandbox, MCP servers, hooks and plugins, and how to fix what is wrong",
     "/plan": "plan mode on or off: Vesper reads and proposes a plan, you approve it, then it works",
     "/undo": "put files back to how they were before Vesper's last changes",
     "/git": "git safety net: /git auto on commits each turn; /git worktree gives this chat its own copy (merge, discard)",
     "/rewind": "go back to before one of your messages and edit it (/rewind N; can put files back too)",
-    "/compact": "summarize the older part of this conversation to free context",
+    "/compact": "summarize the older part of this conversation to free context (/compact WHAT TO KEEP)",
     "/vim": "vi editing in the message box on or off (/vim on, /vim off)",
     "/keys": "the prompt's key bindings and the file that changes them",
     "/schedule": "prompts that run on a schedule: /schedule add NAME --at \"weekdays 09:00\" PROMPT, /schedule run NAME",
@@ -134,7 +141,7 @@ SLASH = {
     "/memory": "notes Vesper keeps between conversations (/memory forget N removes one)",
     "/hooks": "your commands that run before or after the agent's steps (/hooks approve trusts this project's)",
     "/diagnostics": "type errors from the language server after each edit go back to Vesper (/diagnostics on|off)",
-    "/permissions": "commands and sites that run without asking (/permissions remove N)",
+    "/permissions": "what runs without asking, always asks or is never allowed (/permissions never git push)",
     "/plugin": "Claude Code plugins: /plugin search, /plugin install NAME, /plugin list",
     "/mcp": "MCP servers and their tools (/mcp approve [name], /mcp restart [name])",
     "/think": "how hard reasoning models think: off | low | medium | high",
@@ -149,10 +156,10 @@ SLASH = {
 ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sessions", "/delete": "/sessions rm", "/log": "/logs",
            "/allow": "/permissions", "/thinking": "/think"}
 HELP_GROUPS = [
-    ("Conversation", ["/new", "/resume", "/sessions", "/rewind", "/undo", "/checkpoints", "/compact", "/transcript", "/export", "/logs"]),
+    ("Conversation", ["/new", "/resume", "/sessions", "/fork", "/btw", "/copy", "/diff", "/rewind", "/undo", "/checkpoints", "/compact", "/context", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
-    ("How Vesper works", ["/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
-    ("Look", ["/theme", "/verbose", "/vim", "/keys"]),
+    ("How Vesper works", ["/init", "/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
+    ("Look", ["/theme", "/verbose", "/sound", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
 ]
 SHORTCUTS = [
@@ -161,6 +168,7 @@ SHORTCUTS = [
     ("shift+tab", "cycle mode: ask → auto-edit → yolo → plan"),
     ("ctrl+o", "transcript view on or off (thinking and full tool output)"),
     ("esc then enter", "new line"),
+    ("ctrl+g", "write the message in your editor"),
     ("ctrl+c", "stop the answer · twice to quit"),
     ("↑ ↓", "previous messages"),
 ]
@@ -312,6 +320,7 @@ class App:
 
     def approve(self, action: dict) -> str:
         self.renderer.stop()
+        self.ring()
         strict, kind, rule = action.get("strict"), action["kind"], action.get("rule")
         if kind == "edit":
             title = ("Create " if action.get("new") else "Edit ") + action.get("path", "")
@@ -385,6 +394,7 @@ class App:
         self._worker.start()
         r = self.renderer
         r.restart("Thinking")
+        began = time.monotonic()
         try:
             while True:
                 try:
@@ -401,6 +411,8 @@ class App:
             r.end_thought(self.verbose)
             r.flush()
             note("⎿  Stopped. Tell Vesper what to do instead.", WARN)
+        else:
+            self.ring(time.monotonic() - began)
         finally:
             r.flush()
 
@@ -578,7 +590,12 @@ class App:
         def clear(event):
             event.current_buffer.reset()
 
-        handlers = {"cycle_mode": cycle_mode, "resume": resume, "transcript": transcript, "newline": newline,
+        def editor(event):
+            if os.name == "nt" and not (os.environ.get("VISUAL") or os.environ.get("EDITOR")):
+                os.environ["EDITOR"] = "notepad"  # there is no usual one to fall back on
+            event.current_buffer.open_in_editor()
+
+        handlers = {"editor": editor, "cycle_mode": cycle_mode, "resume": resume, "transcript": transcript, "newline": newline,
                     "clear": clear}
         kb = KeyBindings()
         bindings, problems = keybindings.load(vi=app.vi_mode)
@@ -668,7 +685,7 @@ class App:
 
         return PromptSession(
             message=message, editing_mode=EditingMode.VI if app.vi_mode else EditingMode.EMACS,
-            history=history, completer=Complete(), complete_while_typing=True, key_bindings=kb,
+            history=history, completer=Complete(), complete_while_typing=True, key_bindings=kb, tempfile_suffix=".md",
             bottom_toolbar=toolbar, enable_history_search=False, erase_when_done=True,
             style=DynamicStyle(style), color_depth=color_depth(),
         )
@@ -1242,12 +1259,12 @@ class App:
         note(f"Summaries and chat titles now use {patch['small_provider']} {patch['small_model']}." if patch["small_model"]
              else "Small model off: the main model writes summaries and titles.")
 
-    def compact(self) -> None:
+    def compact(self, keep: str = "") -> None:
         self.wait_idle()
         before = self.session.tokens["context"]
         try:
             with console.status(Text("Summarizing the conversation…", style=MUTED), spinner="vesper", spinner_style=f"bold {ACCENT_3}"):
-                done = self.session.compact()
+                done = self.session.compact(note=keep)
         except KeyboardInterrupt:
             note("stopped", WARN)
             return
@@ -1255,6 +1272,125 @@ class App:
             note(f"Older turns are now a summary: about {fmt_tokens(before)} → {fmt_tokens(self.session.tokens['context'])} tokens.")
         else:
             note("Nothing to summarize yet." if len(self.session.history) < 3 else "The model could not write a summary; nothing changed.", WARN)
+
+    def aside(self, question: str) -> None:
+        if not question:
+            note("Ask it on the same line: /btw why did you pick this library?", WARN)
+            return
+        self.wait_idle()
+        r = self.renderer
+        console.print()
+        r.new_stretch()
+        r.restart("Thinking")
+        try:
+            for piece in self.session.aside(question):
+                if piece:
+                    r.token(piece)
+        except KeyboardInterrupt:
+            r.flush()
+            note("stopped", WARN)
+            return
+        except Exception as exc:  # noqa: BLE001 - the provider's own words
+            r.flush()
+            note(f"No answer: {exc}", WARN)
+            return
+        finally:
+            r.flush()
+        note("On the side: not part of the conversation.")
+
+    def copy(self, arg: str) -> None:
+        from vesper import clipboard
+        from vesper.coder import split_thinking, text_of
+
+        answers = [split_thinking(text_of(m.content))[1].strip() for m in self.session.history if m.type == "ai"]
+        text = next((a for a in reversed(answers) if a), "")
+        if not text:
+            note("Nothing to copy yet.", WARN)
+            return
+        what, _, number = arg.lower().partition(" ")
+        if what and (what != "code" or (number and not number.isdigit())):
+            note("Use /copy, /copy code or /copy code 2.", WARN)
+            return
+        if what:
+            blocks = [m[2] for m in re.finditer(r"^[ \t]*(`{3,}|~{3,})[^\n]*\n(.*?)^[ \t]*\1[ \t]*$", text, re.M | re.S)]
+            index = int(number) - 1 if number else len(blocks) - 1
+            if not 0 <= index < len(blocks):
+                count = f"{len(blocks)} code block{'' if len(blocks) == 1 else 's'}"
+                note(f"The last answer has {count if blocks else 'no code block'}.", WARN)
+                return
+            text = blocks[index]
+        clipboard.copy(text)
+        note(f"Copied {'the code' if what else 'the answer'}: {len(text.splitlines())} lines.")
+
+    def diff(self, name: str) -> None:
+        self.wait_idle()
+        changes = self.session.changes()
+        if not changes:
+            note("No files changed in this conversation. (Files a command changed are not listed; `!git diff` shows those.)")
+            return
+        shown = [c for c in changes if name.lower() in self.workspace.rel(Path(c["path"])).lower()]
+        if not shown:
+            note(f"No changed file matches {name!r}.", WARN)
+            return
+        for c in shown:
+            title = f"{self.workspace.rel(Path(c['path']))} · {c['status']} · +{c['add']} -{c['del']}"
+            diff = "(not a text file)" if c["binary"] else c["diff"]
+            console.print(diff_panel({"diff": diff}, title, MUTED, None if name or self.verbose else 60))
+        if len(shown) > 1:
+            note(f"{len(shown)} files, +{sum(c['add'] for c in shown)} -{sum(c['del'] for c in shown)}")
+
+    def show_context(self) -> None:
+        from vesper.coder import context_report
+
+        self.wait_idle()
+        s = self.session
+        report = context_report(s.history, self.workspace, self.cfg.get("provider") or "", self.cfg.get("model") or "", s.context_tokens)
+        window = max(1, report["window"])
+        rows = [(key.replace("_", " "), n) for key, n in report["breakdown"].items() if n]
+        rows.append(("free", max(0, window - report["used"])))
+        t = Table.grid(padding=(0, 2))
+        t.add_column(style=MUTED, justify="right")
+        t.add_column()
+        t.add_column(justify="right")
+        t.add_column(style=MUTED, justify="right")
+        for label, n in rows:
+            t.add_row(label, Text.assemble(*meter_parts(min(1.0, n / window), 20)), fmt_tokens(n), f"{100 * n / window:.0f}%")
+        title = f"context · about {fmt_tokens(report['used'])} of {fmt_tokens(window)}"
+        console.print(Panel(t, title=title, title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
+        if report["used"] > window / 2:
+            note("/compact turns the older part into a summary; /new starts empty.")
+
+    def fork(self) -> None:
+        self.wait_idle()
+        if self.store is None:
+            note("Session history is off, so there is nothing to copy.", WARN)
+            return
+        row = self.store.get_session(self.session.id)
+        if row is None or not self.session.history:
+            note("Nothing to fork yet.", WARN)
+            return
+        self.new_session(self.store.get_session(self.store.fork_session(row["id"], "terminal")))
+        note(f"This is a copy now. The original stays as it was: /resume {row['id'][:8]}")
+
+    def sound(self, arg: str) -> None:
+        if arg.lower() in ("on", "off"):
+            self.cfg["sound"] = arg.lower() == "on"
+            save_config({"sound": self.cfg["sound"]})
+            if self.cfg["sound"]:
+                self.bell()
+        note(f"Sound is {'on' if self.cfg.get('sound') else 'off'}. "
+             "It plays when an answer took more than 10 seconds or Vesper waits for you. /sound on, /sound off")
+
+    def bell(self) -> None:
+        """The terminal's own bell: a sound, a badge or a flash, as set in the terminal."""
+        if sys.stdout.isatty():
+            sys.stdout.write("\a")
+            sys.stdout.flush()
+
+    def ring(self, seconds: float | None = None) -> None:
+        """`seconds`: how long the answer took; None when Vesper waits for the user."""
+        if self.cfg.get("sound") and (seconds is None or seconds > 10):
+            self.bell()
 
     def plugin(self, arg: str) -> None:
         """`/plugin ...` is `vesper plugin ...`; what it changes counts from the next message."""
@@ -1314,19 +1450,35 @@ class App:
         from vesper import permissions as perm
 
         ws = self.workspace
-        rows = [("allow_commands", r, ws.rules) for r in ws.rules] + [("allow_hosts", r, ws.hosts) for r in ws.hosts]
+        rows = [("deny", r, None) for r in perm.guards("deny")] + [("ask", r, None) for r in perm.guards("ask")]
+        rows += [("allow_commands", r, ws.rules) for r in ws.rules] + [("allow_hosts", r, ws.hosts) for r in ws.hosts]
         words = arg.split()
+        effect = {"never": "deny", "deny": "deny", "ask": "ask"}.get(words[0].lower()) if words else None
+        if effect:
+            try:
+                rule = perm.add_guard(effect, arg.strip().split(None, 1)[1] if len(words) > 1 else "")
+            except ValueError as exc:
+                note(f"{exc} For example: /permissions never git push · /permissions never file secrets · "
+                     "/permissions ask npm publish · /permissions never site example.com", WARN)
+            except OSError as exc:
+                note(f"The rule was not saved: {exc}", WARN)
+            else:
+                note(f"Vesper {'never does this' if effect == 'deny' else 'always asks before this'}, in every mode: {rule}")
+            return
         if words and words[0] in ("remove", "rm", "delete"):
             picked = int(words[1]) if len(words) > 1 and words[1].isdigit() else 0
             if not 1 <= picked <= len(rows):
                 note("/permissions remove NUMBER (see /permissions for the numbers)", WARN)
                 return
             key, rule, live = rows[picked - 1]
-            live.remove(rule)
             try:
-                perm.remove_rule(rule, key)
-            except OSError:
-                pass
+                if live is None:
+                    perm.remove_guard(key, rule)
+                else:
+                    live.remove(rule)
+                    perm.remove_rule(rule, key)
+            except OSError as exc:
+                note(f"The settings were not saved: {exc}", WARN)
             note(f"Removed: {rule}")
             return
         t = Table(box=None, padding=(0, 2), show_header=False)
@@ -1334,11 +1486,13 @@ class App:
         t.add_column()
         t.add_column(style=MUTED)
         for n, (key, rule, _) in enumerate(rows, 1):
-            t.add_row(str(n), rule, "command" if key == "allow_commands" else "web site")
+            t.add_row(str(n), rule, {"deny": Text("never", style=ERR), "ask": Text("always asks", style=WARN),
+                                     "allow_commands": "runs without asking", "allow_hosts": "site, no question"}[key])
         if not rows:
             t.add_row("", "No saved rules yet.", "")
-        console.print(Panel(t, title="runs without asking", title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
-        note("Answer `a` to an approval to add a rule · /permissions remove NUMBER deletes one")
+        console.print(Panel(t, title="permissions", title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
+        note("Answer `a` to an approval to allow something for good · /permissions remove NUMBER deletes a rule")
+        note("/permissions never git push · /permissions ask npm publish · also: never file NAME, never site NAME, never mcp SERVER")
         note("Read-only commands never ask: " + ", ".join(perm.SAFE_COMMANDS[:12]) + ", …")
 
     def think(self, arg: str) -> None:
@@ -1588,7 +1742,25 @@ class App:
         elif cmd == "/rewind":
             self.rewind(arg)
         elif cmd == "/compact":
-            self.compact()
+            self.compact(arg)
+        elif cmd == "/btw":
+            self.aside(arg)
+        elif cmd == "/copy":
+            self.copy(arg)
+        elif cmd == "/diff":
+            self.diff(arg)
+        elif cmd == "/context":
+            self.show_context()
+        elif cmd == "/fork":
+            self.fork()
+        elif cmd == "/sound":
+            self.sound(arg)
+        elif cmd == "/init":
+            console.print()
+            from vesper.prompts import INIT_TASK
+
+            self.run_turn(INIT_TASK, shown="/init")
+            console.print()
         elif cmd == "/update":
             from vesper import updates
 
@@ -1852,13 +2024,31 @@ def attach_mentions(workspace, text: str, out_console) -> tuple[str, list[dict]]
     return out.message(text), out.images
 
 
+GRACE_S = 15.0  # after --max-time: how long a step may take to end by itself
+
+
+def duration(text: str) -> float:
+    """"90", "90s", "10m" or "1.5h" in seconds."""
+    m = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smh]?)", text.strip().lower())
+    if m is None or not float(m[1]):
+        raise ValueError(text)
+    return float(m[1]) * {"": 1, "s": 1, "m": 60, "h": 3600}[m[2]]
+
+
+def dollars(text: str) -> float:
+    if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", text.strip()) or not float(text):
+        raise ValueError(text)
+    return float(text)
+
+
 def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resume: dict | None = None,
-               json_out: bool = False) -> int:
+               json_out: bool = False, limits=None) -> int:
     """`vesper "question"`: the answer on stdout, tool activity on stderr, no prompts.
 
     Nobody can answer an approval prompt here, so in "ask" mode edits and commands are refused.
     With `json_out` (`--json`), stdout gets one JSON object per event instead, for scripts and CI:
     {"type": "token" | "tool_start" | "tool_end" | ..., ...} and a last {"type": "result", ...}.
+    Returns the exit code: 0 done, 1 an error, 2 wrong use, 3 a limit was reached, 130 stopped.
     """
     def emit(kind: str, data: dict) -> None:
         print(json.dumps({"type": kind, **data}, ensure_ascii=False, default=str), flush=True)
@@ -1881,18 +2071,44 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
 
     previous = signal.signal(signal.SIGINT, on_sigint)
     answer = []
+
+    def give_up() -> None:
+        """Time is up and the model does not answer, so the turn cannot end by itself. Its steps are saved."""
+        from vesper import localserver
+        from vesper.workspace import stop_all_jobs
+
+        why = f"Stopped: the time limit of {limits.seconds:g} s is reached, and the model did not answer."
+        if json_out:
+            emit("result", {"ok": False, "error": why, "text": "".join(answer).strip()})
+        else:
+            print("".join(answer).strip(), flush=True)
+            print(why, file=sys.stderr, flush=True)
+        for tidy in (ws.cancel, stop_all_jobs, localserver.stop):  # os._exit runs none of the usual clean-up
+            helper = threading.Thread(target=tidy, daemon=True)
+            helper.start()
+            helper.join(5)
+        os._exit(3)
+
+    clock = threading.Timer(limits.seconds + GRACE_S, give_up) if limits and limits.seconds else None
+    if clock:
+        clock.daemon = True
+        clock.start()
     try:
         session = Session(make_llm(cfg), ws, store, session_id=resume["id"] if resume else None,
                           source="schedule" if os.environ.get("VESPER_SOURCE") == "schedule" else "print",
                           provider=cfg.get("provider", ""), model=cfg.get("model", ""),
                           context_tokens=context_tokens(cfg))
+        session.limits = limits
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
         message, images = attach_mentions(ws, expand(root, question) or question, err_console)
         shown = question if message != question else None
         usage: dict = {}
+        limit = ""
         for event, data in session.ask(message, shown=shown, images=images or None):
+            if event == "notice" and data.get("limit"):
+                limit = data["text"]
             if json_out:
                 if event == "usage":
                     usage = data
@@ -1925,13 +2141,15 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
             err_console.print(friendly(exc, cfg), style=ERR)
         return 1
     finally:
+        if clock:
+            clock.cancel()
         signal.signal(signal.SIGINT, previous)
     if json_out:
-        emit("result", {"ok": True, "text": "".join(answer).strip(), "session": session.id,
+        emit("result", {"ok": not limit, **({"error": limit} if limit else {}), "text": "".join(answer).strip(), "session": session.id,
                         "usage": {k: usage.get(k) for k in ("input", "output", "cached", "cost", "seconds", "tools")}})
-        return 0
+        return 3 if limit else 0
     print("".join(answer).strip())
-    return 0
+    return 3 if limit else 0
 
 
 # ---------------------------------------------------------------- `vesper sessions` and `vesper logs`
@@ -2227,6 +2445,9 @@ def _dispatch(argv: list[str]) -> int:
     ap.add_argument("--mode", choices=list(MODES), help="ask (default), auto-edit, yolo or plan")
     ap.add_argument("--model", help="provider/model, e.g. openai/gpt-4.1-mini or ollama/llama3.2")
     ap.add_argument("--json", action="store_true", help="with a prompt: print one JSON object per event (for scripts and CI)")
+    ap.add_argument("--max-turns", type=positive, metavar="N", help="with a prompt: stop after N calls of the model")
+    ap.add_argument("--max-time", type=duration, metavar="TIME", help="with a prompt: stop after this long, e.g. 90s, 10m or 1h")
+    ap.add_argument("--max-cost", type=dollars, metavar="DOLLARS", help="with a prompt: stop when it cost this much at list prices")
     ap.add_argument("-v", "--version", action="version", version=f"vesper {__version__}")
     args = ap.parse_args(argv)
 
@@ -2251,6 +2472,21 @@ def _dispatch(argv: list[str]) -> int:
         piped = piped[:MAX_PIPED_CHARS] + "\n[... input cut off]"
     one_shot = bool(args.prompt or piped)
 
+    limits = None
+    if args.max_turns or args.max_time or args.max_cost:
+        from vesper import providers as prov
+        from vesper.coder import Limits
+
+        if not one_shot:
+            err_console.print("--max-turns, --max-time and --max-cost need a question: vesper --max-turns 20 \"fix the tests\"", style=ERR)
+            return 2
+        pid = cfg.get("provider") or ""
+        model = cfg.get("model") or (prov.PROVIDERS[pid].chat_model if pid in prov.PROVIDERS else "")
+        if args.max_cost and prov.known_price(pid, model) is None:
+            err_console.print("The price of this model is not known, so --max-cost cannot be kept. Use --max-turns or --max-time.", style=ERR)
+            return 2
+        limits = Limits(args.max_turns, args.max_time, args.max_cost)
+
     store = open_store()
     resume = None
     if args.cont or args.resume is not None:
@@ -2267,7 +2503,7 @@ def _dispatch(argv: list[str]) -> int:
         question = " ".join(args.prompt)
         if piped:  # `git diff | vesper "write a commit message"`: the piped text comes with the question
             question = f"{question}\n\n<stdin>\n{piped}\n</stdin>" if question else piped
-        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json)
+        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits)
 
     console.print()
     if not trust_folder(root):

@@ -70,6 +70,7 @@ def attach(workspace, refs: list[str], out: Attached | None = None) -> Attached:
                     raise ToolError(f"at most {MAX_IMAGES} images per message")
                 if path.stat().st_size > MAX_IMAGE_BYTES:
                     raise ToolError("images must be under 5 MB")
+                workspace._open(path)
                 if workspace._is_secret(path):
                     raise ToolError("secret files are never read")
                 out.images.append(image_block(path.read_bytes(), IMAGE_TYPES[path.suffix.lower()], label))

@@ -197,15 +197,15 @@ class Store:
             self._db.execute("INSERT OR IGNORE INTO session_sidebar (session_id) VALUES (?)", (session_id,))
             self._db.execute(f"UPDATE session_sidebar SET {sets} WHERE session_id = ?", (*allowed.values(), session_id))
 
-    def fork_session(self, session_id: str) -> str:
+    def fork_session(self, session_id: str, source: str = "desktop") -> str:
         """Copy messages, but never copy undo checkpoints or activity logs into the fork."""
         sid = new_id()
         now = time.time()
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO sessions (id, title, cwd, provider, model, source, created_at, updated_at) "
-                "SELECT ?, substr(title || ' (fork)', 1, ?), cwd, provider, model, 'desktop', ?, ? "
-                "FROM sessions WHERE id = ?", (sid, TITLE_CHARS, now, now, session_id))
+                "SELECT ?, substr(title || ' (fork)', 1, ?), cwd, provider, model, ?, ?, ? "
+                "FROM sessions WHERE id = ?", (sid, TITLE_CHARS, source, now, now, session_id))
             self._db.execute("INSERT INTO messages (session_id, seq, role, data) "
                              "SELECT ?, seq, role, data FROM messages WHERE session_id = ?", (sid, session_id))
         return sid

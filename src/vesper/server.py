@@ -1149,7 +1149,7 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         from vesper import permissions
 
         return {"commands": permissions.load_rules("allow_commands"), "hosts": permissions.load_rules("allow_hosts"),
-                "safe": list(permissions.SAFE_COMMANDS)}
+                "safe": list(permissions.SAFE_COMMANDS), "deny": permissions.guards("deny"), "ask": permissions.guards("ask")}
 
     def mcp_state():
         from vesper import mcp
@@ -1242,9 +1242,29 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         body = await json_body(request)
         kind = body.get("kind") if isinstance(body, dict) else None
         rule = body.get("rule") if isinstance(body, dict) else None
-        if kind not in ("commands", "hosts") or not isinstance(rule, str) or len(rule) > 500:
-            raise HTTPException(400, "Send kind (commands or hosts) and the rule to remove.")
-        permissions.remove_rule(rule, "allow_commands" if kind == "commands" else "allow_hosts")
+        if kind not in ("commands", "hosts", "deny", "ask") or not isinstance(rule, str) or len(rule) > 500:
+            raise HTTPException(400, "Send kind (commands, hosts, deny or ask) and the rule to remove.")
+        if kind in permissions.GUARDS:
+            permissions.remove_guard(kind, rule)
+        else:
+            permissions.remove_rule(rule, "allow_commands" if kind == "commands" else "allow_hosts")
+        return get_permissions()
+
+    @app.post("/api/permissions/add", dependencies=[Depends(auth)])
+    async def add_permission(request: Request):
+        from vesper import permissions
+
+        body = await json_body(request)
+        kind = body.get("kind") if isinstance(body, dict) else None
+        rule = body.get("rule") if isinstance(body, dict) else None
+        if kind not in permissions.GUARDS or not isinstance(rule, str):
+            raise HTTPException(400, "Send kind (deny or ask) and a rule.")
+        try:
+            permissions.add_guard(kind, rule)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except OSError as exc:
+            raise HTTPException(500, f"The rule was not saved: {exc.strerror or exc}") from None
         return get_permissions()
 
     @app.get("/api/fallback", dependencies=[Depends(auth)])

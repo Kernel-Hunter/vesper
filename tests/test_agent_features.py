@@ -97,10 +97,12 @@ def test_safe_commands_and_saved_rules_skip_the_question(proj):
     assert "one" in ws.run_command("echo one")                                # asks; "always" saves the prefix
     assert asker.asked[0]["rule"] == "echo" and saved == [("allow_commands", "echo")] and ws.rules == ["echo"]
     assert "two" in ws.run_command("echo two") and len(asker.asked) == 1      # covered by the rule
-    assert "x" in ws.run_command("echo x && echo y") and len(asker.asked) == 2  # chained: asks again
-    assert asker.asked[1]["rule"] is None and "echo x && echo y" in ws.always  # no rule: this exact command only
+    assert "y" in ws.run_command("echo x && echo y") and len(asker.asked) == 1  # every part is covered
+    ws.run_command("echo x && echo y > a.txt")
+    assert len(asker.asked) == 2                                              # a redirect asks
+    assert asker.asked[1]["rule"] is None and "echo x && echo y > a.txt" in ws.always  # this exact command only
     with pytest.raises(ToolError):
-        ws.run_command("echo x && echo z")
+        ws.run_command("echo x && echo z > a.txt")
     assert saved == [("allow_commands", "echo")]
 
 
@@ -663,6 +665,11 @@ def test_engine_undo_compact_and_permissions_api(server, make_client, tmp_path, 
     permissions.save_rule("example.com", "allow_hosts")
     listed = client.get("/api/permissions").json()
     assert listed["commands"] == ["npm test"] and listed["hosts"] == ["example.com"] and "git status" in listed["safe"]
+    listed = client.post("/api/permissions/add", json={"kind": "deny", "rule": "git  push"}).json()
+    assert listed["deny"] == ["git push"] and listed["ask"] == []
+    assert client.post("/api/permissions/add", json={"kind": "deny", "rule": "a; b"}).status_code == 400
+    assert client.post("/api/permissions/add", json={"kind": "commands", "rule": "rm"}).status_code == 400
+    assert client.post("/api/permissions/remove", json={"kind": "deny", "rule": "git push"}).json()["deny"] == []
     assert client.post("/api/permissions/remove", json={"kind": "commands", "rule": "npm test"}).json()["commands"] == []
     assert client.post("/api/permissions/remove", json={"kind": "nope", "rule": "x"}).status_code == 400
     assert client.post("/api/settings", json={"agent_mode": "plan"}).json()["settings"]["agent_mode"] == "plan"

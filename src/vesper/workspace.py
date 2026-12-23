@@ -59,6 +59,8 @@ MAX_TASKS = 20
 
 READ_ONLY = {"list_files", "read_file", "glob", "grep"}          # same call, same answer
 CHANGES_THINGS = {"write_file", "edit_file", "run_command", "change_directory", "call_mcp"}  # after these, read again
+CIRCLE_NUDGE = ("\n[You made the same call again and got the same result. Repeating it will not change that: try "
+                "something else, or tell the user what blocks you.]")
 REPEATED = ("You already made this exact call in this turn and nothing has changed since. "
             "Use the result you have; do not call it again.")
 PLAN_REFUSAL = ("Plan mode is on: files are not changed and commands are not run yet. "
@@ -157,6 +159,8 @@ class Workspace:
     hosts: list[str] = field(default_factory=list)      # web hosts that never ask
     tasks: list[dict] = field(default_factory=list)     # [{"text", "status": pending | active | done}]
     images: list[dict] = field(default_factory=list)    # images a tool produced, shown to the model next (coder.py)
+    _recent: list = field(default_factory=list, repr=False)  # the last calls with their results, to notice circles
+    _instructed: set = field(default_factory=set, repr=False)  # folders whose instructions the model was given
     _seen: set = field(default_factory=set, repr=False)  # read-only calls already answered this turn
     _running: list = field(default_factory=list, repr=False)  # stop functions of commands in progress
     waited: float = 0.0  # seconds spent waiting for the user to answer approvals
@@ -228,9 +232,30 @@ class Workspace:
         return False
 
     @staticmethod
+    def _is_settings(p: Path) -> bool:
+        """Files that decide what runs without a question: a project's hooks, and Vesper's own settings."""
+        from vesper import providers
+
+        return hooks.is_hooks_file(p) or p.parent in (providers.HOME, providers.HOME.resolve())
+
+    @staticmethod
     def _is_credential_path(p: Path) -> bool:
         home = Path.home()
         return any(p == home / d or (home / d) in p.parents for d in CREDENTIAL_DIRS)
+
+    @staticmethod
+    def _git_ignores(start: Path) -> set[str]:
+        """What .gitignore leaves out below `start`. Nothing when `start` itself is ignored: then it was asked for."""
+        from vesper import gitnet
+
+        safe = ("-c", "core.fsmonitor=false")  # a repository's settings must not start a program here
+        if not any((p / ".git").exists() for p in (start, *start.parents)):
+            return set()
+        if gitnet.git(start, *safe, "check-ignore", "-q", ".", timeout=5)[0] == 0:
+            return set()
+        code, out = gitnet.git(start, *safe, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
+                               "--directory", timeout=10, raw=True)
+        return {os.path.join(start, *entry.rstrip("/").split("/")) for entry in out.split("\0") if entry} if code == 0 else set()
 
     def _walk(self, start: Path, budget: list[int] | None = None):
         """Files under `start`, skipping ignored folders, in a stable order.
@@ -238,16 +263,27 @@ class Workspace:
         `budget` is a one-item list holding how many files may still be visited; the walk
         stops when it reaches zero, so a search started in a huge folder cannot hang.
         """
+        closed = any(rule.startswith("file ") for rule in permissions.guards("deny"))
+        skip = self._git_ignores(start)
         for dirpath, dirnames, filenames in os.walk(start):
-            dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS)
+            dirnames[:] = sorted(d for d in dirnames if d not in IGNORED_DIRS and os.path.join(dirpath, d) not in skip)
             for name in sorted(filenames):
-                if name in IGNORED_DIRS:
+                if name in IGNORED_DIRS or os.path.join(dirpath, name) in skip:
                     continue
                 if budget is not None:
                     if budget[0] <= 0:
                         return
                     budget[0] -= 1
+                if closed and permissions.guard("deny", "file", Path(dirpath) / name):
+                    continue
                 yield Path(dirpath) / name
+
+    @staticmethod
+    def _open(p: Path) -> Path:
+        """`p`, unless a rule of the user closes it."""
+        if rule := permissions.guard("deny", "file", p):
+            raise ToolError(permissions.forbidden(rule))
+        return p
 
     # ---------------------------------------------------------------- approval
     def sandboxing(self) -> bool:
@@ -265,6 +301,11 @@ class Workspace:
         is to run in the sandbox without asking (auto-edit mode, no rule covers it).
         """
         command, host = action.get("command", ""), action.get("host", "")
+        about = {"run": command, "web": host, "mcp": f"{action.get('server')}/{action.get('mcp_tool')}"}.get(kind)
+        about, what = (self.resolve(action["path"]), "file") if kind == "edit" else (about, kind)
+        if rule := permissions.guard("deny", what, about):
+            raise ToolError(permissions.forbidden(rule))
+        strict = strict or permissions.unreadable() or permissions.guard("ask", what, about) is not None
         if kind == "run":
             listed = permissions.allowed(command, self.rules) or command in self.always
             rule = permissions.command_prefix(command)
@@ -361,7 +402,7 @@ class Workspace:
         return head + "\n" + "\n".join(lines) + more
 
     def read_file(self, path: str, offset: int = 1, limit: int = DEFAULT_READ_LINES) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if p.is_dir():
             raise ToolError(f"{path} is a folder. Use list_files.")
         if not p.exists():
@@ -394,8 +435,11 @@ class Workspace:
             raw = f.read(MAX_READ_BYTES + 1)
         if b"\x00" in raw[:8192]:
             return f"{self.rel(p)} is a binary file ({_size(p.stat().st_size)}); it cannot be shown as text."
-        return self._page(p, raw[:MAX_READ_BYTES].decode("utf-8-sig", errors="replace"), offset, limit,
-                          truncated=len(raw) > MAX_READ_BYTES)
+        from vesper import instructions
+
+        shown = self._page(p, raw[:MAX_READ_BYTES].decode("utf-8-sig", errors="replace"), offset, limit,
+                           truncated=len(raw) > MAX_READ_BYTES)
+        return shown + instructions.below(self.root, p, self._instructed)
 
     def _page(self, p: Path, text: str, offset: int, limit: int, truncated: bool) -> str:
         """Lines `offset`.. of `text`, numbered, with a note on how to read on."""
@@ -457,11 +501,16 @@ class Workspace:
                 hits.append(p)
         cut = _SCAN_NOTE if budget[0] <= 0 else ""
         if not hits:
-            return f"No files match {pattern}.{cut}"
+            return f"No files match {pattern}.{cut}{self._ignored_note(base)}"
         hits.sort(key=lambda p: _mtime(p), reverse=True)
         shown = [self.rel(p) for p in hits[:MAX_MATCHES]]
         more = f"\n... and {len(hits) - MAX_MATCHES} more" if len(hits) > MAX_MATCHES else ""
         return "\n".join(shown) + more + cut
+
+    def _ignored_note(self, base: Path) -> str:
+        if not base.is_dir() or not self._git_ignores(base):
+            return ""
+        return " Files that git ignores were left out; give the path of an ignored folder to search in it."
 
     def grep(self, pattern: str, path: str = ".", file_glob: str = "", ignore_case: bool = False) -> str:
         try:
@@ -470,7 +519,7 @@ class Workspace:
             raise ToolError(f"Bad regular expression: {exc}") from None
         base = self.resolve(path)
         budget = [MAX_SCAN_FILES]
-        files = [base] if base.is_file() else self._walk(base, budget)
+        files = [self._open(base)] if base.is_file() else self._walk(base, budget)
         out: list[str] = []
         count = 0
         for p in files:
@@ -493,13 +542,13 @@ class Workspace:
                         out.append(f"{self.rel(p)}:{n}: {_clip(line.strip(), 300)}")
         cut = _SCAN_NOTE if budget[0] <= 0 else ""
         if not out:
-            return f"No matches for {pattern!r}.{cut}"
+            return f"No matches for {pattern!r}.{cut}{self._ignored_note(base)}"
         more = f"\n... {count - len(out)} more matches; narrow the search." if count > len(out) else ""
         return "\n".join(out) + more + cut
 
     # ---------------------------------------------------------------- write side
     def write_file(self, path: str, content: str) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if p.is_dir():
             raise ToolError(f"{path} is a folder.")
         if len(content) > MAX_WRITE_CHARS:
@@ -516,7 +565,7 @@ class Workspace:
         self._gate("edit", {
             "tool": "write_file", "path": self.rel(p), "new": not existed,
             "diff": _diff(self.rel(p), old or "", content),
-        }, strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
+        }, strict=self._is_credential_path(p) or self._is_settings(p))
         self._changing(p)
         p.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write(p, content)
@@ -525,7 +574,7 @@ class Workspace:
         return done + (check.report(content, self.rel(p)) if check else "")
 
     def edit_file(self, path: str, old_string: str, new_string: str, replace_all: bool = False) -> str:
-        p = self.resolve(path)
+        p = self._open(self.resolve(path))
         if not p.is_file():
             raise ToolError(f"{path} does not exist. Use write_file to create it.")
         text = _read_text(p)
@@ -573,7 +622,7 @@ class Workspace:
         _refuse_hidden(new_text, text)
         check = diagnostics.start(p, original) if self.mode != "plan" else None
         self._gate("edit", {"tool": "edit_file", "path": self.rel(p), "diff": _diff(self.rel(p), text, new_text)},
-                   strict=self._is_credential_path(p) or hooks.is_hooks_file(p))
+                   strict=self._is_credential_path(p) or self._is_settings(p))
         self._changing(p)
         _atomic_write(p, bom + (new_text.replace("\n", "\r\n") if crlf else new_text))
         n = hits if replace_all else 1
@@ -827,6 +876,24 @@ class Workspace:
         for job in list(self.jobs.values()):
             job.stop()
 
+    def forget_reads(self) -> None:
+        """Older tool output is no longer shown to the model: it may read, and be told, again."""
+        self._seen.clear()
+        self._instructed.clear()
+
+    def note_call(self, name: str, args: tuple, result: str) -> bool:
+        """Remember a call and its result. True when the same few calls keep giving the same results."""
+        if name != "command_output":  # waiting for a background command looks the same each time
+            self._recent = [*self._recent, hash((name, repr(args), result))][-12:]
+            last = self._recent
+            return len(last) >= 3 and (len(set(last[-3:])) == 1 or len(last) >= 6 and len(set(last[-6:])) <= 2)
+        return False
+
+    def in_circles(self) -> bool:
+        """Pointing it out did not help: the turn should end before it burns more tokens."""
+        last = self._recent
+        return len(last) >= 8 and len(set(last[-8:])) == 1 or len(last) >= 12 and len(set(last)) <= 2
+
     def cancel(self) -> None:
         """The user pressed Ctrl+C or Stop: end running commands and let no new tool start.
 
@@ -854,7 +921,9 @@ class Workspace:
             raise ToolError("arguments must be a JSON object") from None
         if not isinstance(args, dict):
             raise ToolError("arguments must be a JSON object")
-        if not mcp.read_only(t):
+        if rule := permissions.guard("deny", "mcp", f"{server}/{tool}"):
+            raise ToolError(permissions.forbidden(rule))
+        if not mcp.read_only(t) or permissions.guard("ask", "mcp", f"{server}/{tool}"):
             shown = json.dumps(args, ensure_ascii=False, indent=1)
             self._gate("mcp", {"tool": step or mcp.tool_name(server, tool), "server": server, "mcp_tool": tool,
                                "rule_name": mcp.tool_name(server, tool),
@@ -871,6 +940,8 @@ class Workspace:
 
         def safe(fn, *args):
             result = checked(fn, *args)
+            if isinstance(result, str) and result != REPEATED and ws.note_call(fn.__name__, args, result):
+                result += CIRCLE_NUDGE
             if isinstance(result, str):
                 return hide_keys(result)
             if isinstance(result, list):
@@ -886,6 +957,7 @@ class Workspace:
                     return "Error: the user stopped this request. Do not continue; wait for the next message."
                 name, key = fn.__name__, (fn.__name__, args)
                 if key in ws._seen:  # a model going in circles: answer in a few tokens, not the whole file again
+                    ws.note_call(name, args, REPEATED)
                     return REPEATED
                 if name in CHANGES_THINGS:
                     ws._seen.clear()
