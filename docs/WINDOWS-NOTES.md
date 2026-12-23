@@ -18,6 +18,9 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 - [ ] `vesper-engine.exe --cli schedule list` in the app's `resources\engine` folder prints the list.
 - [ ] The arrow keys, Tab, Enter and a click choose; Escape closes the list and does not stop a running answer.
 - [ ] In a big folder with `node_modules`, typing stays smooth in both.
+- [ ] "Work in a separate copy" on an empty chat, then a first message: the chat takes the message as its
+      name and is listed under its project at once. "Delete copy…" asks in the panel, with no system dialog,
+      and the "Keep it" button has the focus.
 
 ## 0.53.0
 
