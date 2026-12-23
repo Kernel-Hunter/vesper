@@ -38,6 +38,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
 - **Schedules in the app** (0.54.0): Settings → Schedules adds, changes, pauses and runs tasks at set times and opens their chats. The open app starts what is due itself, so schedules work on Windows and in an AppImage too.
 - **`@` finds files** (0.54.0): type `@` and a few letters in the app or the terminal and pick from the files of the whole project.
+- **Revert one block** (0.56.0): the review pane puts back one block of a file's diff and keeps the others; undoing a later message does not bring it back.
 - **Undo covers commands** (0.55.0): in a git repository, `/undo`, rewind and checkpoints put back files that a command changed or deleted. In the app the named file is now really attached; before, only pages and code names were.
 - **A true panel and a calm sidebar** (0.53.0): the panel beside a chat shows what git sees, with commit, push, pull request and CI checks, running commands with Stop, instructions, memory and tool servers; the sidebar groups and sorts chats in one place. Panels, menus, folds, lists and messages in the corner all move the way the sidebar slides.
 - **Waiting for a limit to reset** (0.53.0): when no model can take over, the turn goes on by itself once the limit ends.
@@ -97,8 +98,7 @@ OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the wo
 
 **1. Work that runs without you.** Schedules in the app, and a status line you can set.
 
-**2. Review and undo.** Keep or revert one block of a diff;
-review of a branch or pull request on request; commit, push and open a pull request from the app.
+**2. Review and undo.** Review of a branch or pull request on request; commit, push and open a pull request from the app.
 
 **3. The desktop app.** The `@` picker, a live preview where you click an element and say what to
 change, a terminal, notifications that open the right conversation, schedules, setup scripts for

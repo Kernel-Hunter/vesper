@@ -144,7 +144,7 @@ export function Review({ onClose }: { onClose: () => void }) {
         {view === 'timeline' ? (chatId ? <Timeline chatId={chatId} sessionId={sessionId} busy={busy} onRestored={load} />
           : <div className="review-empty">No checkpoints yet.</div>)
           : files === null ? <div className="review-empty">Loading…</div>
-          : !files.length ? <div className="review-empty">{error || 'This conversation has not changed any files yet.'}</div>
+          : !files.length ? <div className="review-empty">{error || 'No changes: every file is as it was before this conversation.'}</div>
           : <div className="review-body">
             <ul className="review-files">
               {files.map(f => <li key={f.path}>
