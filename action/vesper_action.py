@@ -1,21 +1,25 @@
 """The GitHub Action (action.yml): `plan` decides and collects, `run` asks Vesper, `post` answers.
 
-Three processes on purpose. Only `plan` and `post` get the GitHub token; `run` gets the model's key
-and no token, and Vesper runs in ask mode, where nobody can approve an edit, a command that is not
-read-only or a web page. So text in a pull request cannot make it push, or post anywhere else.
+Three processes on purpose. Only `plan` and `post` get the GitHub token; `run` gets the model's key,
+no token and none of the job's other secrets. Vesper runs with `--read-only`: it reads files of the
+checkout and has no commands, no web and no edits. What it writes is posted without images, HTML or
+links to other sites, so text in a pull request cannot make it send anything anywhere.
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
-TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
+ENV = re.compile(r"(PATH|HOME|LANG|LC_\w+|TMPDIR|TMP|TEMP|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|"
+                 r"https?_proxy|no_proxy|SSL_CERT_FILE|SSL_CERT_DIR|REQUESTS_CA_BUNDLE|VESPER_FAKE_\w+)", re.I)  # all that Vesper gets
 CALL = re.compile(r"(?:^|\s)@vesper\b[ \t]*(.*)", re.I | re.S)
 MAX_DIFF = 150_000  # vesper takes 200,000 characters from stdin
 MAX_BODY = 60_000
@@ -77,13 +81,33 @@ def decide(name: str, event: dict) -> tuple[dict | None, str]:
         called = CALL.search(comment.get("body") or "")
         if event.get("action") != "created" or not called or comment["user"].get("type") == "Bot":
             return None, "No new comment that calls @vesper."
-        if comment.get("author_association") not in TRUSTED:
-            return None, "Only people who can write to this repository can call @vesper."
         words, pull = called[1].strip(), "pull_request" in event["issue"]
         review = pull and re.fullmatch(r"(please )?review( this| it| again)?( pull request| pr)?[.!]?", words or "review", re.I)
         return {"kind": "review" if review else "ask", "number": event["issue"]["number"], "pull": pull, "words": words or "What is this about?",
-                "comment": comment["id"]}, ""
+                "comment": comment["id"], "who": comment["user"]["login"]}, ""
     return None, f"Nothing to do for the {name} event."
+
+
+def may_write(repo: str, who: str) -> bool:
+    try:
+        return github(f"/repos/{repo}/collaborators/{urllib.parse.quote(who, safe='')}/permission").get("permission") in ("admin", "write")
+    except urllib.error.HTTPError as exc:
+        if exc.code in (403, 404):
+            return False
+        raise
+
+
+def the_diff(repo: str, number: int) -> str:
+    try:
+        return github(f"/repos/{repo}/pulls/{number}", accept="application/vnd.github.diff")
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (406, 422):
+            raise
+    out = []  # GitHub makes no diff of a very big pull request: put one together from its first files
+    for f in github(f"/repos/{repo}/pulls/{number}/files?per_page=100"):
+        if f.get("patch"):
+            out.append(f"--- a/{f.get('previous_filename') or f['filename']}\n+++ b/{f['filename']}\n{f['patch']}\n")
+    return "".join(out)
 
 
 def inert(text: str) -> str:
@@ -95,18 +119,21 @@ def question(job: dict, repo: str, instructions: str) -> str:
     out = [REVIEW + (f"\n\nThe maintainers also want: {instructions}" if instructions else "") if job["kind"] == "review" else ANSWER + job["words"]]
     if not job["pull"] or job["kind"] == "ask":
         issue = github(f"/repos/{repo}/issues/{job['number']}")
-        notes = github(f"/repos/{repo}/issues/{job['number']}/comments?per_page=50")
-        talk = "\n\n".join(f"{n['user']['login']}: {(n.get('body') or '')[:4000]}" for n in notes if n.get("id") != job.get("comment"))
+        last = max(1, math.ceil(issue.get("comments", 0) / 100))
+        notes = [n for page in range(max(1, last - 1), last + 1)  # the newest
+                 for n in github(f"/repos/{repo}/issues/{job['number']}/comments?per_page=100&page={page}")]
+        talk = "\n\n".join(f"{(n.get('user') or {}).get('login', 'ghost')}: {(n.get('body') or '')[:4000]}" for n in notes if n.get("id") != job.get("comment"))
         out.append(f"<thread>\n{inert(issue['title'])}\n\n{inert((issue.get('body') or '')[:8000])}\n\n{inert(talk[-20_000:])}\n</thread>")
     if job["pull"]:
         pull = github(f"/repos/{repo}/pulls/{job['number']}")
-        diff = github(f"/repos/{repo}/pulls/{job['number']}", accept="application/vnd.github.diff")
+        diff = the_diff(repo, job["number"])
         job["sha"] = pull["head"]["sha"]
         (folder() / "diff").write_text(diff, encoding="utf-8")
         cut = "\n(the diff is longer; read the rest in the files)" if len(diff) > MAX_DIFF else ""
         out.append(f"<pull_request>\n{inert(pull['title'])}\n\n{inert((pull.get('body') or '')[:8000])}\n\n<diff>\n{inert(diff[:MAX_DIFF])}{cut}\n</diff>\n</pull_request>")
-        if job.get("comment"):
-            out.append("The working directory may be at the default branch, without this change.")
+        at = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=False).stdout.strip()
+        if at != job["sha"]:
+            out.append("The working directory is at another commit than this change: line numbers in the files may differ from the diff.")
     return "\n\n".join(out)
 
 
@@ -117,6 +144,9 @@ def plan() -> int:
         print(f"::notice::{why}")
         return 0
     repo = os.environ["GITHUB_REPOSITORY"]
+    if job.get("who") and not may_write(repo, job["who"]):
+        print("::notice::Only people who can write to this repository can call @vesper.")
+        return 0
     kept = subprocess.run(["git", "config", "--local", "--includes", "--name-only", "--get-regexp", r"extraheader|^includeif"],
                           capture_output=True, text=True, check=False).stdout.strip()
     if kept:
@@ -127,7 +157,12 @@ def plan() -> int:
             github(f"/repos/{repo}/issues/comments/{job['comment']}/reactions", {"content": "eyes"})
         except urllib.error.URLError:
             pass  # only a sign that it was seen
-    text = question(job, repo, os.environ.get("VESPER_INSTRUCTIONS", "").strip())
+    try:
+        text = question(job, repo, os.environ.get("VESPER_INSTRUCTIONS", "").strip())
+    except (urllib.error.URLError, KeyError, TypeError):
+        if job.get("comment"):
+            sorry(repo, job)
+        raise
     (folder() / "question").write_text(text, encoding="utf-8")
     (folder() / "job.json").write_text(json.dumps(job), encoding="utf-8")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
@@ -145,11 +180,10 @@ def run() -> int:
         print(f"::error::Unknown provider in the model {model!r}. Use provider/model with one of: "
               + ", ".join(n for n, p in providers.PROVIDERS.items() if p.key_env))
         return 1
-    env = {k: v for k, v in os.environ.items() if not re.match(r"(ACTIONS_|INPUT_|VESPER_|GITHUB_TOKEN$|GH_TOKEN$)", k)}
+    env = {k: v for k, v in os.environ.items() if ENV.fullmatch(k)}
     env |= {provider.key_env: os.environ["VESPER_API_KEY"], "VESPER_HOME": str(folder() / "home"), "VESPER_NO_STAR_HINT": "1"}
-    env |= {k: v for k, v in os.environ.items() if k.startswith("VESPER_FAKE_")}  # the test of this action
     # -I: a file in the pull request named like a module must not run
-    command = [sys.executable, "-I", "-m", "vesper.tui", "--model", model, "--mode", "ask", "--max-time", os.environ["VESPER_MAX_TIME"],
+    command = [sys.executable, "-I", "-m", "vesper.tui", "--model", model, "--mode", "ask", "--read-only", "--max-time", os.environ["VESPER_MAX_TIME"],
                "--max-turns", os.environ["VESPER_MAX_TURNS"], *(["--schema", json.dumps(SCHEMA)] if job["kind"] == "review" else [])]
     with open(folder() / "question", encoding="utf-8") as asked:
         done = subprocess.run(command, stdin=asked, stdout=subprocess.PIPE, text=True, encoding="utf-8", env=env, check=False)
@@ -179,8 +213,25 @@ def new_lines(diff: str) -> dict[str, set[int]]:
 
 
 def quiet(text: str) -> str:
-    """No one is notified by a name the model wrote."""
-    return re.sub(r"@(?=[A-Za-z0-9])", "@\u200b", text)
+    """The model's words as harmless Markdown: a hidden space after the sign turns off mentions (they
+    notify people), images (they are fetched without a click), HTML, and links to other sites. Also in
+    code, because whether something is code is for GitHub's parser to say."""
+    text = re.sub(r"@(?=\w)", "@\u200b", text)
+    text = re.sub(r"!(?=\[)", "!\u200b", text)
+    text = re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", text)
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+    own = re.escape(f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}") + r"(?=[/#?)\s]|$)"
+    text = re.sub(rf"(?!{own})\b([a-z][a-z0-9+.-]*):(?=//)", "\\1:\u200b", text, flags=re.I)
+    return re.sub(r"(\]\(\s*|\]:\s*)(?=[/\\]{2})|\bwww(?=\.)", lambda m: m[0] + "\u200b", text, flags=re.I)
+
+
+def sorry(repo: str, job: dict) -> None:
+    page = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
+    github(f"/repos/{repo}/issues/{job['number']}/comments", {"body": f"Vesper could not answer. The reason is in the [log of this run]({page})."})
+
+
+def place(c: dict) -> str:
+    return "`" + quiet(re.sub(r"[`\s]+", " ", c["path"]))[:300] + f":{c['line']}`"
 
 
 def review(answer: dict, diff: str, model: str) -> tuple[str, list[dict]]:
@@ -191,7 +242,7 @@ def review(answer: dict, diff: str, model: str) -> tuple[str, list[dict]]:
         if c["line"] in shown.get(c["path"], ()):
             inline.append({"path": c["path"], "line": int(c["line"]), "side": "RIGHT", "body": body[:MAX_BODY]})
         else:
-            rest.append(f"- `{c['path']}:{c['line']}` {body}")
+            rest.append(f"- {place(c)} {body}")
     text = quiet(answer["summary"]) + ("\n\n" + "\n".join(rest) if rest else "") + ("" if answer["comments"] else "\n\nNo problems found.")
     return f"{text[:MAX_BODY]}\n\n<sub>Vesper, {model}</sub>", inline
 
@@ -202,8 +253,7 @@ def post() -> int:
     talk = f"/repos/{repo}/issues/{job['number']}/comments"
     if not (folder() / "answer").exists():
         if job.get("comment"):
-            page = f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}"
-            github(talk, {"body": f"Vesper could not answer. The reason is in the [log of this run]({page})."})
+            sorry(repo, job)
         return 0
     answer = (folder() / "answer").read_text(encoding="utf-8")
     if job["kind"] == "ask":
@@ -216,7 +266,7 @@ def post() -> int:
     except urllib.error.HTTPError as exc:
         if exc.code != 422 or not inline:
             raise
-        listed = "\n".join(f"- `{c['path']}:{c['line']}` {c['body']}" for c in inline)  # GitHub refused a line: keep the words
+        listed = "\n".join(f"- {place(c)} {c['body']}" for c in inline)  # GitHub refused a line: keep the words
         github(f"/repos/{repo}/pulls/{job['number']}/reviews", {**send, "body": f"{listed}\n\n{text}"[:MAX_BODY]})
     return 0
 

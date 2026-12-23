@@ -520,6 +520,9 @@ vesper --schema '{"type":"object","required":["risky"],"properties":{"risky":{"t
   "does the last commit change how passwords are stored?" | jq .risky
 ```
 
+`--read-only` is for text you do not trust, such as a pull request of a stranger: Vesper can read the
+files of the folder and nothing else. No commands, no edits, no web, nothing outside the folder.
+
 A run nobody watches can have limits. It stops between two steps, keeps the work done so far
 and exits with code 3 (0 is done, 1 an error, 2 wrong use):
 
@@ -671,6 +674,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
       - uses: Kernel-Hunter/vesper@v0.52.0
         with:
           model: google/gemini-2.5-flash
@@ -678,11 +682,12 @@ jobs:
 ```
 
 A review has a summary and remarks on the lines they are about. In a comment, `@vesper review` asks
-for a new one and `@vesper why is this loop needed?` gets an answer. Only owners, members and
-collaborators can call it. Drafts and forks are not reviewed by themselves; a maintainer can ask.
+for a new one and `@vesper why is this loop needed?` gets an answer. Only people who can
+write to the repository can call it. Drafts and forks are not reviewed by themselves; a maintainer can ask.
 
-Vesper only reads. It cannot edit, push or open web pages there, and the model never gets the
-GitHub token. `instructions` adds what your project cares about, `max_time` and `max_turns` keep the
+Vesper only reads the checked out files. It has no commands, no web and no edits there, and the
+model never gets the GitHub token or your other secrets. What it posts has no images and no links
+to other sites. `instructions` adds what your project cares about, `max_time` and `max_turns` keep the
 bill small, and `dry_run: "true"` writes the answer to the log only.
 
 ## When something does not work
