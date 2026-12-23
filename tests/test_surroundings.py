@@ -1,5 +1,6 @@
 """What the app shows beside a chat: real git changes, commit, push, pull request. Offline."""
 import json
+import os
 import subprocess
 import time
 from types import SimpleNamespace
@@ -41,6 +42,24 @@ def test_changes_are_what_git_sees_whoever_made_them(repo):
     assert {f["path"]: (f["status"], f["add"], f["del"]) for f in got["files"]} == {
         "a.txt": ("modified", 2, 1), "gone.txt": ("deleted", 0, 1), "new dir/é.txt": ("added", 2, 0), "pic.bin": ("added", None, None)}
     assert (got["add"], got["del"], got["count"], got["uncommitted"]) == (4, 2, 4, 4)
+
+
+def test_a_file_put_back_as_it_was_is_not_a_change(repo):
+    """Undo writes the old text again: a new date, the same content. Text and binary, also in a separate copy."""
+    (repo / "pic.bin").write_bytes(b"\0\1")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "picture")
+    git(repo, "branch", "start")
+    (repo / "b.txt").write_text("committed since\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "more")
+    for name in ("a.txt", "pic.bin", "b.txt"):
+        os.utime(repo / name, (1, 1))
+    with gitnet.looking(repo):  # as the panel reads it: git takes no lock
+        assert sur.changes(repo)["files"] == []
+        assert [f["path"] for f in sur.changes(repo, "start")["files"]] == ["b.txt"]
+        (repo / "pic.bin").write_bytes(b"\0\2")
+        assert [f["path"] for f in sur.changes(repo)["files"]] == ["pic.bin"]
 
 
 def test_a_repository_without_a_commit(tmp_path):

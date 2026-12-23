@@ -53,6 +53,15 @@ def changes(repo: Path, base: str = "") -> dict:
         gone, _, path = rest.partition("\t")
         if path in files and add.isdigit() and gone.isdigit():
             files[path] |= {"add": int(add), "del": int(gone)}
+    # Without a lock on the index, diff also lists a file written again with its old content (undo does that).
+    # It is a change only if status, which compares the content, says so, or a commit since the start has it.
+    code, out = gitnet.git(repo, "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no", raw=True)
+    if code == 0 and since != EMPTY_TREE:
+        real = {entry[3:] for entry in out.split("\0")}
+        if since != "HEAD":
+            code, out = gitnet.git(repo, "diff", "--name-only", "--no-renames", "-z", since, "HEAD", "--", raw=True)
+            real |= set(out.split("\0")) if code == 0 else set(files)
+        files = {path: f for path, f in files.items() if f["status"] != "modified" or path in real}
     code, out = gitnet.git(repo, "ls-files", "--others", "--exclude-standard", "-z", raw=True)
     failed = failed or code != 0  # a very big or a damaged repository: say so instead of "nothing changed"
     for n, path in enumerate(p for p in (out.split("\0") if code == 0 else []) if p):
