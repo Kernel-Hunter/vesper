@@ -29,7 +29,7 @@ import sys
 import threading
 from dataclasses import dataclass
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from langchain.agents import create_agent
@@ -549,6 +549,8 @@ class Session:
         self._saved = False                     # a row exists in the store
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._llm = llm
+        self.max_wait_s = 6 * 3600.0                # how long one turn may wait for limits to reset
+        self._waited_s, self._resets_waited = 0.0, 0
         self.limits: Limits | None = None           # for runs nobody watches (`--max-turns` and friends)
         self.small_llm = None                       # cheaper model for summaries and titles (None: use the main one)
         self.switcher = None                        # fallback.Switcher when automatic switching is on
@@ -704,7 +706,7 @@ class Session:
                         continue
                     passing = session._may_pass(exc) and not session.workspace.stopped
                     # while one failure is waited out, the other models were already found unable to take over
-                    if not (tries and passing) and switched < 40 and session._switch_after(exc):
+                    if not (tries and passing) and switched < 40 and session._switch_after(exc, lambda: tell(request, "notice")):
                         switched += 1
                         tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
@@ -1283,7 +1285,44 @@ class Session:
         p = prov.PROVIDERS.get(self.provider)
         return fallback.passing(exc) and not (p is not None and p.local)
 
-    def _switch_after(self, exc: BaseException) -> bool:
+    def _await_reset(self, exc: BaseException, show: Callable[[], None]) -> bool:
+        """No model can take over: wait until the first limit ends, when a provider said when that is.
+        False when nobody said, or when it takes longer than this run may wait."""
+        from vesper import fallback
+
+        if self.switcher is not None and self.switcher.switching:
+            entry, seconds = self.switcher.first_reset() or (None, None)
+        else:
+            entry = {"provider": self.provider, "model": self.model}
+            seconds = fallback.resets_in(exc) if fallback.classify(exc) in ("rate", "credits") else None
+        if seconds is None:
+            return False
+        self._resets_waited += 1
+        seconds += min(60.0, 2.0 ** self._resets_waited)  # a little later, and later again when that was too early
+        left = self.max_wait_s - self._waited_s
+        if self.limits is not None and self.limits.seconds and self.spent is not None:
+            left = min(left, self.limits.seconds - (time.monotonic() - self.spent.began))
+        name = f"{entry['provider']}/{entry['model']}"
+        if seconds > left:
+            self._event("notice", {"text": f"The limit of {name} ends in {fallback.in_words(seconds)}, which is longer than this run may wait."})
+            return False
+        at = time.localtime(time.time() + seconds)
+        self._event("notice", {"text": f"{name} is at its limit. Vesper goes on by itself in {fallback.in_words(seconds)}, "
+                                       f"at {time.strftime('%H:%M', at)}. Stop the turn if you do not want to wait."})
+        self._log("limit_wait", detail={"model": name, "seconds": round(seconds)})
+        show()
+        self._waited_s += seconds
+        if not fallback.pause(seconds, lambda: self.workspace.stopped):
+            raise Halted from exc
+        if self.switcher is not None:
+            self.switcher.forgive(entry["provider"], entry["model"])
+        if (entry["provider"], entry["model"]) != (self.provider, self.model):
+            if not self._use_model(entry):
+                return False
+            self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
+        return True
+
+    def _switch_after(self, exc: BaseException, show: Callable[[], None] = lambda: None) -> bool:
         """After a failed model call: move to the next model in the fallback order when the
         error is about credits, quota, rate limits, the key or a missing model."""
         from vesper import fallback
@@ -1304,7 +1343,7 @@ class Session:
             self._stand_in_hops += 1
             reason = "broken"
         if self.switcher is None or reason is None or not self.switcher.switching:
-            return False
+            return self._await_reset(exc, show)
         before = f"{self.provider}/{self.model}"
         why = fallback.REASONS[reason]
         # Several keys for this provider: the next key with the same model comes first.
@@ -1321,7 +1360,7 @@ class Session:
                     self._event("notice", {"text": f"{before} {why} on key {old + 1}, so Vesper moved to key {idx + 1} "
                                                    "with the same model and kept going."})
                     return True
-        self.switcher.mark(self.provider, self.model, reason)
+        self.switcher.mark(self.provider, self.model, reason, fallback.resets_in(exc))
         while (nxt := self.switcher.next_after(self.provider, self.model)) is not None:
             if self._use_model(nxt):
                 self._log("switch", detail={"from": before, "to": f"{nxt['provider']}/{nxt['model']}", "reason": reason})
@@ -1329,6 +1368,8 @@ class Session:
                 self._event("model", {"provider": self.provider, "model": self.model, "why": "limit"})
                 return True
             self.switcher.mark(nxt["provider"], nxt["model"], "auth")
+        if reason in ("rate", "credits") and self._await_reset(exc, show):
+            return True
         self._event("notice", {"text": f"{before} {why}, and no other model in the fallback list "
                                        "can take over right now. Add a key or wait for the limits to reset."})
         return False
@@ -1629,6 +1670,8 @@ class Session:
         tools = 0
         splitter = ThinkSplitter()
         drafts: dict[int, dict] = {}  # tool calls the model is still writing, by position
+        if not more:
+            self._waited_s, self._resets_waited = 0.0, 0
         spent = self.spent = Spent(self.limits, self, self.spent if more else None)
         reached = ""
         steps = None

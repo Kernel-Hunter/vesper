@@ -2149,6 +2149,8 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                           provider=cfg.get("provider", ""), model=cfg.get("model", ""),
                           context_tokens=context_tokens(cfg))
         session.limits = limits
+        if not (limits and limits.seconds):
+            session.max_wait_s = 600.0  # a script must not hang for hours unless it says how long it may take
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 

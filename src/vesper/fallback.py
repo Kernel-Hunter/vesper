@@ -10,11 +10,13 @@ limit, hours after running out of credits) and tried again later.
 
 from __future__ import annotations
 
+import math
 import re
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from email.utils import parsedate_to_datetime
 
 from vesper import onboarding
 
@@ -99,12 +101,57 @@ def passing(exc: BaseException) -> bool:
 
 def wait(tries: int, stopped: Callable[[], bool]) -> bool:
     """Waits before try number `tries` + 1; False when the user stopped the turn."""
-    until = time.monotonic() + WAITS[tries]
-    while (left := until - time.monotonic()) > 0:
+    return pause(WAITS[tries], stopped)
+
+
+def pause(seconds: float, stopped: Callable[[], bool]) -> bool:
+    """False when the user stopped the turn. By the clock on the wall: a limit also resets while the computer sleeps."""
+    until = time.time() + seconds
+    while (left := min(until - time.time(), seconds)) > 0:
         if stopped():
             return False
         time.sleep(min(left, 0.1))
     return not stopped()
+
+
+_IN = re.compile(r"(?:(?:try again|retry|resets?|available(?: again)?) (?:in|after)|retry-?_?(?:delay|after)['\"]?\s*[:=])\s*['\"]?~?"
+                 r"((?:\d+(?:\.\d+)?\s*(?:milliseconds?|ms|days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)(?![a-z])[\s,]*(?:and\s+)?)+)", re.I)
+_PART = re.compile(r"(\d+(?:\.\d+)?)\s*(ms|milli|d|h|m|s)", re.I)
+_UNIT_S = {"ms": 0.001, "milli": 0.001, "d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def resets_in(exc: BaseException) -> float | None:
+    """Seconds until the limit behind `exc` ends, when the provider says so; None when it does not."""
+    text = _text(exc)
+    if re.search(r"\blimit: 0\b", text):
+        return None  # Gemini names a wait even for a model that is not in the plan at all
+    found = []
+    headers = getattr(getattr(exc, "response", None), "headers", None) or {}
+    try:
+        after, exact = headers.get("retry-after"), headers.get("retry-after-ms")
+        if exact:
+            found.append(float(exact) / 1000)
+        elif after:
+            found.append(float(after) if re.fullmatch(r"[\d.]+", after.strip())
+                         else parsedate_to_datetime(after).timestamp() - time.time())
+    except (ValueError, TypeError, AttributeError):
+        pass
+    if said := _IN.search(text):
+        found.append(sum(float(n) * _UNIT_S[unit.lower()] for n, unit in _PART.findall(said[1])))
+    if at := re.search(r"ratelimit-reset['\"]?\s*[:=]\s*['\"]?(\d{10})(\d{3})?\b", text, re.I):  # OpenRouter: a moment, not a wait
+        found.append(int(at[1]) - time.time())
+    longest = max(found, default=0.0)
+    if longest <= 0 or longest < 600 and re.search(r"per[_ -]?day", text, re.I):
+        return None  # a day's quota does not come back in seconds, whatever the error says (Gemini)
+    return longest
+
+
+def in_words(seconds: float) -> str:
+    """How long: "40 seconds", "12 minutes", "2 h 5 min"."""
+    if seconds < 90:
+        return f"{max(1, round(seconds))} second{'' if round(seconds) <= 1 else 's'}"
+    minutes = math.ceil(seconds / 60)
+    return f"{minutes} minutes" if minutes < 90 else f"{minutes // 60} h" + (f" {minutes % 60} min" if minutes % 60 else "")
 
 
 def classify(exc: BaseException) -> str | None:
@@ -300,6 +347,7 @@ class Switcher:
         self.switching = switching  # move to another model after a limit
         self.routing = routing      # pick the model per request (router.py)
         self.failed: dict[tuple[str, str], float] = {}
+        self.resets: dict[tuple[str, str], float] = {}  # when a limit ends, where the provider said so
 
     @staticmethod
     def _key_id(key: str) -> str:
@@ -321,8 +369,13 @@ class Switcher:
             self._chain = self._chain()
         return self._chain
 
-    def mark(self, provider: str, model: str, reason: str) -> None:
+    def mark(self, provider: str, model: str, reason: str, resets: float | None = None) -> None:
+        """`resets`: the seconds the provider says its limit lasts."""
         wait = RATE_COOLDOWN_S if reason in ("rate", "broken") else CREDIT_COOLDOWN_S
+        self.resets.pop((provider, model), None)
+        if resets and reason in ("rate", "credits"):
+            self.resets[(provider, model)] = time.time() + resets
+            wait = max(wait, resets)
         self.failed[(provider, model)] = time.time() + wait
         if reason in ("credits", "auth"):  # the key is out or refused: every model on it fails alike
             self.failed[(provider, "*")] = time.time() + wait
@@ -339,6 +392,20 @@ class Switcher:
             if (e["provider"], e["model"]) != (provider, model) and self.usable(e):
                 return e
         return None
+
+    def first_reset(self) -> tuple[dict, float] | None:
+        """The model of the order whose limit ends first, and in how many seconds. None when no provider said."""
+        known = [(e, self.resets[k]) for e in self.chain if (k := (e["provider"], e["model"])) in self.resets]
+        if not known:
+            return None
+        entry, at = min(known, key=lambda pair: pair[1])
+        return entry, max(0.0, at - time.time())
+
+    def forgive(self, provider: str, model: str) -> None:
+        """Its limit has ended: it can be used again, with any key."""
+        self.resets.pop((provider, model), None)
+        for key in [k for k in self.failed if k[0] == provider and (k[1] in (model, "*") or k[1].startswith("#key"))]:
+            del self.failed[key]
 
     def preferred(self) -> dict | None:
         """The best model to start a turn with: the first one not waiting out a failure.

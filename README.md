@@ -421,7 +421,12 @@ quota, hits a rate limit, refuses its key or has been retired, Vesper moves to t
 model and repeats the same step, so the task goes on without an error. It does not help
 with a bad request or a prompt that is too long; those stop the turn with the error. Turn
 switching off with `/fallback off` in the terminal, or Settings, Models, "Switch models
-automatically" in the app. With it off, a rate limit stops the turn.
+automatically" in the app.
+
+When no model can take over, or with switching off, Vesper waits for the limit to end and then
+goes on by itself, if the provider says when that is. It shows the time, and you can stop the
+turn. A turn waits up to six hours in all. A one-shot run (`vesper "question"`) waits up to ten
+minutes, or as long as its `--max-time` allows.
 
 After a lost connection, or when the provider is down, Vesper tries the same model again
 after 2, 5, 10 and 20 seconds, and says so.
