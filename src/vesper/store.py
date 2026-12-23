@@ -128,18 +128,18 @@ class Store:
         return sid
 
     def update_session(self, session_id: str, **fields) -> None:
-        """Change title, cwd, provider or model; always bumps `updated_at`."""
+        """Change title, cwd, provider or model. Counts as use (`updated_at`), except for a new title alone:
+        renaming an old conversation must not move it to the top of the list."""
         allowed = {k: v for k, v in fields.items() if k in ("title", "cwd", "provider", "model") and v is not None}
         if "title" in allowed:
             allowed["title"] = " ".join(str(allowed["title"]).split())[:TITLE_CHARS]
         if "cwd" in allowed:
             allowed["cwd"] = str(allowed["cwd"])
+        if set(allowed) != {"title"}:
+            allowed["updated_at"] = time.time()
         sets = ", ".join(f"{k} = ?" for k in allowed)
         with self._lock, self._db:
-            self._db.execute(
-                f"UPDATE sessions SET {sets + ', ' if sets else ''}updated_at = ? WHERE id = ?",
-                (*allowed.values(), time.time(), session_id),
-            )
+            self._db.execute(f"UPDATE sessions SET {sets} WHERE id = ?", (*allowed.values(), session_id))
 
     def get_session(self, ref: str) -> dict | None:
         """A session by its id or by an unambiguous prefix of it."""

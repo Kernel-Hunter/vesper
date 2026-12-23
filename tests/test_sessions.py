@@ -77,6 +77,9 @@ def test_store_roundtrip(store, tmp_path):
     assert row["messages"] == 4 and row["cwd"] == str(tmp_path) and row["model"] == "qwen"
     assert store.get_session(sid[:5])["id"] == sid and store.get_session("zzz") is None
     assert store.latest(tmp_path)["id"] == sid and store.latest(tmp_path / "other") is None
+    used = store.get_session(sid)["updated_at"]
+    store.update_session(sid, title="only a new name")
+    assert store.get_session(sid)["updated_at"] == used  # it keeps its place in the list
     store.update_session(sid, cwd=tmp_path / "other", title="renamed")
     assert store.latest(tmp_path / "other")["title"] == "renamed"
     store.add_event(sid, "tool", "read_file", {"args": {"path": "a.txt"}, "output": "x" * 50_000}, ok=True, ms=12)
