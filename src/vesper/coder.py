@@ -671,6 +671,11 @@ class Session:
         session = self
         names = {t.name for t in self.workspace.tools()} | {"subagent"}
 
+        def tell(request, what: str) -> None:
+            """Wakes the turn's loop. "again": the next try starts, what the last one streamed is void."""
+            if (runtime := getattr(request, "runtime", None)) is not None:
+                runtime.stream_writer(what)
+
         @wrap_model_call
         def guard(request, handler):
             # A long turn can outgrow the window on its own (many files read in one go).
@@ -686,16 +691,17 @@ class Session:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
-                    request.runtime.stream_writer("again")  # what this try streamed is void; also shows notices now
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1
                         session._llm, session._agent = fixed, None
+                        tell(request, "again")
                         continue
                     passing = session._may_pass(exc) and not session.workspace.stopped
                     # while one failure is waited out, the other models were already found unable to take over
                     if not (tries and passing) and switched < 40 and session._switch_after(exc):
                         switched += 1
+                        tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
                         messages, cut = fit_history(request.messages, session._budget())
                         if cut:
@@ -706,9 +712,10 @@ class Session:
                         what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
                         session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
                                                           f"({tries + 1} of {len(fallback.WAITS)})."})
-                        request.runtime.stream_writer("notice")  # shown now, not after the wait
+                        tell(request, "notice")  # shown now, not after the wait
                         tries += 1
                         if fallback.wait(tries - 1, lambda: session.workspace.stopped):
+                            tell(request, "again")
                             continue
                         raise Halted from exc
                     raise
