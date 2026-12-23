@@ -7,6 +7,10 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.58.1
+
+- [ ] In plan mode, ask for a plan, quit the app and open the chat again: "Run this plan" is still under the answer, and it works.
+
 ## 0.58.0
 
 - [ ] * Click each item under the message box: folder, model, effort, permissions, and the small context bar. Each opens

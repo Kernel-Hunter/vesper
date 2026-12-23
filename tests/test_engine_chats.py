@@ -64,6 +64,16 @@ def test_files_folders_and_images_reach_the_model_once(engine):
     assert first == {"role": "user", "text": "look", "attachments": ["notes.md", "pkg", "shot.png", "clip.png"]}
 
 
+def test_a_plan_is_still_a_plan_after_reopening(engine):
+    engine.settings["agent_mode"] = "plan"
+    events = list(engine.stream_answer("how would you do it", "plan-chat", []))
+    sid = next(d["id"] for e, d in events if e == "session")
+    engine.settings["agent_mode"] = "ask"
+    assert [t.get("plan") for t in engine.saved_session(sid)["turns"]] == [None, True]
+    list(engine.stream_answer("thanks", "plan-chat", []))
+    assert [t.get("plan") for t in engine.saved_session(sid)["turns"]] == [None, True, None, None]
+
+
 def test_context_report_and_last_usage_survive_reopening(engine, client, server):
     events = list(engine.stream_answer('hello', 'context-chat', []))
     sid = next(data['id'] for event, data in events if event == 'session')
