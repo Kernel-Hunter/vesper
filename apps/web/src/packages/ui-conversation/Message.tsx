@@ -236,13 +236,13 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
             {last && edited && !busy && (
               <button type="button" className="icon-btn sm" onClick={() => void undoChanges()} title="Undo the file changes of this answer" aria-label="Undo file changes"><Icon name="undo" size={15} /></button>
             )}
-            {msg.undone && !msg.usage && <span className="usage">Changes undone</span>}
+            {msg.undone && !msg.usage && <span className="usage">{msg.undone === 'partly' ? 'Changes undone, except files left alone' : 'Changes undone'}</span>}
             {msg.usage && <span className="usage">
               {seconds(msg.usage.seconds)}
               {msg.usage.tools ? ` · ${msg.usage.tools} tool call${msg.usage.tools === 1 ? '' : 's'}` : ''}
               {` · ${msg.usage.estimated ? '~' : ''}${count(msg.usage.input)} in${msg.usage.cached ? ` (${count(msg.usage.cached)} cached)` : ''}, ${msg.usage.estimated ? '~' : ''}${count(msg.usage.output)} out`}
               {msg.usage.cost != null && <span title="About this much at the provider's list prices; cached input is often cheaper">{` · ${formatCost(msg.usage.cost)}`}</span>}
-              {msg.undone ? ' · changes undone' : ''}
+              {msg.undone === 'partly' ? ' · changes undone, except files left alone' : msg.undone ? ' · changes undone' : ''}
               {msg.commit && (msg.commit.sha
                 ? <span title={`${msg.commit.message}\n${msg.commit.files.map(folderName).join(', ')}`}>{` · committed ${msg.commit.sha.slice(0, 7)}`}</span>
                 : <span title={msg.commit.error}>{' · not committed'}</span>)}

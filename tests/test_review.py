@@ -153,19 +153,178 @@ def test_undoing_a_later_message_does_not_bring_a_reverted_block_back(tmp_path):
 
 
 def test_a_check_round_alone_does_not_mark_its_message(tmp_path):
-    from langchain_core.messages import HumanMessage
+    from langchain_core.messages import HumanMessage, ToolMessage
 
     s, path = chat(tmp_path, b"a\n", b"b\n")
-    s.history = [HumanMessage("do it", id="vesper-turn-100"), AIMessage("done")]
+    s.history = [HumanMessage("do it", id="vesper-turn-100"), ToolMessage("Edited", tool_call_id="1", name="edit_file")]
     s._turn_id = 150  # the check handed a failure back, and the agent edited again
     s._on_change(path, b"b\n")
     path.write_bytes(b"c\n")
     s.undo()
-    assert path.read_bytes() == b"b\n" and s.undone() == []
+    assert path.read_bytes() == b"b\n" and s.undone() == {}
     s.undo()
-    assert path.read_bytes() == b"a\n" and s.undone() == ["vesper-turn-100"]
+    assert path.read_bytes() == b"a\n" and s.undone() == {"vesper-turn-100": True}
     s.history = s.history[:0] + [HumanMessage("again", id="vesper-turn-300")]  # asked again: the old turn is gone
-    assert s.undone() == []
+    assert s.undone() == {}
+
+
+def turn(s, path, number: int, after: bytes, command: bool = False) -> None:
+    """One more message of the chat changes the file."""
+    from vesper import shellwatch
+
+    s._turn_id = number
+    s._on_change(path, path.read_bytes())
+    path.write_bytes(after)
+    if command:
+        s._by_command[(number, str(path))] = (shellwatch.mark(after), 0)
+        s.store.mark_command(s.id, number, path, shellwatch.mark(after), 0)
+
+
+def edited(old: bytes, **lines: str) -> bytes:
+    for name, value in lines.items():
+        old = old.replace(f"line {name[1:]}\n".encode(), f"{value}\n".encode())
+    return old
+
+
+def block_with(s, text: str) -> str:
+    return next(b for b in blocks(s) if text in b)
+
+
+OLD = ("\n".join(LINES) + "\n").encode()
+
+
+@pytest.mark.parametrize(("before", "after", "back"), [(b"a\nb\nc\n", b"a\nb", b"a\nb\nc\n"), (b"a\nb", b"a\nb\nc\n", b"a\nb"),
+                                                       (OLD[:-1], OLD + b"more\n", OLD[:-1])])
+def test_lines_are_never_joined(tmp_path, before, after, back):
+    s, path = chat(tmp_path, before, after)
+    s.revert_block(str(path), blocks(s)[0])
+    assert path.read_bytes() == back
+
+
+def test_a_block_at_the_end_next_to_another_change(tmp_path):
+    s, path = chat(tmp_path, OLD, edited(OLD, l3="x").removesuffix(b"\nline 29\n"))
+    s.revert_block(str(path), block_with(s, "line 29"))
+    assert path.read_bytes() == edited(OLD, l3="x")
+
+
+def test_the_file_is_the_same_bytes_after_the_last_block_even_when_line_endings_changed(tmp_path):
+    old = OLD.replace(b"\n", b"\r\n")
+    s, path = chat(tmp_path, old, edited(OLD, l3="x", l20="y")[:-1])
+    s.revert_block(str(path), block_with(s, "+x"))
+    assert path.read_bytes() == edited(OLD, l20="y")[:-1]  # the line comes back with the ending the file has now
+    s.revert_block(str(path), block_with(s, "+y"))
+    assert path.read_bytes() == old and s.changes() == []
+
+
+def test_the_same_change_in_two_places_is_told_apart(tmp_path):
+    region = b"p\nq\nr\nsame\ns\nt\nu\n"
+    changed = region.replace(b"same", b"SAME")
+    s, path = chat(tmp_path, region + OLD + region, region + OLD + changed)
+    turn(s, path, 200, changed + OLD + changed)
+    s.revert_block(str(path), blocks(s)[0])
+    assert path.read_bytes() == region + OLD + changed
+    s.undo()
+    assert path.read_bytes() == region + OLD + changed  # the first message's change is still there
+
+
+@pytest.mark.parametrize("second", [{"l12": "twelve"}, {}])
+def test_a_block_made_by_two_messages_stays_reverted(tmp_path, second):
+    one = edited(OLD, l10="ten")
+    s, path = chat(tmp_path, OLD, one)
+    turn(s, path, 200, edited(one, **second) if second else one.replace(b"ten\n", b"TEN\n"))
+    turn(s, path, 300, edited(path.read_bytes(), l25="z"))
+    s.revert_block(str(path), blocks(s)[0])
+    assert path.read_bytes() == edited(OLD, l25="z")
+    s.undo()
+    assert path.read_bytes() == OLD
+    s.undo()
+    assert path.read_bytes() == OLD
+
+
+def test_a_change_that_reaches_past_the_block_is_named(tmp_path):
+    s, path = chat(tmp_path, OLD, edited(OLD, l10="ten", l11="eleven"))
+    turn(s, path, 200, edited(OLD, l10="ten"))
+    s.revert_block(str(path), blocks(s)[0])
+    assert path.read_bytes() == OLD and s.changes() == []
+    (tmp_path / "2").mkdir()
+    s2, path2 = chat(tmp_path / "2", OLD, edited(OLD, l10="ten", l11="eleven", l25="z"))
+    turn(s2, path2, 200, edited(OLD, l10="ten", l25="z"))
+    s2.revert_block(str(path2), blocks(s2)[0])
+    assert "Undoing a later message" in s2.undo_note
+
+
+def test_a_commands_change_stays_undoable_after_a_later_edit_and_a_revert(tmp_path):
+    from vesper import shellwatch
+
+    one = edited(OLD, l3="x", l20="y")
+    s, path = chat(tmp_path, OLD, one)
+    s._by_command[(100, str(path))] = (shellwatch.mark(one), 0)
+    s.store.mark_command(s.id, 100, path, shellwatch.mark(one), 0)
+    turn(s, path, 200, edited(one, l28="q"))
+    s.revert_block(str(path), block_with(s, "+x"))
+    s.undo()
+    assert path.read_bytes() == edited(OLD, l20="y")
+    assert s.undo() == [str(path)] and path.read_bytes() == OLD and "Left alone" not in s.undo_note
+
+
+def test_an_answer_whose_files_were_left_alone_is_not_called_undone(tmp_path):
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from vesper import shellwatch
+
+    s, path = chat(tmp_path, b"a\n", b"b\n")
+    s.history = [HumanMessage("run it", id="vesper-turn-100"),
+                 ToolMessage("exit code 0 [changed: app.py]\n", tool_call_id="1", name="run_command")]
+    s.store.mark_command(s.id, 100, path, shellwatch.mark(b"b\n"), 0)
+    path.write_bytes(b"mine\n")
+    assert s.undo() == [] and "Left alone" in s.undo_note and s.undone() == {"vesper-turn-100": False}
+
+
+def test_a_rewound_messages_files_do_not_mark_the_message_before(tmp_path):
+    from langchain_core.messages import HumanMessage
+
+    s, path = chat(tmp_path, b"a\n", b"b\n")
+    s.history = [HumanMessage("a question", id="vesper-turn-50"), AIMessage("an answer")]
+    s.undo()
+    assert path.read_bytes() == b"a\n" and s.undone() == {}
+
+
+def test_any_mix_of_edits_block_reverts_and_undo_ends_at_the_start(tmp_path):
+    """Whatever the order: only lines of the versions that existed, every other block untouched, and undo ends at the original."""
+    import random
+
+    for seed in range(60):
+        rnd = random.Random(seed)
+        old = "".join(f"{rnd.choice('abcd')}\n" for _ in range(rnd.randint(1, 40)))
+        old = old[:-1] if rnd.random() < .3 else old
+        (tmp_path / str(seed)).mkdir()
+
+        def edit(text, rnd=rnd):
+            lines = text.splitlines()
+            for _ in range(rnd.randint(1, 3)):
+                i = rnd.randint(0, len(lines))
+                lines[i:i + rnd.randint(0, 2)] = [rnd.choice("abcdXYZ") for _ in range(rnd.randint(0, 2))]
+            return ("\n".join(lines) + ("\n" if lines and rnd.random() < .7 else ""))
+
+        s, path = chat(tmp_path / str(seed), old.encode(), edit(old).encode())
+        for number in range(2, 5):
+            turn(s, path, number * 100, edit(path.read_text()).encode(), command=rnd.random() < .5)
+        for _ in range(rnd.randint(1, 3)):
+            if not s.changes() or not (shown := blocks(s)):
+                break
+            chosen, lines = rnd.choice(shown), path.read_text().splitlines()
+            head, *body = chosen.split("\n")
+            start, _, count = head.split("+")[1].split(" ")[0].partition(",")  # the block, turned back by hand
+            at, count = int(start) - (count != "0"), int(count or 1)
+            assert lines[at:at + count] == [b[1:] for b in body if b[0] != "-"], seed
+            lines[at:at + count] = [b[1:] for b in body if b[0] != "+"]
+            s.revert_block(str(path), chosen)
+            assert (path.read_text() if path.exists() else "").splitlines() == lines, seed
+        while s._checkpoint_rows():
+            s.undo()
+            assert "Left alone" not in s.undo_note, seed
+        assert path.read_bytes() == old.encode(), seed
+        s.store.close()
 
 
 def test_the_diff_counts_lines_that_look_like_headers(tmp_path):
@@ -190,18 +349,18 @@ def test_undone_answers_are_known_after_a_restart(tmp_path):
     one, two, three, four = [m.id for m in s.history if type(m).__name__ == "HumanMessage"]
     d, e = str(proj.resolve() / "d.txt"), str(proj.resolve() / "e.txt")
     s.revert_file(d)
-    assert s.undone() == []  # one of its two files is still changed
+    assert s.undone() == {}  # one of its two files is still changed
     s.revert_file(e)
-    assert s.undone() == [four]
+    assert s.undone() == {four: True}
     s.undo()
-    assert s.undone() == [three, four]
+    assert s.undone() == {three: True, four: True}
     s.restore_checkpoint(one)
     again = Session(ToolFake(messages=iter([])), Workspace(proj), store, session_id=s.id)
-    assert again.undone() == [one, two, three, four]
+    assert again.undone() == dict.fromkeys([one, two, three, four], True)
     from vesper.coder import mark_undone, transcript
 
-    turns = mark_undone(transcript(again.history), again.undone()[1:])
-    assert [t.get("undone", False) for t in turns if t["role"] == "assistant"] == [False, True, True, True]
+    turns = mark_undone(transcript(again.history), {two: True, three: False, four: True})
+    assert [t.get("undone", False) for t in turns if t["role"] == "assistant"] == [False, True, "partly", True]
     store.close()
 
 
@@ -223,11 +382,11 @@ def test_a_block_and_the_marks_through_the_api(server, make_client, tmp_path, mo
     first = "@@" + diff.split("\n@@")[1]
     url = "/api/chats/chat-1/changes/revert"
     assert client.post(url, json={"path": path, "block": 3}).status_code == 400
-    assert client.post(url, json={"path": path, "block": first}).json()["undone"] == []
+    assert client.post(url, json={"path": path, "block": first}).json()["undone"] == {}
     assert (proj / "a.txt").read_text() == old.replace("line 20\n", "y\n")
     assert client.post(url, json={"path": path, "block": first}).status_code == 409
     undone = client.post("/api/chats/chat-1/undo", json={}).json()["undone"]
-    assert len(undone) == 1 and undone[0].startswith("vesper-turn-") and (proj / "a.txt").read_text() == old
+    assert list(undone.values()) == [True] and next(iter(undone)).startswith("vesper-turn-") and (proj / "a.txt").read_text() == old
     sid = client.get("/api/sessions").json()["sessions"][0]["id"]
     turns = client.get(f"/api/sessions/{sid}").json()["turns"]
     assert [t.get("undone") for t in turns] == [None, True]

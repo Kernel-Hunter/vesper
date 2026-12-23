@@ -370,18 +370,23 @@ class Store:
                 continue
         return False
 
-    def undone_turns(self, session_id: str) -> set[int]:
-        """The user's messages (their turn numbers) whose file changes were all put back (`Session._log_undo`)."""
+    def undone_turns(self, session_id: str) -> tuple[set[int], set[int]]:
+        """User messages, by turn number: those with nothing left to undo, and those where undo left a file alone.
+
+        Written by `Session._log_undo`.
+        """
         with self._lock:
             rows = self._db.execute("SELECT detail FROM events WHERE session_id = ? AND kind = 'undo'", (session_id,)).fetchall()
-        found: set[int] = set()
+        done: set[int] = set()
+        held: set[int] = set()
         for row in rows:
             try:
-                turns = json.loads(row["detail"]).get("turns")
-            except (ValueError, AttributeError):
+                detail = json.loads(row["detail"])
+                done.update(detail.get("turns", ()))
+                held.update(detail.get("held", ()))
+            except (ValueError, AttributeError, TypeError):
                 continue
-            found.update(t for t in turns or () if isinstance(t, int))
-        return found
+        return done, held
 
     def events(self, session_id: str, limit: int = 200) -> list[dict]:
         """The last `limit` events of a session, oldest first."""

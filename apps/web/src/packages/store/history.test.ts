@@ -52,6 +52,6 @@ describe('markUndone', () => {
       { role: 'user', text: 'c' }, { role: 'assistant', parts: [] },
     ])
     expect(msgs.map(m => !!m.undone)).toEqual([false, false, false, true, false, false])
-    expect(markUndone(msgs, ['vesper-turn-1']).map(m => !!m.undone)).toEqual([false, true, false, true, false, false])
+    expect(markUndone(msgs, { 'vesper-turn-1': false }).map(m => m.undone ?? false)).toEqual([false, 'partly', false, true, false, false])
   })
 })

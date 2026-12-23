@@ -5,7 +5,7 @@ import { diffStats } from '../ui-conversation/diffStats'
 export function conversationChanges(messages: Msg[]): [string, string][] {
   const paths = new Map<string, string>()
   for (const message of messages) {
-    if (message.undone) continue
+    if (message.undone === true) continue
     for (const step of message.tools) {
       if ((step.name === 'edit_file' || step.name === 'write_file') && step.ok && typeof step.args.path === 'string' &&
           !(step.name === 'write_file' && step.output?.endsWith(' already has this content; nothing changed.'))) {
@@ -20,7 +20,7 @@ export function conversationChanges(messages: Msg[]): [string, string][] {
 export function changeStats(messages: Msg[]): Map<string, { add: number; del: number }> {
   const out = new Map<string, { add: number; del: number }>()
   for (const message of messages) {
-    if (message.undone) continue
+    if (message.undone === true) continue
     for (const step of message.tools) {
       const st = step.ok && typeof step.args.path === 'string' ? diffStats(step) : null
       if (!st) continue

@@ -260,19 +260,19 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
     return turns
 
 
-def mark_undone(turns: list[dict], undone: list[str]) -> list[dict]:
-    """Marks the answers in a transcript whose file changes were put back (`Session.undone`)."""
+def mark_undone(turns: list[dict], undone: dict[str, bool]) -> list[dict]:
+    """Marks the answers in a transcript with nothing left to undo (`Session.undone`): True, or "partly"."""
     asked = ""
     for turn in turns:
         if turn["role"] == "user":
             asked = turn.get("turn", "")
         elif asked and asked in undone:
-            turn["undone"] = True
+            turn["undone"] = undone[asked] or "partly"
     return turns
 
 
-def _blocks(old: str, new: str) -> list[tuple[str, list]]:
-    """[(the block as the review pane shows it, difflib's opcodes for it)]"""
+def _block_span(old: str, new: str, block: str) -> tuple[int, int] | None:
+    """Which lines of `old` one block of the diff, as the review pane shows it, takes the place of."""
     import difflib
 
     a, b = old.splitlines(), new.splitlines()
@@ -281,28 +281,45 @@ def _blocks(old: str, new: str) -> list[tuple[str, list]]:
         if line.startswith("@@"):
             texts.append([])
         texts[-1].append(line)
-    return list(zip(("\n".join(t) for t in texts), difflib.SequenceMatcher(None, a, b).get_grouped_opcodes(3), strict=True))
+    for text, ops in zip(texts, difflib.SequenceMatcher(None, a, b).get_grouped_opcodes(3), strict=True):
+        if "\n".join(text) == block:
+            changed = [op for op in ops if op[0] != "equal"]
+            return changed[0][1], changed[-1][2]
+    return None
 
 
-def without_block(old: str, new: str, block: str, moved: bool = False) -> str | None:
-    """`new` with one block of its diff turned back into what `old` has there; None when there is no such block.
+def _turn_back(old: str, new: str, span: tuple[int, int]) -> tuple[str, bool]:
+    """`new` with its changes to the lines `span` of `old` taken back. (the text, whether a change goes beyond the span)
 
-    `moved`: the block may be at other line numbers, when only one block has those lines.
+    Such a change stays as it is.
     """
-    def key(text: str) -> str:
-        return text.partition("\n")[2] if moved else text
+    import difflib
 
-    found = [ops for text, ops in _blocks(old, new) if key(text) == key(block)]
-    if len(found) != 1:
-        return None
-    ops = found[0]
+    def text(line: str) -> str:
+        return line.splitlines()[0]
+
     a, b = old.splitlines(keepends=True), new.splitlines(keepends=True)
-    out = b[:ops[0][3]]
-    for tag, i1, i2, j1, j2 in ops:
-        out += b[j1:j2] if tag == "equal" else a[i1:i2]
-    if ops[-1][2] == len(a) and ops[-1][4] == len(b) and out and a:
-        out[-1] = out[-1].rstrip("\r\n") + a[-1][len(a[-1].rstrip("\r\n")):]  # the end of the file, too
-    return "".join(out + b[ops[-1][4]:])
+    ends = {line[len(line.rstrip("\r\n")):] for line in b} - {""}
+    end = ends.pop() if len(ends) == 1 else ""  # the line ending the file has now, when it has one kind
+
+    def fit(line: str) -> str:
+        bare = line.rstrip("\r\n")
+        return bare + end if end and bare != line else line
+
+    out: list[str] = []
+    beyond = last = False
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old.splitlines(), new.splitlines()).get_opcodes():
+        last = tag != "equal" and span[0] <= i1 and i2 <= span[1]
+        beyond |= tag != "equal" and not last and i1 < span[1] and i2 > span[0]
+        out += [fit(line) for line in a[i1:i2]] if last else b[j1:j2]
+    if [text(line) for line in out] == [text(line) for line in a]:
+        return old, beyond  # nothing else differs: the same bytes, line endings too
+    if last and a and out and text(out[-1]) == text(a[-1]):
+        out[-1] = fit(a[-1])  # with or without a newline at the end, as before
+    for i, line in enumerate(out[:-1]):
+        if text(line) == line:  # it was the last line of its file, without a newline
+            out[i] = line + (end or "\n")
+    return "".join(out), beyond
 
 
 def build_coder(llm, workspace: Workspace, middleware=(), extra_tools=()):
@@ -636,7 +653,8 @@ class Session:
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
         self._by_command: dict[tuple[int, str], tuple[str, int]] = {}  # copies kept for a command: what it left, old mode
-        self._gone: set[int] = set()                # turns whose changes were all put back
+        self._gone: tuple[set, set] = set(), set()  # messages: nothing left to undo, a file left alone (`_log_undo`)
+        self._held: set[str] = set()                # files the last undo left as they are
         self._undone: list[str] = []                # files put back by undo, to tell the model next turn
         self.extra_mcp: list[dict] = []             # MCP servers a client handed over ({"name", "spec"}), see acp.py
         self._told_trimmed = False                  # the "shortened copy" notice is shown once per session
@@ -682,7 +700,7 @@ class Session:
         self.id = new_id()
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._copies, self._undone, self.workspace.tasks = [], [], []
-        self._by_command, self._gone = {}, set()
+        self._by_command, self._gone = {}, (set(), set())
 
     def _mcp_servers(self) -> list:
         """Start this folder's MCP servers (once per process) and give their tools to the agent.
@@ -1274,7 +1292,7 @@ class Session:
         for turn, path, before in sorted(rows, key=lambda r: r[0]):
             first.setdefault(path, (turn, before))
             last[path] = turn
-        rescue = shellwatch.Rescue()
+        rescue, self._held = shellwatch.Rescue(), set()
         paths, new, old, changed, blocked, failed, removed, replaced = [], [], [], [], [], [], [], []
         # New files first: where case does not count, a new `Notes.txt` can be the old `notes.txt`.
         for path, (turn, before) in sorted(first.items(), key=lambda item: item[1][1] is not None):
@@ -1295,6 +1313,7 @@ class Session:
                 if after is not None and now not in ("", after[0]):
                     replaced.append(target.name)
                 continue
+            self._held.add(path)
             if before is not None:
                 rescue.write(target.name, before)
         for target, _, _ in old:  # every copy first: when one fails, nothing has changed yet
@@ -1305,6 +1324,7 @@ class Session:
                 rescue.take(target)
             except OSError as exc:
                 failed.append(f"{target.name} ({exc.strerror or exc})")
+                self._held.add(str(target))
                 continue
             paths.append(str(target))
             if by_a_command:
@@ -1320,6 +1340,7 @@ class Session:
                     target.chmod(mode)
             except OSError as exc:
                 failed.append(f"{target.name} ({exc.strerror or exc})")
+                self._held.add(str(target))
                 rescue.write(target.name, before)
                 continue
             paths.append(str(target))
@@ -1355,7 +1376,8 @@ class Session:
         if not rows:
             return []
         turn = max(r[0] for r in rows)
-        paths, self.undo_note = self._put_back([r for r in rows if r[0] == turn])
+        rows = [r for r in rows if r[0] == turn]
+        paths, self.undo_note = self._put_back(rows)
         self._copies = [r for r in self._copies if r[0] != turn]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints(self.id, turn)
@@ -1369,7 +1391,7 @@ class Session:
             said = gitnet.undo_commit(Path(last["repo"]), last["sha"], last["files"])
             self.undo_note = f"{said} {self.undo_note}".strip()
             self._commits.remove(last)
-        self._log_undo(paths, {turn}, commit=self.undo_note)
+        self._log_undo(paths, rows, commit=self.undo_note)
         return paths
 
     def _baselines(self) -> dict[str, bytes | None]:
@@ -1424,16 +1446,16 @@ class Session:
         baselines = self._baselines()
         if path not in baselines:
             return False
-        paths, self.undo_note = self._put_back([r for r in self._checkpoint_rows() if r[1] == path], force=True)
+        rows = [r for r in self._checkpoint_rows() if r[1] == path]
+        paths, self.undo_note = self._put_back(rows, force=True)
         if not paths:
             raise OSError(self.undo_note)
-        before = {r[0] for r in self._checkpoint_rows()}
         self._copies = [r for r in self._copies if r[1] != path]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_for_path(self.id, path)
         self.workspace.forget_reads()
         self._undone.append(path)
-        self._log_undo([path], before - {r[0] for r in self._checkpoint_rows()}, file=True)
+        self._log_undo([path], rows, file=True)
         return True
 
     def revert_block(self, path: str, block: str) -> None:
@@ -1448,12 +1470,13 @@ class Session:
             raise ValueError(f"A link or a folder is in the place of {target.name} now.")
         now = target.read_bytes() if target.exists() else None
         try:
-            text = without_block((before or b"").decode("utf-8"), (now or b"").decode("utf-8"), block)
+            old, new = (before or b"").decode("utf-8"), (now or b"").decode("utf-8")
+            span = _block_span(old, new, block)
         except UnicodeDecodeError:
-            text = None
-        if text is None:
+            span = None
+        if span is None:
             raise ValueError(f"{target.name} changed since this was shown. Look at it again.")
-        after = text.encode("utf-8")
+        after = _turn_back(old, new, span)[0].encode("utf-8")
         if after == (before or b""):
             self.revert_file(path)  # that was the last block
             return
@@ -1464,51 +1487,72 @@ class Session:
             self.undo_note = f"The file as it was is in {rescue}/replaced."
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(after)
-        marks = {key: value for key, value in self._command_files().items() if key[1] == path}
-        if marks and marks[key := max(marks)][0] == shellwatch.mark(now):  # still for undo: this was not somebody else
-            self._by_command[key] = (shellwatch.mark(after), marks[key][1])
-            if self.store is not None and self._saved:
-                self.store.mark_command(self.id, *key, *self._by_command[key])
-        for turn, name, data in self._checkpoint_rows():  # undoing a later message must not bring the block back
-            if name == path and data is not None:
+        # Undoing a later message must not bring the block back, so the copies kept for that lose it too.
+        # `states`: what the file held when a turn began, before and after this.
+        states, beyond = {float("inf"): (now, after)}, False
+        for turn, name, data in self._checkpoint_rows():
+            if name != path:
+                continue
+            kept = data
+            if data is not None and data != before:
                 try:
-                    kept = without_block((before or b"").decode("utf-8"), data.decode("utf-8"), block, moved=True)
+                    text, crossed = _turn_back(old, data.decode("utf-8"), span)
+                    kept, beyond = text.encode("utf-8"), beyond or crossed
                 except UnicodeDecodeError:
-                    kept = None
-                if kept is not None:
-                    self._replace_copy(turn, path, kept.encode("utf-8"))
+                    beyond = True
+            states[turn] = (data, kept)
+            if kept != data:
+                self._replace_copy(turn, path, kept)
+        if beyond:
+            self.undo_note = f"{self.undo_note} Undoing a later message can bring a part of the block back.".strip()
+        for (turn, name), (left, mode) in self._command_files().items():
+            if name == path:  # a command's change stays undoable: the file it left is the one the next turn began with
+                was, is_now = states[min(t for t in states if t > turn)]
+                if left == shellwatch.mark(was) != shellwatch.mark(is_now):
+                    self._by_command[(turn, path)] = (shellwatch.mark(is_now), mode)
+                    if self.store is not None and self._saved:
+                        self.store.mark_command(self.id, turn, path, shellwatch.mark(is_now), mode)
         self.workspace.forget_reads()
         line = block.partition("+")[2].partition(",")[0].partition(" ")[0]
         self._undone.append(f"{path} (only one block of your changes, near line {line})")
-        self._log_undo([path], set(), block=block[:200])
+        self._log_undo([path], [], block=block[:200])
 
     def _replace_copy(self, turn: int, path: str, data: bytes) -> None:
         self._copies = [(t, p, data if (t, p) == (turn, path) else old) for t, p, old in self._copies]
         if self.store is not None and self._saved:
             self.store.replace_checkpoint(self.id, turn, path, data)
 
-    def _log_undo(self, paths: list[str], gone: set[int], **detail) -> None:
-        """`gone`: turns just put back. The messages they belong to are kept for `undone`, once nothing of them is left.
+    def _log_undo(self, paths: list[str], rows: list[tuple], **detail) -> None:
+        """`rows`: the copies this undo used up. Notes which messages have nothing left to undo now, for `undone`.
 
         A check round has a turn of its own, and belongs to the user's message before it.
         """
         import bisect
 
-        starts = sorted(int(str(m.id).removeprefix(TURN_ID_PREFIX)) for m in self.history if isinstance(m, HumanMessage)
-                        and str(m.id or "").startswith(TURN_ID_PREFIX) and str(m.id).removeprefix(TURN_ID_PREFIX).isdigit())
+        edits: dict[int, bool] = {}  # user message: whether its answer changed files
+        for m in self.history:
+            number = str(m.id or "").removeprefix(TURN_ID_PREFIX)
+            if isinstance(m, HumanMessage) and str(m.id or "").startswith(TURN_ID_PREFIX) and number.isdigit():
+                edits[int(number)] = False
+            elif edits and isinstance(m, ToolMessage) and (m.name in ("edit_file", "write_file") or (
+                    m.name == "run_command" and "[changed: " in text_of(m.content).partition("\n")[0])):
+                edits[max(edits)] = True
+        starts = sorted(edits)
 
-        def owners(turns) -> set[int]:
-            return {starts[i - 1] for t in turns if (i := bisect.bisect_right(starts, t))}
+        def owners(turns) -> set[int]:  # a message without edits is not the one: the right one was rewound
+            return {o for t in turns if (i := bisect.bisect_right(starts, t)) and edits[o := starts[i - 1]]}
 
-        done = owners(gone) - owners({r[0] for r in self._checkpoint_rows()})
-        self._gone |= done
-        self._log("undo", detail={"paths": paths, "turns": sorted(done), **detail})
+        done = owners(r[0] for r in rows) - owners(r[0] for r in self._checkpoint_rows())
+        held = owners(r[0] for r in rows if r[1] in self._held)
+        self._gone[0].update(done)
+        self._gone[1].update(held)
+        self._log("undo", detail={"paths": paths, "turns": sorted(done), "held": sorted(held), **detail})
 
-    def undone(self) -> list[str]:
-        """The user's messages whose file changes were all put back, as "vesper-turn-N", oldest first."""
-        gone = self.store.undone_turns(self.id) if self.store is not None and self._saved else self._gone
+    def undone(self) -> dict[str, bool]:
+        """The user's messages with nothing left to undo: whether all their file changes were put back."""
+        done, held = self.store.undone_turns(self.id) if self.store is not None and self._saved else self._gone
         known = {str(m.id) for m in self.history if isinstance(m, HumanMessage)}
-        return [turn for t in sorted(gone) if (turn := f"{TURN_ID_PREFIX}{t}") in known]
+        return {turn: t not in held for t in sorted(done) if (turn := f"{TURN_ID_PREFIX}{t}") in known}
 
     def _on_cwd(self, path) -> None:
         self._pending.append(("cwd", {"path": str(path)}))
@@ -1831,7 +1875,7 @@ class Session:
         turn = int(turn_id.removeprefix(TURN_ID_PREFIX))
         if not any(r[0] >= turn for r in self._checkpoint_rows()):
             raise ValueError("Nothing changed since that message, so there is nothing to put back.")
-        gone = {r[0] for r in self._checkpoint_rows() if r[0] >= turn}
+        gone = [r for r in self._checkpoint_rows() if r[0] >= turn]
         paths = self._restore_since(turn)
         self._undone += paths
         self._commits = [c for c in self._commits if c["turn"] < turn]
