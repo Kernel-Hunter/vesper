@@ -388,7 +388,23 @@ def test_text_of_a_dropped_try_is_taken_back(tmp_path, monkeypatch):
     s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=99))
     with pytest.raises(ConnectionError):
         list(s.ask("go"))
-    assert str(s.history).count("Half an ans") <= 1
+    assert str(s.history).count("Half an ans") == 1
+
+
+def test_the_half_answer_comes_back_when_no_later_try_gets_further(tmp_path, monkeypatch):
+    class Once(Drops):
+        def _stream(self, *args, **kwargs):
+            if self.fails == 99:
+                yield from super()._stream(*args, **kwargs)
+            raise ConnectionError("Connection error.")
+
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01))
+    s, _ = _turn(tmp_path, Once(messages=iter([]), fails=99))
+    text = ""
+    with pytest.raises(ConnectionError):
+        for kind, data in s.ask("go"):
+            text = text + data["text"] if kind == "token" else text.removesuffix(data["text"]) if kind == "retract" else text
+    assert text == "Half an ans" and "Half an ans" in s.history[-1].content
 
 
 def test_a_local_server_is_not_waited_for(tmp_path):

@@ -467,12 +467,14 @@ class Limits:
 class Spent:
     """What one turn has used so far, held against its limits."""
 
-    def __init__(self, limits: Limits | None, session: Session) -> None:
+    def __init__(self, limits: Limits | None, session: Session, before: Spent | None = None) -> None:
+        """`before`: this turn goes on with the work of that one, under the same limits."""
         self.limits, self.session = limits or Limits(), session
-        self.turns, self.cost, self.late, self.unpriced = 0, 0.0, False, False
+        self.turns, self.cost, self.late, self.unpriced = (before.turns, before.cost, before.late, before.unpriced) if before else (0, 0.0, False, False)
+        self.began = before.began if before else time.monotonic()
         self._timer = None
         if self.limits.seconds:
-            self._timer = threading.Timer(self.limits.seconds, self._time_is_up)
+            self._timer = threading.Timer(max(0.01, self.limits.seconds - (time.monotonic() - self.began)), self._time_is_up)
             self._timer.daemon = True
             self._timer.start()
 
@@ -575,6 +577,7 @@ class Session:
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self._goal, self._goal_rounds, self._goal_seen = "", 0, 0  # this turn's /goal, tries so far, tool results at the last look
         self._idle_rounds = 0
+        self.spent: Spent | None = None             # what the last turn used of its limits
         self._nudged = False                        # sent back once this turn for announcing a step without taking it
         self._start_source: str | None = "startup"  # SessionStart hooks still to run, and why
         self._injected: set[str] = set()            # skills pulled into a turn already, so each lands only once
@@ -1513,8 +1516,10 @@ class Session:
         return text_of(last.content)
 
     # ---------------------------------------------------------------- one turn
-    def ask(self, text: str, shown: str | None = None, images: list[dict] | None = None) -> Iterator[tuple[str, dict]]:
-        """`shown` is what the user typed when `text` also carries attached files (for titles and logs).
+    def ask(self, text: str, shown: str | None = None, images: list[dict] | None = None,
+            more: bool = False) -> Iterator[tuple[str, dict]]:
+        """`more`: the message goes on with the last one, so what that one used counts toward the limits.
+        `shown` is what the user typed when `text` also carries attached files (for titles and logs).
         `images` are image content blocks (`attachments.image_block`), sent with this message only."""
         self.workspace.stopped = False
         self._goal, self._goal_rounds, self._goal_seen, self._idle_rounds = "", 0, 0, 0
@@ -1613,7 +1618,7 @@ class Session:
         yield "turn", {"id": messages[-1].id}
         with self._steer_lock:
             self._steer, self._running = [], True
-        partial, failed = "", False
+        partial, void, failed = "", "", False  # void: what a failed try of this step had streamed
         final: list[BaseMessage] | None = None
         streamed_ids: set[str] = set()
         streamed_model: set[str] = set()  # chunk IDs can differ from the final model message ID
@@ -1622,7 +1627,7 @@ class Session:
         tools = 0
         splitter = ThinkSplitter()
         drafts: dict[int, dict] = {}  # tool calls the model is still writing, by position
-        spent = Spent(self.limits, self)
+        spent = self.spent = Spent(self.limits, self, self.spent if more else None)
         reached = ""
         steps = None
         try:
@@ -1642,7 +1647,7 @@ class Session:
                     streamed_model.clear()
                     if partial:
                         yield "retract", {"text": partial}
-                        partial = ""
+                        void, partial = partial, ""
                 if mode == "messages":
                     msg, meta = chunk
                     if meta.get("langgraph_node") == "model" and isinstance(msg, AIMessageChunk):
@@ -1684,7 +1689,7 @@ class Session:
                                 if node == "model":
                                     spent.add(m, final or messages)
                                     streamed_model.clear()
-                                    partial = ""
+                                    partial = void = ""
                                 for call in m.tool_calls or []:
                                     tools += 1
                                     # Time spent waiting for the user's approval is not the tool's time.
@@ -1716,11 +1721,15 @@ class Session:
                             break
             yield from self._drain()
         except Halted:  # stopped while waiting: a limit is told below, a stop by the user is known to them
+            partial = partial or void
             reached = spent.reason() if spent.late else ""
             self._log("interrupt")
         except BaseException as exc:
             failed = isinstance(exc, Exception)
             if failed:
+                if void and not partial:  # no later try got further: the half answer is still worth having
+                    partial = void
+                    yield "token", {"text": void}
                 self._log("error", detail={"error": f"{type(exc).__name__}: {exc}"[:2000]})
             else:  # Ctrl+C, or the front end stopped listening
                 self._log("interrupt")

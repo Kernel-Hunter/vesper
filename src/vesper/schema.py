@@ -6,7 +6,9 @@ not know is refused at the start, because ignoring the keyword would let wrong a
 from __future__ import annotations
 
 import json
+import math
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 TRIES = 2  # times the model may correct an answer that does not match
@@ -19,6 +21,33 @@ CHECKED = {"type", "enum", "const", "properties", "required", "additionalPropert
 TYPES = {"object": dict, "array": list, "string": str, "boolean": bool, "null": type(None)}
 
 
+
+
+def _strings(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
+
+
+def _number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _count(v) -> bool:
+    return _number(v) and v >= 0 and v == int(v)
+
+
+# What each keyword must hold; without this a typo in the schema would crash or check something else.
+HOLDS = {
+    **dict.fromkeys(("minItems", "maxItems", "minLength", "maxLength"), (_count, "a whole number")),
+    **dict.fromkeys(("minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum"), (_number, "a number")),
+    **dict.fromkeys(("properties", "$defs", "definitions"), (lambda v: isinstance(v, dict), "an object")),
+    **dict.fromkeys(("anyOf", "oneOf", "allOf"), (lambda v: isinstance(v, list) and bool(v), "a list with something in it")),
+    "multipleOf": (lambda v: _number(v) and v > 0, "a number above 0"), "enum": (lambda v: isinstance(v, list), "a list"),
+    "required": (_strings, "a list of names"), "uniqueItems": (lambda v: isinstance(v, bool), "true or false"),
+    "type": (lambda v: isinstance(v, str) or (_strings(v) and bool(v)), "a type or a list of types"),
+    "pattern": (lambda v: isinstance(v, str), "text"),
+}
+
+
 class SchemaError(ValueError):
     pass
 
@@ -27,10 +56,10 @@ def load(given: str) -> dict:
     """The schema from a file, or typed in place when it starts with `{`."""
     try:
         text = given if given.lstrip().startswith("{") else Path(given).expanduser().read_text(encoding="utf-8-sig")
-        schema = json.loads(text)
+        schema = _strict(text)
     except OSError as exc:
         raise SchemaError(f"Cannot read the schema {given}: {exc.strerror}") from None
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise SchemaError(f"The schema is not valid JSON: {exc}") from None
     if len(text) > MAX_SCHEMA_CHARS:
         raise SchemaError("The schema is too long.")
@@ -49,12 +78,16 @@ def _known(node, root: dict, depth: int) -> None:
         raise SchemaError("The schema is nested too deep.")
     if strange := sorted(set(node) - NOTES - CHECKED):
         raise SchemaError(f"Vesper cannot check {', '.join(strange)} in a schema.")
+    for key, (fits, what) in HOLDS.items():
+        if key in node and not fits(node[key]):
+            raise SchemaError(f"{key} in the schema must be {what}, not {json.dumps(node[key])[:80]}.")
     types = node.get("type", [])
     for name in types if isinstance(types, list) else [types]:
         if name not in (*TYPES, "number", "integer"):
             raise SchemaError(f"Unknown type in the schema: {name}")
     if "$ref" in node:
-        _follow(node["$ref"], root)
+        if not isinstance(_follow(node["$ref"], root), (dict, bool)):
+            raise SchemaError(f"The schema refers to {node['$ref']}, which is no schema.")
     try:
         re.compile(node.get("pattern", ""))
     except (re.error, TypeError):
@@ -145,7 +178,7 @@ def problems(value, schema, root: dict | None = None, at: str = "", depth: int =
                                ("exclusiveMinimum", lambda v, n: v <= n, "more than"), ("exclusiveMaximum", lambda v, n: v >= n, "less than")):
             if key in schema and bad(value, schema[key]):
                 out.append(f"{where} must be {text} {schema[key]}")
-        if "multipleOf" in schema and abs(value / schema["multipleOf"] - round(value / schema["multipleOf"])) > 1e-9:
+        if "multipleOf" in schema and not _multiple(value, schema["multipleOf"]):
             out.append(f"{where} must be a multiple of {schema['multipleOf']}")
     for part in schema.get("allOf", []):
         out += inside(part)
@@ -162,10 +195,24 @@ def problems(value, schema, root: dict | None = None, at: str = "", depth: int =
     return out
 
 
+def _multiple(value, step) -> bool:
+    try:
+        return Decimal(str(value)) % Decimal(str(step)) == 0
+    except InvalidOperation:  # far more digits than anyone means
+        return False
+
+
 def _strict(text: str):
+    """JSON without NaN, Infinity or a number too big to hold."""
     def refuse(name):
         raise ValueError(f"{name} is not JSON")
-    return json.loads(text, parse_constant=refuse)
+
+    def number(digits):
+        value = float(digits)
+        if math.isinf(value):
+            raise ValueError("a number is too big")
+        return value
+    return json.loads(text, parse_constant=refuse, parse_float=number)
 
 
 def read(answer: str, schema: dict) -> tuple[object, list[str]]:
@@ -177,9 +224,9 @@ def read(answer: str, schema: dict) -> tuple[object, list[str]]:
     for text in (answer, *reversed(blocks), *sorted(cuts, key=len, reverse=True)):
         try:
             value = _strict(text)
+            wrong = problems(value, schema)
         except (ValueError, RecursionError):
             continue
-        wrong = problems(value, schema)
         if not wrong:
             return value, []
         first = first or (value, wrong)

@@ -605,7 +605,8 @@ class Turn:
                     self._close_log()
                 self.text += data["text"]
             elif kind == "retract":
-                self.text = self.text.removesuffix(data["text"])
+                void = data["text"]  # a long answer may have begun in an earlier message, which stays
+                self.text = "" if void.endswith(self.text) else self.text.removesuffix(void)
             elif kind == "reasoning":
                 self.status = "Thinking"
             elif kind == "tool_draft":

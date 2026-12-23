@@ -33,7 +33,10 @@ def test_true_is_not_one_and_oneof_wants_exactly_one():
     assert schema.problems(0.35, {"multipleOf": 0.1}) and not schema.problems(0.3, {"multipleOf": 0.1})
 
 
-@pytest.mark.parametrize("bad", ['{"patternProperties": {}}', '{"type": "text"}', '{"$ref": "https://x.y/z"}', '{"$ref": "#/$defs/no"}', '{"pattern": "("}', "[1]", "{", "/no/such/file.json"])
+@pytest.mark.parametrize("bad", ['{"patternProperties": {}}', '{"type": "text"}', '{"$ref": "https://x.y/z"}', '{"$ref": "#/$defs/no"}', '{"pattern": "("}', "[1]", "{", "/no/such/file.json",
+                                 '{"properties": [1]}', '{"anyOf": 5}', '{"anyOf": []}', '{"required": 5}', '{"required": "ab"}', '{"enum": 5}', '{"minLength": "3"}',
+                                 '{"multipleOf": 0}', '{"maximum": 10, "exclusiveMaximum": true}', '{"$ref": "#/title", "title": "x"}', '{"items": 5}', '{"type": []}',
+                                 '{"minimum": 1e400}', '{"properties": {"a": 1}}', "[" * 100_000])
 def test_a_schema_that_cannot_be_checked_is_refused(bad):
     with pytest.raises(schema.SchemaError):
         schema.load(bad)
@@ -49,6 +52,12 @@ def test_a_schema_that_refers_to_itself_ends():
                                     '```\n{"ok": 5}\n```\nbetter:\n```\n{"ok": true, "n": 1}\n```'])
 def test_the_json_is_found_in_the_answer(answer):
     assert schema.read(answer, S) == ({"ok": True, "n": 1}, [])
+
+
+def test_odd_numbers():
+    assert schema.read("1e400", {"type": "number"})[1] and schema.read("[" * 100_000, {})[1]
+    assert not schema.read("9" * 400, {"type": "integer"})[1] and schema.read("9" * 400, {"multipleOf": 0.7})
+    assert not schema.problems(100000000.3, {"multipleOf": 0.1}) and not schema.problems(4, {"multipleOf": 2})
 
 
 def test_no_json_and_nan():
@@ -91,6 +100,12 @@ def test_an_answer_that_never_matches_is_an_error(tmp_path, monkeypatch, capsys)
     code, seen = run(tmp_path, monkeypatch, ["no", "no", "no", "no"], "--schema", json.dumps(S))
     got = capsys.readouterr()
     assert code == 1 and got.out.strip() == "" and "not JSON" in got.err and len(seen) == 3
+
+
+@pytest.mark.parametrize("turns,calls", [("1", 1), ("2", 2)])
+def test_corrections_count_toward_the_limits(tmp_path, monkeypatch, capsys, turns, calls):
+    code, seen = run(tmp_path, monkeypatch, ["no"] * 5, "--schema", json.dumps(S), "--max-turns", turns)
+    assert code == 3 and len(seen) == calls and capsys.readouterr().out.strip() == ""
 
 
 def test_the_value_is_in_the_json_result(tmp_path, monkeypatch, capsys):

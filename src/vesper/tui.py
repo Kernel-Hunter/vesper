@@ -2169,9 +2169,12 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                 value, wrong = js.read("".join(last), schema)
                 if not wrong or limit or tries == js.TRIES:
                     return
+                if session.spent is not None and (why := session.spent.reason()):
+                    yield "notice", {"text": why, "limit": True}
+                    return
                 last.clear()
                 answer.append("\n\n")
-                yield from session.ask(js.correct(wrong), shown="(correct the JSON)")
+                yield from session.ask(js.correct(wrong), shown="(correct the JSON)", more=True)
 
         for event, data in turns():
             if event == "notice" and data.get("limit"):

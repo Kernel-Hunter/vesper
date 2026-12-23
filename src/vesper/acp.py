@@ -277,6 +277,9 @@ class AcpSession:
         root = self.session.workspace.root
         if kind == "token" and data.get("text"):
             self.update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": data["text"]}})
+        elif kind == "retract":  # an editor cannot take text back
+            self.update({"sessionUpdate": "agent_message_chunk",
+                         "content": {"type": "text", "text": "\n\n[That try failed. The answer starts again.]\n\n"}})
         elif kind == "reasoning" and data.get("text"):
             self.update({"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": data["text"]}})
         elif kind == "tool_start":
