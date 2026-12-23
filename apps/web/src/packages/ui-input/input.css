@@ -64,7 +64,7 @@
 [data-theme="terminal"] .composer-prompt { display: block; height: 32px; line-height: 32px; color: var(--text); font-weight: 700; }
 [data-theme="terminal"] .composer textarea { caret-color: var(--phos); caret-shape: block; }
 [data-theme="terminal"] .send { border-radius: var(--r-sm); }
-@media (max-width: 640px) { .composer-foot { gap: 4px; } .composer-foot .chip-btn .chip-label { max-width: 84px; } .foot-with { gap: 0; } .composer-foot .effort-control select { max-width: 74px; text-overflow: ellipsis; } .hint { display: none; } }
+@media (max-width: 640px) { .composer-foot { flex-wrap: wrap; gap: 0 4px; } .foot-with { margin-left: auto; } .composer-foot .chip-btn .chip-label { max-width: 84px; } .foot-with { gap: 0; } .composer-foot .effort-control select { max-width: 74px; text-overflow: ellipsis; } .hint { display: none; } }
 
 /* ---------- attachments and the + menu ---------- */
 .add-btn { width: 30px; height: 30px; border-radius: var(--r-sm); color: var(--text-2); display: grid; place-items: center; }

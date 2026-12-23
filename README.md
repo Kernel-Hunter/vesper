@@ -148,7 +148,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/btw` | a quick question on the side, answered from the conversation and not added to it |
 | `/copy` | copy the last answer; `/copy code` its last code block, `/copy code 2` the second |
 | `/diff` | what this conversation changed in your files; `/diff NAME` for one file |
-| `/context` | what fills the model's context window: system prompt, instructions, memory, skills, tools, messages, and the room left |
+| `/context` | what fills the model's context window: system prompt, instructions, memory, skills, tools, messages, and the room left; `/context 200k` summarizes older turns at that size, `/context auto` lets the model's window decide |
 | `/fork` | continue in a copy of the conversation; the original stays as it is |
 | `/goal all tests pass` | work on until that is true |
 | `/init` | look at the project and write an `AGENTS.md` for it |
@@ -698,7 +698,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.57.0
+      - uses: Kernel-Hunter/vesper@v0.58.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -803,7 +803,7 @@ needs an internet connection to download the model (about 500 MB); the app shows
 progress and download speed. Accuracy and transcription speed vary by language and computer. The installed desktop app includes the transcription engine;
 for a Python install of the browser app, run `pip install "vesper-agent[dictation]"`.
 
-The Plan button next to the model picker turns plan mode on: the answer is a plan with a
+Plan, in the permissions menu under the message box, turns plan mode on: the answer is a plan with a
 "Run this plan" button under it. The task list is drawn as a checklist inside the answer,
 and an answer that changed files gets an undo button. `/undo`, `/compact` and `/plan` also
 work when typed into the message box. The square Stop button ends the answer within a
@@ -842,16 +842,23 @@ starts a chat there, and `Cmd+Shift+]` and `Cmd+Shift+[` go to the next and prev
 Click one to open it with every step it took; your next message continues it in its folder.
 Click the title above the chat to rename it.
 
+The line under the message box says where and with what Vesper works: the folder and its
+branch, the model, the effort, the permissions and a small bar for the context. Click any of
+them to change it. After an answer that edited files, a card lists them with the lines added
+and removed, and has Undo.
+
+The bar opens Context: how full the model's context is and what fills it, the biggest part
+first. The numbers are the provider's own count after each step; `~` marks an estimate made
+from the text. "Auto-compact at" sets the total at which Vesper summarizes older messages:
+lower uses fewer tokens, Auto uses what the model's window allows. The lists below name every
+instruction file, note, skill and tool with its size.
+
 The panel beside the chat shows what it works on. Environment has the folder, the branch and
-what is left to push, the separate copy, the checks, and the instructions, memory and tool
-servers in use. Changes lists what git sees since the last commit, whether Vesper, a command
-or you changed it; there you review, commit with your own message, push and open a pull
-request, and see its CI checks when the `gh` command is signed in. Tasks has the task list
-and the commands still running, with Stop. Context shows how full the model's context is and
-what fills it: the system prompt, your instructions, memory, skills, tools, messages and tool
-results, the free space, and the part kept for the answer. The numbers are the provider's own
-count after each step; `~` marks an estimate made from the text. The ring beside the message
-box shows the same with the panel closed.
+what is left to push, the separate copy, the instructions, the memory and the checks. Tool
+servers says how many work. Changes lists what git sees since the last commit, whether
+Vesper, a command or you changed it; there you review, commit with your own message, push and
+open a pull request, and see its CI checks when the `gh` command is signed in. Tasks has the
+task list, and Background tasks the commands still running, each with a stop button.
 
 Type `/` in the message box for commands such as
 `/rename`, `/delete`, `/model`, `/undo` and `/compact`. The Transcript button in the top bar (`Cmd+O` or `Ctrl+O`) opens every

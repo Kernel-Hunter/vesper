@@ -7,9 +7,19 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.58.0
+
+- [ ] * Click each item under the message box: folder, model, effort, permissions, and the small context bar. Each opens
+      above the line, inside the window; a second click, Escape and a click elsewhere close it.
+- [ ] * In Context, "Auto-compact at" with a model that has a large window: pick 50K. The total now reads "of 50K". Pick Auto again.
+- [ ] The dropdown lists (effort, "Auto-compact at") are readable in a dark theme: Windows draws them itself.
+- [ ] * Have Vesper edit two files, one by its full path (`C:\...`): the card says "Edited 2 files", each file once. Undo in the card puts both back.
+- [ ] The side panel in a window about 1000 pixels wide and at 125% and 150% display scaling: nothing is cut off, the close button is reachable.
+- [ ] `/context 200k` and `/context auto` in the terminal; the desktop app shows the same choice after its next answer.
+
 ## 0.57.0
 
-- [ ] * Click the ring beside the microphone: the Context details open above the message box, inside the window, also
+- [ ] * Click the small bar under the message box (0.57.0: the ring beside the microphone): the Context details open above the message box, inside the window, also
       in a narrow window. Escape and a click elsewhere close them.
 - [ ] * Send a message with your usual model: during the answer the numbers move, and after it there is no `~` before the total.
 - [ ] The same with a local server (LM Studio, llama.cpp or Colibri). If the total keeps its `~`, note which server and version.

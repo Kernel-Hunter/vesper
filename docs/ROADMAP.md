@@ -38,6 +38,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
 - **Schedules in the app** (0.54.0): Settings → Schedules adds, changes, pauses and runs tasks at set times and opens their chats. The open app starts what is due itself, so schedules work on Windows and in an AppImage too.
 - **`@` finds files** (0.54.0): type `@` and a few letters in the app or the terminal and pick from the files of the whole project.
+- **A calmer window** (0.58.0): a flat side panel, a line under the message box for folder, branch, model, effort, permissions and context, a card with the files an answer edited, and a choice of when older messages are summarized ("Auto-compact at", `/context 200k`).
 - **Context, counted** (0.57.0): the context panel and `/context` show the provider's own token count, the model's real window from the provider's list, and every part that takes room; a ring beside the message box shows it at a glance.
 - **Revert one block** (0.56.0): the review pane puts back one block of a file's diff and keeps the others; undoing a later message does not bring it back.
 - **Undo covers commands** (0.55.0): in a git repository, `/undo`, rewind and checkpoints put back files that a command changed or deleted. In the app the named file is now really attached; before, only pages and code names were.
