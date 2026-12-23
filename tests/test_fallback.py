@@ -365,15 +365,30 @@ def test_it_gives_up_after_the_last_wait(tmp_path, monkeypatch):
     assert llm.fails == 96
 
 
-def test_stop_ends_the_wait(tmp_path, monkeypatch):
+def test_stop_ends_the_wait_and_a_time_limit_is_told(tmp_path, monkeypatch):
+    from vesper.coder import Limits
     monkeypatch.setattr(fallback, "WAITS", (30,))
     s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=99))
     began = time.monotonic()
+    for kind, _ in s.ask("go"):
+        if kind == "notice":
+            s.workspace.cancel()
+    s.limits = Limits(None, 0.3, None)
+    notes = [d for k, d in s.ask("go") if k == "notice"]
+    assert time.monotonic() - began < 8 and notes[-1].get("limit") and "time limit" in notes[-1]["text"]
+
+
+def test_text_of_a_dropped_try_is_taken_back(tmp_path, monkeypatch):
+    monkeypatch.setattr(fallback, "WAITS", (0.01, 0.01, 0.01))
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=2))
+    text = ""
+    for kind, data in s.ask("go"):
+        text = text + data["text"] if kind == "token" else text.removesuffix(data["text"]) if kind == "retract" else text
+    assert text == "The whole answer."
+    s, _ = _turn(tmp_path, Drops(messages=iter([]), fails=99))
     with pytest.raises(ConnectionError):
-        for kind, _ in s.ask("go"):
-            if kind == "notice":
-                s.workspace.cancel()
-    assert time.monotonic() - began < 5
+        list(s.ask("go"))
+    assert str(s.history).count("Half an ans") <= 1
 
 
 def test_a_local_server_is_not_waited_for(tmp_path):

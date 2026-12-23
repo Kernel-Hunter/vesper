@@ -604,6 +604,8 @@ class Turn:
                 if self.steps or self.log_msg is not None:
                     self._close_log()
                 self.text += data["text"]
+            elif kind == "retract":
+                self.text = self.text.removesuffix(data["text"])
             elif kind == "reasoning":
                 self.status = "Thinking"
             elif kind == "tool_draft":
@@ -950,7 +952,9 @@ class Bot:
         self.feed.write(chat_id, "user", name=chat.name, text=text or "(an image)",
                         images=len(images), steer=chat.busy)
         if chat.busy:
-            if chat.session.steer(text):
+            if text.startswith("/goal"):
+                self.send(chat_id, "Vesper is working. /stop first, then send the goal.")
+            elif chat.session.steer(text):
                 self.send(chat_id, "➕ Added to what Vesper is doing.")
             else:
                 self.send(chat_id, "Vesper is still working. Send /stop to stop it first.")

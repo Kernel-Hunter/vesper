@@ -218,6 +218,8 @@ export type StreamEvent =
   | { event: 'usage'; data: Usage }
   | { event: 'cwd'; data: { path: string } }
   | { event: 'notice'; data: { text: string } }
+  /** The model starts its step again after a failure: this text, already streamed, is void. */
+  | { event: 'retract'; data: { text: string } }
   | { event: 'approval'; data: ApprovalRequest }
   | { event: 'approval_done'; data: { id: string; answer: ApprovalAnswer; timeout?: boolean } }
   | { event: 'stopped'; data: Record<string, never> }

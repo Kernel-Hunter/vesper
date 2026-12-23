@@ -511,6 +511,15 @@ commands there. Pass `--mode auto-edit` or `--mode yolo` when you want them.
 vesper --json --mode auto-edit "fix the failing test" | jq -c 'select(.type == "result")'
 ```
 
+`--schema` makes the answer JSON that matches a [JSON Schema](https://json-schema.org), given as a
+file or in place. Stdout gets only the JSON; with `--json` it is `data` in the last line. Vesper checks
+the answer and has the model correct it up to twice; if it still does not match, the exit code is 1.
+
+```bash
+vesper --schema '{"type":"object","required":["risky"],"properties":{"risky":{"type":"boolean"}}}' \
+  "does the last commit change how passwords are stored?" | jq .risky
+```
+
 A run nobody watches can have limits. It stops between two steps, keeps the work done so far
 and exits with code 3 (0 is done, 1 an error, 2 wrong use):
 

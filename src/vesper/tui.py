@@ -450,6 +450,10 @@ class App:
             r.end_thought(self.verbose)
         if event == "token":
             r.token(data["text"])
+        elif event == "retract":  # what is printed stays; the part still on its way does not
+            r.buffer = ""
+            r.stop()
+            r.start()
         elif event == "reasoning":
             r.flush()
             r.thought(data["text"])
@@ -2081,11 +2085,16 @@ def dollars(text: str) -> float:
     return float(text)
 
 
+def _sum_cost(a: dict, b: dict) -> float | None:
+    return None if a.get("cost") is None or b.get("cost") is None else a["cost"] + b["cost"]
+
+
 def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resume: dict | None = None,
-               json_out: bool = False, limits=None) -> int:
+               json_out: bool = False, limits=None, schema: dict | None = None) -> int:
     """`vesper "question"`: the answer on stdout, tool activity on stderr, no prompts.
 
     Nobody can answer an approval prompt here, so in "ask" mode edits and commands are refused.
+    With `schema` (`--schema`), the answer is JSON that matches it, and stdout gets nothing else.
     With `json_out` (`--json`), stdout gets one JSON object per event instead, for scripts and CI:
     {"type": "token" | "tool_start" | "tool_end" | ..., ...} and a last {"type": "result", ...}.
     Returns the exit code: 0 done, 1 an error, 2 wrong use, 3 a limit was reached, 130 stopped.
@@ -2143,21 +2152,45 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
         from vesper.commands import expand
 
         message, images = attach_mentions(ws, expand(root, question) or question, err_console)
+        if schema is not None:
+            from vesper import schema as js
+
+            message += js.ask_for(schema)
         shown = question if message != question else None
         usage: dict = {}
-        limit = ""
-        for event, data in session.ask(message, shown=shown, images=images or None):
+        limit, value, wrong = "", None, []
+        last: list[str] = []  # the text after the last tool call
+
+        def turns():
+            """The turn, and with a schema the ones that correct an answer that does not match it."""
+            nonlocal value, wrong
+            yield from session.ask(message, shown=shown, images=images or None)
+            for tries in range(js.TRIES + 1) if schema is not None else ():
+                value, wrong = js.read("".join(last), schema)
+                if not wrong or limit or tries == js.TRIES:
+                    return
+                last.clear()
+                answer.append("\n\n")
+                yield from session.ask(js.correct(wrong), shown="(correct the JSON)")
+
+        for event, data in turns():
             if event == "notice" and data.get("limit"):
                 limit = data["text"]
             if json_out:
                 if event == "usage":
-                    usage = data
+                    usage = data if not usage else {**data, **{k: (usage.get(k) or 0) + (data.get(k) or 0) for k in (
+                        "input", "output", "cached", "seconds", "tools")}, "cost": _sum_cost(usage, data)}
                     data = {k: v for k, v in data.items() if k != "context_report"}  # aggregate sizes only
                 if event != "done":
                     emit(event, data)
             if event == "token":
                 answer.append(data["text"])
+                last.append(data["text"])
+            elif event == "retract":
+                for pieces in (answer, last):
+                    pieces[:] = ["".join(pieces).removesuffix(data["text"])]
             elif event == "tool_start":
+                last.clear()
                 if answer and not answer[-1].endswith("\n"):
                     answer.append("\n\n")  # text before and after a tool call are separate paragraphs
                 if not json_out:
@@ -2184,8 +2217,20 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
         if clock:
             clock.cancel()
         signal.signal(signal.SIGINT, previous)
+    if wrong and not limit:
+        why = "The answer does not match the schema: " + "; ".join(wrong[:5])
+        if json_out:
+            emit("result", {"ok": False, "error": why, "text": "".join(answer).strip(), "session": session.id})
+        else:
+            err_console.print("".join(answer).strip(), style=MUTED, markup=False)
+            err_console.print(why, style=ERR, markup=False)
+        return 1
+    if schema is not None and not json_out:
+        if not wrong:
+            print(json.dumps(value, ensure_ascii=False, indent=2))
+        return 3 if limit else 0
     if json_out:
-        emit("result", {"ok": not limit, **({"error": limit} if limit else {}), "text": "".join(answer).strip(), "session": session.id,
+        emit("result", {"ok": not limit, **({"error": limit} if limit else {}), **({"data": value} if schema is not None and not wrong else {}), "text": "".join(answer).strip(), "session": session.id,
                         "usage": {k: usage.get(k) for k in ("input", "output", "cached", "cost", "seconds", "tools")}})
         return 3 if limit else 0
     print("".join(answer).strip())
@@ -2485,6 +2530,7 @@ def _dispatch(argv: list[str]) -> int:
     ap.add_argument("--mode", choices=list(MODES), help="ask (default), auto-edit, yolo or plan")
     ap.add_argument("--model", help="provider/model, e.g. openai/gpt-4.1-mini or ollama/llama3.2")
     ap.add_argument("--json", action="store_true", help="with a prompt: print one JSON object per event (for scripts and CI)")
+    ap.add_argument("--schema", metavar="FILE", help="with a prompt: answer with JSON that matches this JSON Schema (a file, or the schema itself)")
     ap.add_argument("--max-turns", type=positive, metavar="N", help="with a prompt: stop after N calls of the model")
     ap.add_argument("--max-time", type=duration, metavar="TIME", help="with a prompt: stop after this long, e.g. 90s, 10m or 1h")
     ap.add_argument("--max-cost", type=dollars, metavar="DOLLARS", help="with a prompt: stop when it cost this much at list prices")
@@ -2511,6 +2557,19 @@ def _dispatch(argv: list[str]) -> int:
     if len(piped) > MAX_PIPED_CHARS:
         piped = piped[:MAX_PIPED_CHARS] + "\n[... input cut off]"
     one_shot = bool(args.prompt or piped)
+
+    schema = None
+    if args.schema is not None:
+        from vesper import schema as js
+
+        if not one_shot:
+            err_console.print("--schema needs a question: vesper --schema answer.json \"which files hold the settings?\"", style=ERR)
+            return 2
+        try:
+            schema = js.load(args.schema)
+        except js.SchemaError as exc:
+            err_console.print(str(exc), style=ERR, markup=False)
+            return 2
 
     limits = None
     if args.max_turns or args.max_time or args.max_cost:
@@ -2543,7 +2602,7 @@ def _dispatch(argv: list[str]) -> int:
         question = " ".join(args.prompt)
         if piped:  # `git diff | vesper "write a commit message"`: the piped text comes with the question
             question = f"{question}\n\n<stdin>\n{piped}\n</stdin>" if question else piped
-        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits)
+        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits, schema=schema)
 
     console.print()
     if not trust_folder(root):

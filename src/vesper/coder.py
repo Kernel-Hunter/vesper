@@ -5,6 +5,7 @@ what happens, and turns each agent step into simple events that both front ends 
 terminal UI (`tui.py`) and the desktop app (`server.py`).
 
 Events from `Session.ask()`:
+    ("retract", {"text"})                            the model starts this step again: drop this text, already streamed
     ("token", {"text"})                              streamed answer text
     ("reasoning", {"text"})                          streamed thinking, for models that show it
     ("tool_draft", {"name", "chars"})                the model is writing a tool call (its arguments so far)
@@ -106,6 +107,10 @@ def reasoning_of(msg: BaseMessage) -> str:
     if isinstance(extra, str):
         out.append(extra)
     return "".join(out)
+
+
+class Halted(Exception):
+    """The turn was stopped while it waited to try a failed model call again."""
 
 
 class ThinkSplitter:
@@ -681,6 +686,7 @@ class Session:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
+                    request.runtime.stream_writer("again")  # what this try streamed is void; also shows notices now
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1
@@ -700,10 +706,11 @@ class Session:
                         what = "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
                         session._event("notice", {"text": f"{what}. Trying again in {fallback.WAITS[tries]:g} s "
                                                           f"({tries + 1} of {len(fallback.WAITS)})."})
-                        request.runtime.stream_writer({})  # shows the notice now, not after the wait
+                        request.runtime.stream_writer("notice")  # shown now, not after the wait
                         tries += 1
                         if fallback.wait(tries - 1, lambda: session.workspace.stopped):
                             continue
+                        raise Halted from exc
                     raise
             example_retry = False
             for _attempt in range(2):
@@ -1508,7 +1515,11 @@ class Session:
             from vesper.prompts import GOAL_START
 
             if not (goal[1] or "").strip():
-                yield "notice", {"text": "Say what must be true at the end: /goal all tests pass and the README is up to date"}
+                yield "notice", {"text": "Say what must be true at the end: /goal all tests pass and the README is up to date", "limit": True}
+                yield "done", {}
+                return
+            if self.workspace.mode == "plan":
+                yield "notice", {"text": "Plan mode only reads, so no goal can be reached in it. Leave plan mode first.", "limit": True}
                 yield "done", {}
                 return
             shown, self._goal = shown or text, hide_keys(goal[1].strip())[:4000]
@@ -1618,6 +1629,13 @@ class Session:
                 if spent.late:
                     reached = spent.reason()
                     break
+                if mode == "custom" and chunk == "again":
+                    splitter = ThinkSplitter()
+                    drafts.clear()
+                    streamed_model.clear()
+                    if partial:
+                        yield "retract", {"text": partial}
+                        partial = ""
                 if mode == "messages":
                     msg, meta = chunk
                     if meta.get("langgraph_node") == "model" and isinstance(msg, AIMessageChunk):
@@ -1690,6 +1708,9 @@ class Session:
                         if isinstance(final[-1], ToolMessage) and (reached := spent.reason()):
                             break
             yield from self._drain()
+        except Halted:  # stopped while waiting: a limit is told below, a stop by the user is known to them
+            reached = spent.reason() if spent.late else ""
+            self._log("interrupt")
         except BaseException as exc:
             failed = isinstance(exc, Exception)
             if failed:

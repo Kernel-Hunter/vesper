@@ -617,6 +617,10 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           patchTool(t => t.approval?.id === e.data.id, t => ({ approval: { ...t.approval!, answer: e.data.answer, sending: false } }))
           if (e.data.timeout) toast('No answer for 10 minutes, so the action was skipped.', 'error')
           break
+        case 'retract':
+          flush()
+          patchMessage(cid, botId, m => ({ text: m.text.endsWith(e.data.text) ? m.text.slice(0, m.text.length - e.data.text.length) : m.text }))
+          break
         case 'token':
           pending += e.data.text
           if (!frame) frame = requestAnimationFrame(flush)

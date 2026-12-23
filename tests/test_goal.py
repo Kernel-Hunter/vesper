@@ -54,7 +54,8 @@ def test_there_is_a_last_round(tmp_path, monkeypatch):
 
 
 def test_plan_mode_has_no_judge_and_an_empty_goal_is_explained(tmp_path, monkeypatch):
-    assert not start(tmp_path, monkeypatch, [AIMessage("A plan.")], [], mode="plan")[1]
+    _, asked, notes, _ = start(tmp_path, monkeypatch, [], [], mode="plan")
+    assert not asked and "Plan mode" in notes[0]["text"] and notes[0]["limit"]
     _, asked, notes, events = start(tmp_path, monkeypatch, [], [], question="/goal  ")
     assert not asked and "/goal" in notes[0]["text"] and events[-1][0] == "done"
 
