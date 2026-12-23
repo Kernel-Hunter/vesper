@@ -62,6 +62,7 @@ CHARS_PER_TOKEN = 3.5            # rough, on the safe side for code
 LOWEST_COUNT, HIGHEST_COUNT = 0.4, 5  # a provider's count this far from our estimate left something out, or is not a count
 OLD_OUTPUT_CHARS = 1_200         # tool output from earlier turns is cut to this when space runs out
 RECENT_OUTPUTS = 3               # tool results of the current turn that are never shortened
+MIN_HISTORY = 8_000              # tokens a conversation can always use, however low the user's limit is
 KEEP_TURNS = 2                   # latest turns kept word for word when older ones are summarized
 CLEAR_AT = 0.8                   # share of the history budget at which older tool output is cleared
 CLEAR_TO = 0.5                   # ... and how far down it goes when it does
@@ -358,6 +359,44 @@ def fixed_sizes(workspace: Workspace) -> dict[str, int]:
     return {k: sizes[k] for k in FIXED_PARTS}
 
 
+def context_items(workspace: Workspace) -> dict[str, list[dict]]:
+    """What the fixed parts are made of: names and lengths in characters, never the text."""
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    from vesper import commands, instructions, memory
+    from vesper.subagents import make_tool
+
+    root = workspace.root
+    items = {"instructions": [{"name": name, "chars": len(text)} for name, text in instructions.collect(root, workspace.confined)],
+             "memory": [{"name": text, "chars": len(text)} for _scope, text in memory.listing(root)],
+             "skills": [] if workspace.confined else [{"name": s["name"], "chars": len(s["name"]) + len(s["description"]) + len(str(s["path"]))}
+                                                      for s in commands.find_skills(root)],
+             "mcp_tools": [], "tools": []}
+    for t in [*workspace.tools(), make_tool(None)]:
+        items["mcp_tools" if t.name.startswith("mcp__") else "tools"].append(
+            {"name": t.name, "chars": len(json.dumps(convert_to_openai_tool(t), ensure_ascii=False))})
+    return items
+
+
+def compact_limit() -> int:
+    """The total size in tokens at which the user wants older turns summarized. 0: when the model's window asks for it."""
+    from vesper import onboarding
+
+    limit = onboarding.load_config().get("compact_at")
+    return limit if type(limit) is int and limit > 0 else 0
+
+
+def compact_chars(window: int, limit: int, fixed: int, basis: dict | None) -> int:
+    """Characters of conversation at which older turns are summarized. `limit` counts the whole
+    request, so the `fixed` characters of prompt and tools come off it. `basis` (`_basis_for`) says
+    how many tokens the provider makes of a character."""
+    safe = int(window * HISTORY_SHARE * CHARS_PER_TOKEN)
+    if not limit:
+        return safe
+    per_token = basis["chars"] / basis["tokens"] if basis and basis["tokens"] else CHARS_PER_TOKEN
+    return min(safe, max(int(MIN_HISTORY * CHARS_PER_TOKEN), int(limit * per_token) - fixed))
+
+
 def _basis_for(basis, provider: str, model: str) -> dict | None:
     """What was measured at the last answer, when it is sound and about this model."""
     if not isinstance(basis, dict) or (basis.get("provider"), basis.get("model")) != (provider, model):
@@ -371,7 +410,7 @@ def _basis_for(basis, provider: str, model: str) -> dict | None:
 
 def context_report(messages: list[BaseMessage], workspace: Workspace, provider: str = "", model: str = "",
                    window: int | None = None, *, source: str | None = None, fixed: dict[str, int] | None = None,
-                   basis: dict | None = None) -> dict:
+                   basis: dict | None = None, limit: int | None = None) -> dict:
     """How full the model's window is, and with what.
 
     Measured is what the next call would send: a chat too long for the window is cut to fit first.
@@ -379,7 +418,8 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
     (`Session._count`). Nothing changed since: its count is the answer (`exact`). Otherwise the estimate
     is corrected by how far off it was then. Without a count it stays an estimate from the text.
     `free` is what the conversation can still take before older turns are summarized, `reserved` the
-    part kept for the answer. Only sizes leave the engine, never instructions or schemas.
+    part kept for the answer. `compact_at` is the total at which that happens, and `limited` says that
+    the user chose it (`compact_limit`); `compact_auto` is that total without a choice. Only sizes leave the engine, never instructions or schemas.
     """
     from vesper import providers as prov
 
@@ -388,7 +428,10 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
         source = source or (known_source if window in (None, known_window) else "assumed")
         window = window if window is not None else known_window
     basis = _basis_for(basis, provider, model)
-    chars = {**(fixed or (basis or {}).get("fixed") or fixed_sizes(workspace)), **dict.fromkeys(HISTORY_PARTS, 0)}
+    fixed = fixed or (basis or {}).get("fixed") or fixed_sizes(workspace)
+    room = compact_chars(window, compact_limit() if limit is None else limit, sum(fixed.values()), basis)
+    limited = room < compact_chars(window, 0, 0, None)
+    chars = {**fixed, **dict.fromkeys(HISTORY_PARTS, 0)}
     messages, cut = fit_history(messages, int(window * HISTORY_SHARE * CHARS_PER_TOKEN))
     for message in messages:
         if isinstance(message, HumanMessage) and text_of(message.content).startswith(SUMMARY_OPEN):
@@ -399,21 +442,25 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
             key = "conversation"
         chars[key] += _size(message)
     parts = {key: math.ceil(value / CHARS_PER_TOKEN) for key, value in chars.items()}
-    estimate, budget = sum(parts.values()), int(window * HISTORY_SHARE)
+    estimate, budget = sum(parts.values()), int(room / CHARS_PER_TOKEN)
     left = 0 if cut else max(0, budget - sum(parts[k] for k in HISTORY_PARTS))  # cut: the next message starts with a summary
     exact, whole = False, sum(chars.values())
+    per_char = 1 / CHARS_PER_TOKEN
     if basis and basis["tokens"] is not None:
         exact = whole == basis["chars"]
         used = basis["tokens"] if exact else round(whole * basis["tokens"] / basis["chars"])
         ratio = used / estimate
+        per_char = basis["tokens"] / basis["chars"]
         parts = {k: int(n * used / estimate) for k, n in parts.items()}
         parts[max(parts, key=parts.get)] += used - sum(parts.values())  # what rounding down lost
         left = int(left * ratio)
     used = sum(parts.values())
-    free = min(left, max(0, window - used))
+    compact_at, auto = (min(window, round((sum(fixed.values()) + n) * per_char)) for n in (room, compact_chars(window, 0, 0, None)))
+    free = max(0, compact_at - used) if limited else min(left, max(0, window - used))
     return {"used": used, "window": window, "window_source": source, "exact": exact,
             "provider": provider, "model": model or (prov.PROVIDERS[provider].chat_model if provider in prov.PROVIDERS else ""),
             "history": sum(parts[k] for k in HISTORY_PARTS), "history_budget": budget,
+            "compact_at": compact_at, "compact_auto": auto, "limited": limited,
             "free": free, "reserved": max(0, window - used - free), "breakdown": parts}
 
 
@@ -837,6 +884,13 @@ class Session:
         """Characters of conversation the model's window has room for."""
         return int(self.context_tokens * HISTORY_SHARE * CHARS_PER_TOKEN)
 
+    def _compact_chars(self) -> int:
+        """Characters of conversation at which older tool output is cleared and older turns are summarized."""
+        limit = compact_limit()
+        if not limit:
+            return self._budget()
+        return compact_chars(self.context_tokens, limit, sum(self._sizes().values()), _basis_for(self._basis, self.provider, self.model))
+
     def _middleware(self) -> list:
         """What happens around every model call inside a turn."""
         from vesper import fallback
@@ -1214,9 +1268,16 @@ class Session:
             cut = starts[-keep] if keep else len(self.history)
             self._cleared |= {m.tool_call_id for m in self.history[:cut]
                               if isinstance(m, ToolMessage) and len(text_of(m.content)) > CLEAR_MIN_CHARS}
-            if sum(map(_size, self._sent_view())) <= CLEAR_TO * self._budget():
+            if sum(map(_size, self._sent_view())) <= CLEAR_TO * self._compact_chars():
                 break
         return len(self._cleared) > before
+
+    @staticmethod
+    def _turns_to_keep(view: list[BaseMessage], room: int) -> int:
+        """How many of the latest turns stay word for word: fewer when they would soon fill the room again,
+        but always the last one, because a summary shortens long messages."""
+        starts = [i for i, m in enumerate(view) if isinstance(m, HumanMessage)]
+        return next((n for n in range(KEEP_TURNS, 1, -1) if len(starts) >= n and sum(map(_size, view[starts[-n]:])) <= CLEAR_TO * room), 1)
 
     def compact(self, keep_turns: int = KEEP_TURNS, note: str = "") -> bool:
         """Replace older turns with a summary written by the model. Returns whether it did.
@@ -2083,9 +2144,12 @@ class Session:
         # not enough. Done once, it keeps the start of what the model sees the same for many turns,
         # so the provider's prompt cache (or Ollama's) still holds it.
         view = self._sent_view()
-        if sum(map(_size, view)) > CLEAR_AT * self._budget() and self._clear_old():
+        room = self._compact_chars()
+        if sum(map(_size, view)) > CLEAR_AT * room and self._clear_old():
             view = self._sent_view()
-        if sum(map(_size, view)) > self._budget() and self.compact():
+        # A single long turn stays as it is while the window has room for it: a summary would shorten it.
+        full = self._budget() if sum(isinstance(m, HumanMessage) for m in view) < 2 else room
+        if sum(map(_size, view)) > full and self.compact(self._turns_to_keep(view, room)):
             yield "notice", {"text": "The conversation is long, so older turns were summarized to save context."}
             view = self._sent_view()
         history, cut = fit_history(view, self._budget())

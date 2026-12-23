@@ -15,7 +15,7 @@ export type { Row } from './sessions'
 
 const GROUP_START = 6 // rows shown per group before "Show more"
 
-function ChatRow({ row, active, onMenu }: { row: Row; active: boolean; onMenu: (row: Row, x: number, y: number) => void }) {
+function ChatRow({ row, active, menu, onMenu }: { row: Row; active: boolean; /** Its options are open. */ menu: boolean; onMenu: (row: Row | null, x: number, y: number) => void }) {
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(row.title)
   const done = (): void => { setEditing(false); if (title.trim() && title.trim() !== row.title) void renameSession(row.id, title) }
@@ -43,7 +43,7 @@ function ChatRow({ row, active, onMenu }: { row: Row; active: boolean; onMenu: (
         <button type="button" className="icon-btn sm" title={row.archived ? 'Unarchive' : 'Archive'} aria-label={`${row.archived ? 'Unarchive' : 'Archive'} ${row.title || 'conversation'}`}
           onClick={() => void updateSidebar(row.id, { archived: !row.archived })}><Icon name={row.archived ? 'undo' : 'archive'} size={14} /></button>
         <button type="button" className="icon-btn sm chat-menu-button" aria-label={`Options for ${row.title || 'conversation'}`}
-          aria-haspopup="menu" onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onMenu(row, r.right, r.bottom) }}><Icon name="more" size={15} /></button></div>}
+          aria-haspopup="menu" aria-expanded={menu} onClick={e => { const r = e.currentTarget.getBoundingClientRect(); onMenu(menu ? null : row, r.right, r.bottom) }}><Icon name="more" size={15} /></button></div>}
     </div>
   )
 }
@@ -64,7 +64,10 @@ export function SessionMenu({ row, x, y, sections, siblings, onClose, topbar = f
   close.current = onClose // a new function each time the list refreshes: running this again took the focus out of the name field
   useEffect(() => {
     ref.current?.querySelector('button')?.focus()
-    const outside = (e: PointerEvent): void => { if (!ref.current?.contains(e.target as Node)) close.current() }
+    const outside = (e: PointerEvent): void => {
+      const t = e.target as Element
+      if (!ref.current?.contains(t) && !t.closest?.('[aria-haspopup="menu"][aria-expanded="true"]')) close.current() // its own button closes it
+    }
     const key = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); close.current() } }
     window.addEventListener('pointerdown', outside)
     window.addEventListener('keydown', key)
@@ -230,8 +233,8 @@ export function Sidebar() {
     <div className="side-heading">
       {view.archived ? <button type="button" className="side-back" onClick={() => change({ archived: false })}><Icon name="chevron" size={13} />Archived</button>
         : <span>{view.here ? `Chats in ${folderName(project)}` : 'Chats'}</span>}
-      <button type="button" className={`icon-btn sm${changed ? ' on' : ''}`} aria-label="Group and sort" title="Group and sort" aria-haspopup="menu"
-        onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setFilter({ x: r.right - 205, y: r.bottom + 4 }) }}><Icon name="filter" size={15} /></button>
+      <button type="button" className={`icon-btn sm${changed ? ' on' : ''}`} aria-label="Group and sort" title="Group and sort" aria-haspopup="menu" aria-expanded={!!filter}
+        onClick={e => { if (filter) return closeFilter(); const r = e.currentTarget.getBoundingClientRect(); setFilter({ x: r.right - 205, y: r.bottom + 4 }) }}><Icon name="filter" size={15} /></button>
     </div>
     {filter && <Menu label="Group and sort" x={filter.x} y={filter.y} onClose={closeFilter} sections={[
       { heading: 'Group by', items: ([['folder', 'Folder'], ['date', 'Date'], ['status', 'Status'], ['none', 'Nothing']] as const).map(([id, label]) =>
@@ -253,7 +256,7 @@ export function Sidebar() {
             {g.folder && !view.archived && <button type="button" className="icon-btn sm group-new" title={`New chat in ${g.label}`} aria-label={`New chat in ${g.label}`}
               onClick={() => { if (g.folder === serverFolder) start(); else void openFolder(g.folder).then(ok => { if (ok) start() }) }}><Icon name="plus" size={13} /></button>}</div>}
           <Presence fold open={!closed}>
-          {rows.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} onMenu={(row, x, y) => setMenu({ id: row.id, x, y })} />)}
+          {rows.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} menu={menu?.id === r.id} onMenu={(row, x, y) => setMenu(row && { id: row.id, x, y })} />)}
           {cut && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
           </Presence>
         </div>

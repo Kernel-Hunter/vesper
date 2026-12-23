@@ -268,3 +268,22 @@
 }
 .cut-off span { flex: 1; }
 .waited { margin-left: 2px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+/* ---------- the files an answer changed ---------- */
+.edited { margin-top: 14px; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); font-size: 13px; }
+.edited header { display: flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 14px; border-bottom: 1px solid var(--line); color: var(--text); }
+.edited header button, .edited-more { color: var(--text-3); font-size: inherit; }
+.edited header button { padding: 3px 6px; border-radius: var(--r-xs); }
+.edited header button:hover, .edited-more:hover { color: var(--text); }
+.edited-undo { margin-left: auto; margin-right: -6px; }
+.edited ul { margin: 0; padding: 0; list-style: none; }
+.edited header + ul { padding: 5px 0; }
+.edited li button { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 32px; padding: 0 14px; text-align: left; color: var(--text); }
+.edited li button:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.edited li svg { flex: none; color: var(--text-3); }
+.edited-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.edited-bar { flex: none; display: flex; gap: 2px; }
+.edited-bar i { height: 3px; border-radius: 2px; }
+.edited-bar .add { background: var(--ok); }
+.edited-bar .del { background: var(--err); }
+.edited-more { padding: 2px 14px 10px 39px; }

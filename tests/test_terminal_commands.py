@@ -150,3 +150,17 @@ def test_the_editor_has_a_key_and_every_new_command_is_in_help():
     listed = {name for _t, names in tui.HELP_GROUPS for name in names}
     for name in ("/copy", "/diff", "/context", "/init", "/fork", "/btw", "/sound"):
         assert name in tui.SLASH and name in listed
+
+
+def test_context_sets_when_older_turns_are_summarized(app, capsys):
+    from vesper.onboarding import load_config
+    for typed, saved in (('200k', 200_000), ('1.5M', 1_500_000), ('64000', 64_000), ('auto', 0)):
+        app.command(f'/context {typed}')
+        assert load_config()['compact_at'] == saved, typed
+    app.command('/context 50k')
+    app.command('/context soon')
+    app.command('/context 12')
+    assert load_config()['compact_at'] == 50_000
+    app.command('/context auto')  # the settings file outlives this test
+    out = capsys.readouterr().out
+    assert 'Older turns are summarized at 50K' in out and '/context 200k' in out

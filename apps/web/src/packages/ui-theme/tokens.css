@@ -156,6 +156,7 @@
 
 /* Retro interfaces: independent palettes, not variants of the terminal. */
 [data-theme="workbench"] {
+  --ok: #11622f;
   --bg: #e8e5d8; --bg-side: #d5d1c2; --layer-1: #e2dfd2; --layer-2: #d4d0c1; --layer-3: #c5c0af;
   --text: #1c201f; --text-2: #42483e; --text-3: #62685b;
   --line: rgba(48, 51, 40, .18); --line-2: rgba(48, 51, 40, .32);
@@ -207,7 +208,7 @@
   --layer-3: rgba(var(--phos-rgb), .13);
   --text: var(--phos);
   --text-2: rgba(var(--phos-rgb), .78);
-  --text-3: rgba(var(--phos-rgb), .5);
+  --text-3: rgba(var(--phos-rgb), .58);
   --line: rgba(var(--phos-rgb), .16);
   --line-2: rgba(var(--phos-rgb), .3);
   --accent: var(--phos);
