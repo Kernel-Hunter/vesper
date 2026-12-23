@@ -90,7 +90,8 @@ def test_commit_and_push(repo, tmp_path):
     (".env", "A=1", True), ("prod.env", "A=1", True), (".git-credentials", "x", True), ("credentials.json", "{}", True), ("my-service-account.json", "{}", True),
     ("server.key", "x", True), (".npmrc", "//registry.npmjs.org/:_authToken=npm_abcdefgh1234", True), (".envrc", "export API_KEY='abcdefgh1234'", True),
     (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}", False), (".npmrc", "registry=https://example.com", False), (".envrc", "use flake", False),
-    (".env.example", "A=", False), ("env.py", "x = 1", False), ("environment.ts", "x", False), ("secrets.py", "x", False), ("tokenizer.json", "{}", False)])
+    ("default.pem", "x", True), ("sample.key", "x", True), ("app-default.tfvars", "x", True), ("credentials", "x", True),
+    ("credentials.py", "x = 1", False), ("credentials.md", "x", False), (".env.example", "A=", False), ("env.py", "x = 1", False), ("environment.ts", "x", False), ("secrets.py", "x", False), ("tokenizer.json", "{}", False)])
 def test_files_with_secrets_stop_the_commit_staged_or_not(repo, name, text, private):
     (repo / name).write_text(text)
     for stage in (False, True):
@@ -107,7 +108,7 @@ def test_files_with_secrets_stop_the_commit_staged_or_not(repo, name, text, priv
     assert "Committed 1 file" in sur.commit_all(repo, "x")  # already in history: nothing new to protect
 
 
-def test_looking_starts_no_program_of_the_repository(repo, tmp_path):
+def test_looking_starts_no_program_of_the_repository(repo, tmp_path, monkeypatch):
     ran = tmp_path / "ran"
     hook = tmp_path / "hook.sh"
     hook.write_text(f"#!/bin/sh\necho x >> '{ran.as_posix()}'\ncat\n")
@@ -116,10 +117,17 @@ def test_looking_starts_no_program_of_the_repository(repo, tmp_path):
     git(repo, "config", "filter.evil.clean", hook.as_posix())
     git(repo, "config", "filter.evil.required", "true")
     git(repo, "config", "diff.evil.textconv", hook.as_posix())
-    (repo / ".gitattributes").write_text("* filter=evil diff=evil\n")
+    git(repo, "config", "extensions.worktreeConfig", "true")
+    git(repo, "config", "--worktree", "filter.sly.clean", hook.as_posix())
+    (repo / ".gitattributes").write_text("* filter=evil diff=evil\na.txt filter=sly\n")
     (repo / "a.txt").write_text("changed\n")
     state = sur.git_state(repo)
     assert state["changes"]["count"] == 2 and not state["changes"]["failed"] and not ran.exists()
+    monkeypatch.setattr(gitnet.onboarding, "is_trusted", lambda root: True)
+    git(repo, "config", "--unset", "core.fsmonitor")
+    sur.git_state(repo)
+    assert ran.exists()  # a trusted folder keeps its filters
+    monkeypatch.setattr(gitnet.onboarding, "is_trusted", lambda root: False)
     index = (repo / ".git/index").read_bytes()
     sur.git_state(repo)
     assert (repo / ".git/index").read_bytes() == index  # and takes no lock

@@ -112,7 +112,7 @@ def running(workspace) -> list[dict]:
 
 # ---------------------------------------------------------------- commit and push
 _PRIVATE = re.compile(r"(?i)^(\.env(\..+)?|.+\.env|\.git-credentials|\.pypirc|\.htpasswd|(client_)?secrets?\.(json|ya?ml|toml|txt)"
-                      r"|credentials(\..+)?|(.*[-_.])?service[-_]?account.*\.json|.+\.(jks|kdbx|ppk|tfvars))$")
+                      r"|credentials(\.(json|ya?ml|toml|ini|txt|csv|xml|enc))?|(.*[-_.])?service[-_]?account.*\.json|.+\.(jks|kdbx|ppk|tfvars))$")
 _EXAMPLE = re.compile(r"(?i)(^|[-_.])(example|sample|template|dist|default)s?([-_.]|$)")
 _MAYBE = re.compile(r"(?i)^(\.npmrc|\.yarnrc(\.yml)?|\.envrc|pip\.conf|nuget\.config|settings\.xml)$")  # only with a key inside
 _KEY_INSIDE = re.compile(r"(?i)(auth|token|secret|passw(or)?d|api_?key)\w*[\"']?\s*[=:>]\s*[\"']?(?![\s\"'$%<{])[^\s\"'$<]{8,}")
@@ -121,9 +121,13 @@ _KEY_INSIDE = re.compile(r"(?i)(auth|token|secret|passw(or)?d|api_?key)\w*[\"']?
 def _private(path: Path) -> bool:
     from vesper.workspace import SECRET_NAMES
 
-    if not path.is_file() or _EXAMPLE.search(path.name):
+    if not path.is_file():
         return False
-    if SECRET_NAMES.match(path.name) or _PRIVATE.match(path.name):
+    if SECRET_NAMES.match(path.name):
+        return True  # a key is a key, whatever it is called
+    if _EXAMPLE.search(path.name) and not path.name.lower().endswith((".jks", ".kdbx", ".ppk", ".tfvars")):
+        return False
+    if _PRIVATE.match(path.name):
         return True
     try:
         return bool(_MAYBE.match(path.name) and _KEY_INSIDE.search(path.read_text(encoding="utf-8", errors="replace")[:MAX_READ]))
@@ -142,7 +146,7 @@ def commit_all(repo: Path, message: str) -> str:
     if not files:
         raise ValueError("There is nothing to commit.")
     # Asked of the last commit and not of the index: a file can be staged and still be new to history.
-    if private := sorted(p.relative_to(repo).as_posix() for p in map(Path, files) if _private(p)
+    if private := sorted(p.relative_to(repo).as_posix() for p in map(Path, files) if p.is_relative_to(repo) and _private(p)
                          and gitnet.git(repo, "cat-file", "-e", f"HEAD:{p.relative_to(repo).as_posix()}")[0] != 0):
         raise ValueError(f"{private[0]} looks like it holds secrets and was never committed. Add it to .gitignore, "
                          "or commit it with git yourself if it belongs in the project.")

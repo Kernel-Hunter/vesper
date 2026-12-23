@@ -52,13 +52,18 @@ _looking: ContextVar[dict | None] = ContextVar("looking", default=None)
 def looking(repo: str | Path):
     """While the app only shows a repository: git takes no lock the agent's own git may need at that
     moment, and starts no program that the repository's own settings name (an unpacked archive can
-    bring a `.git` along). Programs from the user's own git settings stay, Git LFS among them."""
-    code, out = git(repo, "config", "--local", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|process|required)$")
-    names = {line.rpartition(".")[0] for line in out.splitlines()} if code == 0 else set()
+    bring a `.git` along). Programs from the user's own git settings stay, Git LFS among them, and so
+    do the filters of a folder the user said yes to in the terminal. Without its filter, a file that
+    was touched can show as modified."""
+    code, out = (1, "") if onboarding.is_trusted(Path(repo)) else git(repo, "config", "--show-scope", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|process|required)$")
+    rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line] if code == 0 else []
+    names = {key.rpartition(".")[0] for scope, key in rows if scope in ("local", "worktree")}
     values = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("diff.autoRefreshIndex", "false")]
     values += [pair for n in sorted(names) for pair in ((f"{n}.clean", ""), (f"{n}.process", ""), (f"{n}.required", "false"))]
-    env = {"GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_COUNT": str(len(values))}
-    for i, (key, value) in enumerate(values):
+    given = os.environ.get("GIT_CONFIG_COUNT", "")
+    first = int(given) if given.isdigit() else 0  # after what the user's own environment sets
+    env = {"GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_COUNT": str(first + len(values))}
+    for i, (key, value) in enumerate(values, first):
         env |= {f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value}
     token = _looking.set(env)
     try:
