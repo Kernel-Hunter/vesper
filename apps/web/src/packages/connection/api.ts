@@ -165,15 +165,23 @@ export interface Permissions {
   ask?: string[]
 }
 
+export type ContextPart = 'system' | 'instructions' | 'memory' | 'skills' | 'repo_map' | 'tools' | 'mcp_tools' | 'conversation' | 'tool_results' | 'summary'
+
 export interface ContextReport {
   used: number
   window: number
-  window_source: 'documented' | 'requested' | 'assumed'
+  /** Where the size comes from: the provider's list or its documentation, the local server, a setting, or nowhere. */
+  window_source: 'listed' | 'documented' | 'reported' | 'requested' | 'assumed'
+  /** `used` is the provider's own count, not an estimate from the text. */
+  exact: boolean
   provider: string
   model: string
   history: number
   history_budget: number
-  breakdown: { instructions: number; tools: number; conversation: number; tool_results: number; summary: number }
+  /** Room left before older turns are summarized, and the part of the window kept for the answer. */
+  free: number
+  reserved: number
+  breakdown: Record<ContextPart, number>
 }
 
 export interface Usage {
@@ -244,6 +252,8 @@ export type StreamEvent =
   | { event: 'tasks'; data: { items: Task[] } }
   | { event: 'commit'; data: { sha: string; message: string; files: string[]; skipped: string[]; error: string } }
   | { event: 'usage'; data: Usage }
+  /** After every model call of a running answer. */
+  | { event: 'context'; data: ContextReport }
   | { event: 'cwd'; data: { path: string } }
   | { event: 'notice'; data: { text: string; about?: string } }
   /** The model starts its step again after a failure: this text, already streamed, is void. */
@@ -463,6 +473,8 @@ export const api = {
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string; undone?: Undone },
   surroundings: async (folder: string, chatId = ''): Promise<Surroundings> =>
     (await (await request(`/api/environment?folder=${encodeURIComponent(folder)}&chat_id=${encodeURIComponent(chatId)}`)).json()) as Surroundings,
+  context: async (chatId: string, sessionId: string, folder: string): Promise<ContextReport> =>
+    (await (await request(`/api/context?${new URLSearchParams({ chat_id: chatId, session_id: sessionId, folder })}`)).json()) as ContextReport,
   pullRequest: async (folder: string): Promise<PullRequest | null> =>
     ((await (await request(`/api/pull-request?folder=${encodeURIComponent(folder)}`)).json()) as { pull: PullRequest | null }).pull,
   stopJob: async (chatId: string, number: number): Promise<void> => {

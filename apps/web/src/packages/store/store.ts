@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { tokenCount } from '../ui-layout/context'
 import {
   api, ApiError, type AgentMode, type ApprovalAnswer, type ApprovalRequest, type ImageUpload, type SavedSession, type Undone,
   type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
@@ -113,6 +114,8 @@ export interface State {
   chats: Chat[]
   currentId: string | null
   newDraftId: string
+  /** The context of a chat that has not started yet. */
+  freshContext: ContextReport | null
   streamingIds: string[]
   appearance: Appearance
   settings: { open: boolean; tab: SettingsTab; focusProvider: string | null }
@@ -155,6 +158,7 @@ let state: State = {
   chats: [],
   currentId: null,
   newDraftId: firstDraftId,
+  freshContext: null,
   streamingIds: [],
   appearance: loadAppearance(),
   settings: { open: false, tab: 'models', focusProvider: null },
@@ -629,6 +633,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           patchMessage(cid, botId, () => ({ usage: e.data }))
           set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, contextReport: e.data.context_report, lastUsage: e.data } : c) }))
           break
+        case 'context': noteContext(cid, e.data); break
         case 'approval':
           notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
           patchTool(t => t.name === e.data.tool && t.output === undefined && !t.approval, () => ({ approval: e.data }))
@@ -1001,6 +1006,11 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
   return true
 }
 
+export function noteContext(chatId: string, contextReport: ContextReport): void {
+  if (!chatId) set({ freshContext: contextReport })
+  else set(s => ({ chats: s.chats.map(c => c.id === chatId ? { ...c, contextReport } : c) }))
+}
+
 /** Replaces the older turns of the open chat with a summary, to free context. */
 export async function compactChat(): Promise<void> {
   const chat = currentChat(state)
@@ -1008,8 +1018,8 @@ export async function compactChat(): Promise<void> {
   toast('Summarizing the conversation…')
   try {
     const r = await api.compact(chat.id, chat.sessionId)
-    if (r.context_report) set(s => ({ chats: s.chats.map(c => c.id === chat.id ? { ...c, contextReport: r.context_report } : c) }))
-    toast(r.compacted ? `Older turns are now a summary (about ${r.before} → ${r.context} tokens).` : 'Nothing to summarize yet.')
+    if (r.context_report) noteContext(chat.id, r.context_report)
+    toast(r.compacted ? `Older turns are now a summary (${tokenCount(r.before)} → ${tokenCount(r.context)} tokens).` : 'Nothing to summarize yet.')
   } catch (e) {
     toast(errorText(e), 'error')
   }

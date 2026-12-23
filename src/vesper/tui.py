@@ -233,6 +233,11 @@ def make_switcher(cfg: dict):
     return fallback.Switcher(lambda: fallback.chain_for(pid, model), switching=fb["enabled"], routing=routing)
 
 
+CONTEXT_PARTS = {"system": "system prompt", "instructions": "instructions", "memory": "memory", "skills": "skills",
+                 "repo_map": "repository map", "tools": "tools", "mcp_tools": "tool servers", "conversation": "messages",
+                 "tool_results": "tool results", "summary": "summary"}
+
+
 def context_tokens(cfg: dict) -> int:
     from vesper import providers as prov
 
@@ -1384,14 +1389,11 @@ class App:
             note(f"{len(shown)} files, +{sum(c['add'] for c in shown)} -{sum(c['del'] for c in shown)}")
 
     def show_context(self) -> None:
-        from vesper.coder import context_report
-
         self.wait_idle()
-        s = self.session
-        report = context_report(s.history, self.workspace, self.cfg.get("provider") or "", self.cfg.get("model") or "", s.context_tokens)
+        report = self.session.context()
         window = max(1, report["window"])
-        rows = [(key.replace("_", " "), n) for key, n in report["breakdown"].items() if n]
-        rows.append(("free", max(0, window - report["used"])))
+        rows = [(CONTEXT_PARTS[key], n) for key, n in report["breakdown"].items() if n]
+        rows += [(label, n) for label, n in (("free space", report["free"]), ("kept for the answer", report["reserved"])) if n]
         t = Table.grid(padding=(0, 2))
         t.add_column(style=MUTED, justify="right")
         t.add_column()
@@ -1399,7 +1401,8 @@ class App:
         t.add_column(style=MUTED, justify="right")
         for label, n in rows:
             t.add_row(label, Text.assemble(*meter_parts(min(1.0, n / window), 20)), fmt_tokens(n), f"{100 * n / window:.0f}%")
-        title = f"context · about {fmt_tokens(report['used'])} of {fmt_tokens(window)}"
+        title = (f"context · {'' if report['exact'] else 'about '}{fmt_tokens(report['used'])} of {fmt_tokens(window)}"
+                 f"{' (window size assumed)' if report['window_source'] == 'assumed' else ''} · {100 * report['used'] / window:.0f}%")
         console.print(Panel(t, title=title, title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
         if report["used"] > window / 2:
             note("/compact turns the older part into a summary; /new starts empty.")
@@ -2198,7 +2201,8 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
                     usage = data if not usage else {**data, **{k: (usage.get(k) or 0) + (data.get(k) or 0) for k in (
                         "input", "output", "cached", "seconds", "tools")}, "cost": _sum_cost(usage, data)}
                     data = {k: v for k, v in data.items() if k != "context_report"}  # aggregate sizes only
-                if event != "done":
+                    data.pop("basis", None)
+                if event not in ("done", "context"):
                     emit(event, data)
             if event == "token":
                 answer.append(data["text"])

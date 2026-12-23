@@ -25,8 +25,9 @@
 .presence.leaving > .scrim > .settings { transform: translateY(18px); animation: leave .22s var(--ease); }
 .set-page { animation: slide-page var(--t-mid) var(--ease); }
 
-.presence > .picker, .presence > .slash-menu, .presence > .add-menu { transform-origin: 20% 100%; animation: grow .2s var(--ease); }
-.presence.leaving > .picker, .presence.leaving > .slash-menu, .presence.leaving > .add-menu { opacity: 0; transform: translateY(8px) scale(.98); animation: leave .2s var(--ease); }
+.presence > .picker, .presence > .slash-menu, .presence > .add-menu, .presence > .context-pop { transform-origin: 20% 100%; animation: grow .2s var(--ease); }
+.presence > .context-pop { transform-origin: 90% 100%; }
+.presence.leaving > .picker, .presence.leaving > .slash-menu, .presence.leaving > .add-menu, .presence.leaving > .context-pop { opacity: 0; transform: translateY(8px) scale(.98); animation: leave .2s var(--ease); }
 .session-menu { transform-origin: 80% 0; animation: drop .18s var(--ease); }
 .toast.leaving { opacity: 0; transform: translateX(24px); transition: opacity .2s var(--ease), transform .2s var(--ease); }
 .toast { animation: slide-left var(--t-mid) var(--ease); }

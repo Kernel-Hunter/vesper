@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type CheckState, type GitFile, type GitState, type PullRequest, type Surroundings } from '../connection/api'
 import {
-  compactChat, currentBusy, currentChat, folderName, gitAction, isDesktop, openFolderIn, openSettings, pickFolder, setCheckCommand, setDraft, toast, useStore,
+  currentBusy, currentChat, folderName, gitAction, isDesktop, openFolderIn, openSettings, pickFolder, setCheckCommand, setDraft, toast, useStore,
 } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { Menu, Switch } from '../ui-primitives/Menu'
-import { formatCost } from '../ui-model-selection/catalog'
-import { percent, tokenCount } from './context'
+import { ContextDetails, useContextReport } from './ContextPanel'
+import { percent } from './context'
 import { changeStats, conversationChanges } from './changes'
 import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
 
@@ -191,35 +191,9 @@ function TasksCard({ chatId, tasks, running, reload }: { chatId: string; tasks: 
   </Card>
 }
 
-function ContextCard({ busy }: { busy: boolean }) {
-  const chat = useStore(currentChat)
-  const [details, setDetails] = useState(() => { try { return localStorage.getItem('vesper.contextDetails') === '1' } catch { return false } })
-  const toggle = (): void => { setDetails(!details); try { localStorage.setItem('vesper.contextDetails', details ? '0' : '1') } catch { /* storage is optional */ } }
-  const cost = useMemo(() => {
-    const costs = (chat?.messages ?? []).map(m => m.usage?.cost).filter((c): c is number => typeof c === 'number')
-    return costs.length ? costs.reduce((a, b) => a + b, 0) : null
-  }, [chat?.messages])
-  const report = chat?.contextReport
-  const usage = chat?.lastUsage
-  if (!report) return null
-  const share = Math.min(100, report.used / Math.max(1, report.window) * 100)
-  const parts = ([['Instructions', report.breakdown.instructions], ['Tools', report.breakdown.tools], ['Conversation', report.breakdown.conversation],
-    ['Tool results', report.breakdown.tool_results], ['Summary', report.breakdown.summary]] as [string, number][]).filter(([, n]) => n > 0)
-  return <Card title="Context" meta={percent(report.used, report.window)}>
-    <button type="button" className="rail-context" aria-expanded={details} onClick={toggle} title="Estimated from the text; the provider may count a little differently">
-      <span className={`context-meter${share > 85 ? ' full' : ''}`} role="progressbar" aria-label="Context used" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(share)}><span style={{ width: `${share}%` }} /></span>
-      <span className="context-line"><span>~{tokenCount(report.used)} of {tokenCount(report.window)}{report.window_source === 'assumed' ? ' (assumed)' : ''}</span>
-        {cost !== null && <span title="This chat at list prices">{formatCost(cost)}</span>}<Icon name="chevron" size={12} className={details ? '' : 'turned'} /></span>
-    </button>
-    <Presence fold open={details}>
-      <dl className="context-list">{parts.map(([label, n]) => <div key={label}><dt>{label}</dt><dd>~{tokenCount(n)}</dd></div>)}
-        <div><dt>Until older turns are summarized</dt><dd>~{tokenCount(Math.max(0, report.history_budget - report.history))}</dd></div></dl>
-      {usage && <dl className="context-list ruled"><div><dt>Last answer, in</dt><dd>{usage.estimated ? '~' : ''}{tokenCount(usage.input)}</dd></div>
-        {!!usage.cached && <div><dt>of it from the cache</dt><dd>{tokenCount(usage.cached)}</dd></div>}
-        <div><dt>Last answer, out</dt><dd>{usage.estimated ? '~' : ''}{tokenCount(usage.output)}</dd></div></dl>}
-      <div className="rail-actions"><button type="button" className="btn sm ghost" disabled={busy} onClick={() => void compactChat()}>Summarize older turns</button></div>
-    </Presence>
-  </Card>
+function ContextCard() {
+  const report = useContextReport()
+  return report && <Card title="Context" meta={percent(report.used, report.window)}><ContextDetails report={report} /></Card>
 }
 
 /** What this chat works on and with: its folder, its changes, its tasks and how full its context is. */
@@ -271,6 +245,6 @@ export function Environment({ onClose }: { onClose: () => void }) {
     <EnvironmentCard workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
     <ChangesCard key={`${chatId} ${workspace}`} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
     <TasksCard chatId={chatId} tasks={tasks} running={info?.running ?? []} reload={() => void load()} />
-    <ContextCard busy={busy} />
+    <ContextCard />
   </aside>
 }

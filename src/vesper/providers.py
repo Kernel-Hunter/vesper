@@ -153,6 +153,8 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if p is not None and (p.local or p.id == "custom") and model and (served := _served_window(p.id, model)):
         return served, "reported"
     name = (model or (p.chat_model if p else "")).lower()
+    if p is not None and (listed := _listed_window(p, model or p.chat_model)):
+        return listed, "listed"
     if provider == "openai":
         if re.fullmatch(r"gpt-4\.1(?:-(?:mini|nano))?(?:-2025-04-14)?", name):
             return 1_047_576, "documented"
@@ -166,6 +168,17 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if provider == "groq" and name in {"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b"}:
         return 131_072, "documented"
     return DEFAULT_CONTEXT_TOKENS, "assumed"
+
+
+def _listed_window(p: Provider, model: str) -> int | None:
+    """The window in the provider's own model list, as last saved. Never touches the network, and never
+    another provider's list: the same model can be served with less room elsewhere."""
+    saved = _read_json(_cache_dir() / f"models-{p.id}.json")
+    for m in (saved.get("models") or []) if isinstance(saved, dict) else []:
+        if isinstance(m, dict) and m.get("id") == model:
+            context = m.get("context")
+            return context if isinstance(context, int) and context > 0 else None
+    return None
 
 
 _SERVED: dict[tuple[str, str], int] = {}
@@ -385,7 +398,7 @@ def _patience(p: Provider, thinking: str) -> dict:
     Always streamed, so this is the silence between two pieces and never the length of an answer (helpers,
     titles and summaries included). No retries inside the client: the session tries again itself and says so."""
     if p.local:
-        return {}
+        return {"stream_usage": True}  # the server's own token counts; LangChain asks only OpenAI for them
     quiet = 300 if p.id == "openai" or thinking != "off" else SILENCE_S
     # The timeouts: connect, read, write, wait for a free connection.
     return {"timeout": (20, quiet, 60, 20), "max_retries": 0, "streaming": True, "stream_usage": True}
