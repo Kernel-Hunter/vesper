@@ -7,9 +7,10 @@ import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { ModelPicker } from '../ui-model-selection/ModelPicker'
 import { effortLabel, effortSupport } from '../ui-model-selection/effort'
-import { api, type Thinking } from '../connection/api'
+import { api, type FileHit, type Thinking } from '../connection/api'
 import { useDictation } from './useDictation'
 import { formatBytes } from './dictationProgress'
+import { mentionAt, withMention } from './mention'
 
 const MAX_LEN = 100_000
 const MODE_LABEL = { ask: 'Ask first', 'auto-edit': 'Auto-edit', yolo: 'Full access', plan: 'Read only' } as const
@@ -38,7 +39,7 @@ function AddMenu({ onClose }: { onClose: () => void }) {
       {item('paperclip', 'Files', 'Code, text, PDFs or images', () => void pickAttachments(), !desktop)}
       {item('folder', 'A folder', 'Its file list; Vesper can open what is inside', () => void pickAttachFolder(), !desktop)}
       {item('home', 'Work in a folder', 'Make a project the working folder', () => void pickFolder())}
-      {!desktop && <p className="menu-note">In the browser, paste images or type @path in the message.</p>}
+      {!desktop && <p className="menu-note">In the browser, paste images or type @ and a file name in the message.</p>}
     </div>
   )
 }
@@ -84,6 +85,44 @@ export function Composer() {
   }, [workspace])
   const slash = /^\/\S*$/.test(text) ? [...COMMANDS, ...custom].filter(c => c.name.toLowerCase().startsWith(text.toLowerCase())) : []
 
+  // `@`: files of the project while a path is typed at the caret.
+  const [caret, setCaret] = useState(0)
+  const [files, setFiles] = useState<FileHit[]>([])
+  const nextCaret = useRef<number | null>(null)
+  const folder = useStore(s => currentChat(s)?.cwd) || workspace || ''
+  const typed = slash.length ? null : mentionAt(text, caret)
+  const query = typed?.query ?? null
+  useEffect(() => {
+    if (query === null) { setFiles([]); return }
+    let live = true
+    const t = setTimeout(() => api.files(query, folder).then(f => { if (live) setFiles(f) }, () => { if (live) setFiles([]) }), 60)
+    return () => { live = false; clearTimeout(t) }
+  }, [query, folder])
+  const pickFile = (hit: FileHit): void => {
+    if (!typed) return
+    const next = withMention(text, typed, caret, hit)
+    nextCaret.current = next.caret
+    setText(next.text)
+    setCaret(next.caret)
+    ref.current?.focus()
+  }
+  useLayoutEffect(() => {
+    if (nextCaret.current === null) return
+    ref.current?.setSelectionRange(nextCaret.current, nextCaret.current)
+    nextCaret.current = null
+  }, [text])
+
+  // One list above the box: commands or files. Escape puts it away until the text changes.
+  const [hidden, setHidden] = useState<string | null>(null)
+  const options = hidden === text ? [] : slash.length
+    ? slash.map(c => ({ key: c.name, name: c.name, hint: c.hint, icon: null, pick: () => { setText(c.name + ' '); ref.current?.focus() } }))
+    : typed ? files.map(f => {
+      const cut = f.path.replace(/\/$/, '').lastIndexOf('/') + 1
+      return { key: f.path, name: f.path.slice(cut), hint: f.path.slice(0, cut), icon: f.folder ? 'folder' as const : 'doc' as const, pick: () => pickFile(f) }
+    }) : []
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => { list.current?.querySelector('.on')?.scrollIntoView({ block: 'nearest' }) }, [cmdIndex])
+
   // Autosize up to 40% of the viewport.
   useLayoutEffect(() => {
     const el = ref.current
@@ -100,7 +139,9 @@ export function Composer() {
     window.addEventListener('vesper:focus-composer', focus)
     return () => window.removeEventListener('vesper:focus-composer', focus)
   }, [])
-  useEffect(() => setCmdIndex(0), [text])
+  // Right after a folder nothing is chosen: Enter sends the message with the folder itself.
+  useEffect(() => setCmdIndex(query?.endsWith('/') ? -1 : 0), [text, query])
+  useEffect(() => setCmdIndex(i => Math.min(i, Math.max(0, files.length - 1))), [files])
 
   const submit = (): void => {
     const q = text.trim()
@@ -116,19 +157,32 @@ export function Composer() {
   }
 
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
-    if (slash.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
-      e.preventDefault()
-      setCmdIndex(i => (i + (e.key === 'ArrowDown' ? 1 : slash.length - 1)) % slash.length)
-      return
-    }
-    if (slash.length && e.key === 'Tab') {
-      e.preventDefault()
-      setText(slash[cmdIndex]!.name + ' ')
-      return
+    if (options.length && !e.nativeEvent.isComposing) {
+      const chosen = options[cmdIndex]
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault()
+        setCmdIndex(i => e.key === 'ArrowDown' ? (i + 1) % options.length : i <= 0 ? options.length - 1 : i - 1)
+        return
+      }
+      if (e.key === 'Tab' && !e.shiftKey) {
+        e.preventDefault()
+        ;(chosen ?? options[0]!).pick()
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation() // Escape alone stops the answer
+        setHidden(text)
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey && chosen && !(slash.length && text === chosen.name)) {
+        e.preventDefault()
+        chosen.pick()
+        return
+      }
     }
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      if (slash.length && text !== slash[cmdIndex]!.name) { setText(slash[cmdIndex]!.name + ' '); return }
       submit()
     }
     if (e.key === 'Backspace' && !text && attachments.length) removeAttachment(attachments[attachments.length - 1]!.key)
@@ -145,13 +199,13 @@ export function Composer() {
   const tooLong = text.length > MAX_LEN
   return (
     <div className="composer-wrap">
-      <Presence open={!!slash.length}>
-        <div className="slash-menu" role="listbox" aria-label="Commands">
-          {slash.map((c, i) => (
-            <button type="button" key={c.name} role="option" aria-selected={i === cmdIndex}
+      <Presence open={!!options.length}>
+        <div className={`slash-menu${slash.length ? '' : ' files'}`} id="composer-list" ref={list} onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()} role="listbox" aria-label={slash.length ? 'Commands' : 'Files'}>
+          {options.map((o, i) => (
+            <button type="button" key={o.key} id={`composer-option-${i}`} role="option" aria-selected={i === cmdIndex} tabIndex={-1}
               className={`slash-item${i === cmdIndex ? ' on' : ''}`}
-              onMouseEnter={() => setCmdIndex(i)} onClick={() => { setText(c.name + ' '); ref.current?.focus() }}>
-              <code>{c.name}</code><span>{c.hint}</span>
+              onMouseMove={() => setCmdIndex(i)} onClick={o.pick}>
+              {o.icon && <Icon name={o.icon} size={14} />}<code>{o.name}</code><span>{o.hint}</span>
             </button>
           ))}
         </div>
@@ -186,7 +240,11 @@ export function Composer() {
           ref={ref}
           rows={1}
           value={text}
-          onChange={e => setText(e.target.value)}
+          onChange={e => { setText(e.target.value); setCaret(e.target.selectionStart) }}
+          onSelect={e => setCaret(e.currentTarget.selectionStart)}
+          onBlur={() => setHidden(text)} onFocus={() => setHidden(null)}
+          aria-autocomplete="list" aria-controls={options.length ? 'composer-list' : undefined}
+          aria-activedescendant={options[cmdIndex] ? `composer-option-${cmdIndex}` : undefined}
           onKeyDown={onKey}
           onPaste={onPaste}
           placeholder={streaming ? 'Add to the task: Vesper reads it at its next step' : theme === 'terminal' ? 'task --here' : 'Ask Vesper anything · / for commands, @ for files'}

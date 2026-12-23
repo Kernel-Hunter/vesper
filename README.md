@@ -134,7 +134,7 @@ command line and all tool output, where the normal view prints one summary line 
 
 | In a session | |
 |---|---|
-| `@path` | attach a file, folder or image to your message (Tab completes paths; quote paths with spaces: `@"my notes.pdf"`) |
+| `@path` | attach a file, folder or image to your message. A few letters of its name are enough: a list shows what fits, from the whole project. Paths with spaces go in quotes: `@"my notes.pdf"` |
 | `@https://...` | attach a web page as text |
 | `@Name` | attach the definition of a function, class or type found in the project (`@Parser.run` for a method) |
 | `!command` | run a shell command yourself; `!cd folder` moves Vesper too |

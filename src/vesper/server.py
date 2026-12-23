@@ -641,8 +641,10 @@ class Engine:
 
         from vesper import attachments as att
 
-        out = att.attach(workspace, [r for r in refs if isinstance(r, str)][:MAX_ATTACHMENTS])
-        att.mentions(workspace, question, out)  # @https://... pages and @Name definitions
+        refs = [r for r in refs if isinstance(r, str)][:MAX_ATTACHMENTS]
+        named = att.named_paths(workspace, question)[:MAX_ATTACHMENTS]
+        out = att.attach(workspace, att.merged(workspace, refs, named))
+        att.mentions(workspace, question, out, skip=set(named))  # @https://... pages and @Name definitions
         for img in images[:att.MAX_IMAGES]:
             name = str(img.get("name") or "pasted image")[:120] if isinstance(img, dict) else "image"
             mime = img.get("mime") if isinstance(img, dict) else None
@@ -1221,6 +1223,14 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         if not path.is_dir():
             raise HTTPException(400, "That folder does not exist.")
         return path
+
+    @app.get("/api/files", dependencies=[Depends(auth)])
+    def get_files(q: str = "", folder: str = ""):
+        """Files and folders that could complete an `@path` in a message."""
+        from vesper import attachments
+        from vesper.workspace import Workspace
+
+        return {"files": attachments.suggest(Workspace(check_folder(folder)), q[:300])}
 
     @app.get("/api/check", dependencies=[Depends(auth)])
     def get_check(folder: str = ""):
