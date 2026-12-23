@@ -3,6 +3,7 @@ import { api, type CheckState, type GitFile, type GitState, type PullRequest, ty
 import {
   compactChat, currentBusy, currentChat, folderName, gitAction, isDesktop, openFolderIn, openSettings, pickFolder, setCheckCommand, setDraft, toast, useStore,
 } from '../store/store'
+import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { Menu, Switch } from '../ui-primitives/Menu'
 import { formatCost } from '../ui-model-selection/catalog'
@@ -31,7 +32,7 @@ function Fact({ icon, label, value, onClick, children, title }: {
       <Icon name={icon} size={15} /><span className="rail-label">{label}</span><span className="rail-value">{value}</span>
       <Icon name="chevron" size={12} className={children && !open ? 'turned' : children ? '' : 'turned'} />
     </button>
-    {children && open && <div className="rail-open">{children}</div>}
+    {children && <Presence fold open={open}><div className="rail-open">{children}</div></Presence>}
   </>
 }
 
@@ -206,14 +207,14 @@ function ContextCard({ busy }: { busy: boolean }) {
       <span className="context-line"><span>~{tokenCount(report.used)} of {tokenCount(report.window)}{report.window_source === 'assumed' ? ' (assumed)' : ''}</span>
         {cost !== null && <span title="This chat at list prices">{formatCost(cost)}</span>}<Icon name="chevron" size={12} className={details ? '' : 'turned'} /></span>
     </button>
-    {details && <>
+    <Presence fold open={details}>
       <dl className="context-list">{parts.map(([label, n]) => <div key={label}><dt>{label}</dt><dd>~{tokenCount(n)}</dd></div>)}
         <div><dt>Until older turns are summarized</dt><dd>~{tokenCount(Math.max(0, report.history_budget - report.history))}</dd></div></dl>
       {usage && <dl className="context-list ruled"><div><dt>Last answer, in</dt><dd>{usage.estimated ? '~' : ''}{tokenCount(usage.input)}</dd></div>
         {!!usage.cached && <div><dt>of it from the cache</dt><dd>{tokenCount(usage.cached)}</dd></div>}
         <div><dt>Last answer, out</dt><dd>{usage.estimated ? '~' : ''}{tokenCount(usage.output)}</dd></div></dl>}
       <div className="rail-actions"><button type="button" className="btn sm ghost" disabled={busy} onClick={() => void compactChat()}>Summarize older turns</button></div>
-    </>}
+    </Presence>
   </Card>
 }
 

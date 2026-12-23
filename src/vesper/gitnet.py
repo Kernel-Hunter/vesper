@@ -58,7 +58,8 @@ def looking(repo: str | Path):
     code, out = (1, "") if onboarding.is_trusted(Path(repo)) else git(repo, "config", "--show-scope", "--includes", "--name-only", "--get-regexp", r"^filter\..*\.(clean|process|required)$")
     rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line] if code == 0 else []
     names = {key.rpartition(".")[0] for scope, key in rows if scope in ("local", "worktree")}
-    values = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("diff.autoRefreshIndex", "false")]
+    values = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("diff.autoRefreshIndex", "false"),
+              ("diff.ignoreSubmodules", "dirty")]  # a repository inside this one has settings of its own
     values += [pair for n in sorted(names) for pair in ((f"{n}.clean", ""), (f"{n}.process", ""), (f"{n}.required", "false"))]
     given = os.environ.get("GIT_CONFIG_COUNT", "")
     first = int(given) if given.isdigit() else 0  # after what the user's own environment sets

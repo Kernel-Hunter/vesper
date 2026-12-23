@@ -4,6 +4,7 @@ import type { Task } from '../connection/api'
 import type { Msg, Thought } from '../store/store'
 import { folderName, retry, rewindTo, runPlan, toast, undoChanges, useStore } from '../store/store'
 import { TOOL_VERBS, ToolGroup, ToolRow } from './ToolRow'
+import { Presence } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { LogoMark } from '../ui-primitives/Logo'
 import { onCodeCopy, renderMarkdown } from './markdown'
@@ -22,7 +23,7 @@ function ThoughtBlock({ thought, live, expanded }: { thought: Thought; live: boo
         <span className={live ? 'shimmer' : ''}>{live ? 'Thinking' : `Thought (${words} word${words === 1 ? '' : 's'})`}</span>
         <Icon name="chevron" size={13} className={`tool-chev${shown ? ' rot' : ''}`} />
       </button>
-      {shown && <div className="thought-text">{thought.text.trim()}</div>}
+      <Presence fold open={shown}><div className="thought-text">{thought.text.trim()}</div></Presence>
     </div>
   )
 }

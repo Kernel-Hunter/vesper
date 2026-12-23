@@ -748,7 +748,6 @@ export function Settings() {
     return () => { document.removeEventListener('keydown', onKey); prev?.focus?.() }
   }, [open])
 
-  if (!open) return null
   return (
     <div className="scrim" onPointerDown={e => { if (e.target === e.currentTarget) closeSettings() }}>
       <div className="settings" role="dialog" aria-modal="true" aria-label="Settings" ref={ref}>
@@ -768,13 +767,13 @@ export function Settings() {
               <button type="button" className="icon-btn" onClick={closeSettings} aria-label="Close settings"><Icon name="close" size={16} /></button>
             </div>
           </header>
-          <div className="set-scroll">
+          <div className="set-scroll"><div className="set-page" key={tab}>
             {tab === 'agent' && <AgentTab />}
             {tab === 'models' && <ModelsTab />}
             {tab === 'plugins' && <PluginsTab />}
             {tab === 'tools' && <ToolsTab />}
             {tab === 'appearance' && <AppearanceTab />}
-          </div>
+          </div></div>
         </div>
       </div>
     </div>

@@ -92,19 +92,22 @@ def test_commit_and_push(repo, tmp_path):
     (".npmrc", "//registry.npmjs.org/:_authToken=${NPM_TOKEN}", False), (".npmrc", "registry=https://example.com", False), (".envrc", "use flake", False),
     ("default.pem", "x", True), ("sample.key", "x", True), ("app-default.tfvars", "x", True), ("credentials", "x", True),
     ("credentials.py", "x = 1", False), ("credentials.md", "x", False), (".env.example", "A=", False), ("env.py", "x = 1", False), ("environment.ts", "x", False), ("secrets.py", "x", False), ("tokenizer.json", "{}", False)])
-def test_files_with_secrets_stop_the_commit_staged_or_not(repo, name, text, private):
-    (repo / name).write_text(text)
+def test_which_files_hold_secrets(tmp_path, name, text, private):
+    (tmp_path / name).write_text(text)
+    assert sur._private(tmp_path / name) is private
+
+
+def test_files_with_secrets_stop_the_commit_staged_or_not(repo):
+    key = repo / "sub/server.key"
+    key.parent.mkdir()
+    key.write_text("x")
     for stage in (False, True):
         if stage:
-            git(repo, "add", "-f", name)
-        if private:
-            with pytest.raises(ValueError, match="secrets"):
-                sur.commit_all(repo, "x")
-    if not private:
-        assert "Committed 1 file" in sur.commit_all(repo, "x")
-        return
+            git(repo, "add", "-f", "sub/server.key")
+        with pytest.raises(ValueError, match="sub/server.key looks like it holds secrets"):
+            sur.commit_all(repo, "x")
     git(repo, "commit", "-qm", "Meant to be here")
-    (repo / name).write_text(text + "2")
+    key.write_text("x2")
     assert "Committed 1 file" in sur.commit_all(repo, "x")  # already in history: nothing new to protect
 
 
@@ -121,8 +124,19 @@ def test_looking_starts_no_program_of_the_repository(repo, tmp_path, monkeypatch
     git(repo, "config", "--worktree", "filter.sly.clean", hook.as_posix())
     (repo / ".gitattributes").write_text("* filter=evil diff=evil\na.txt filter=sly\n")
     (repo / "a.txt").write_text("changed\n")
+    inner = repo / "inner"
+    inner.mkdir()
+    git(inner, "init", "-q")
+    (inner / "x.txt").write_text("x")
+    (inner / ".gitattributes").write_text("* filter=evil\n")
+    git(inner, "add", "-A")
+    git(inner, "-c", "user.name=a", "-c", "user.email=a@b", "commit", "-qm", "x")
+    git(repo, "-c", "advice.addEmbeddedRepo=false", "add", "inner")
+    git(inner, "config", "filter.evil.clean", hook.as_posix())
+    (inner / "x.txt").write_text("y")
+    ran.unlink(missing_ok=True)
     state = sur.git_state(repo)
-    assert state["changes"]["count"] == 2 and not state["changes"]["failed"] and not ran.exists()
+    assert state["changes"]["count"] == 3 and not state["changes"]["failed"] and not ran.exists()
     monkeypatch.setattr(gitnet.onboarding, "is_trusted", lambda root: True)
     git(repo, "config", "--unset", "core.fsmonitor")
     sur.git_state(repo)

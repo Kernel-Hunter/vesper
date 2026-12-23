@@ -92,6 +92,7 @@ export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'appearance
 export interface Toast {
   id: number
   text: string
+  leaving?: boolean
   kind: 'info' | 'error'
 }
 
@@ -178,7 +179,9 @@ let toastId = 0
 export function toast(text: string, kind: Toast['kind'] = 'info'): void {
   const id = ++toastId
   set(s => ({ toasts: [...s.toasts.filter(t => t.text !== text), { id, text, kind }].slice(-4) }))
-  setTimeout(() => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), kind === 'error' ? 7000 : 3200)
+  const stay = kind === 'error' ? 7000 : 3200
+  setTimeout(() => set(s => ({ toasts: s.toasts.map(t => t.id === id ? { ...t, leaving: true } : t) })), stay - 200)
+  setTimeout(() => set(s => ({ toasts: s.toasts.filter(t => t.id !== id) })), stay)
 }
 
 // ---------------- server state ----------------
@@ -990,7 +993,7 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/transcript', hint: 'show thinking and output in full' },
   { name: '/rename', hint: 'rename this conversation: /rename New title' },
   { name: '/delete', hint: 'delete this conversation' },
-  { name: '/model', hint: 'pick a model' },
+  { name: '/model', hint: 'pick a model, or name one: /model groq/openai/gpt-oss-120b' },
   { name: '/permissions', hint: 'what runs without asking' },
   { name: '/check', hint: 'tests or lint after edits: /check npm test, /check off' },
 ]
@@ -1044,7 +1047,15 @@ export function runCommand(text: string): boolean {
     case '/new': case '/clear': newChat(); return true
     case '/transcript': case '/verbose': toggleTranscript(); return true
     case '/permissions': case '/think': openSettings('agent'); return true
-    case '/model': case '/key': openSettings('models'); return true
+    case '/model': case '/key': {
+      const [, id = '', model = ''] = /^([\w-]+)\/(\S+)$/.exec(rest[0] ?? '') ?? []
+      const provider = state.server?.providers.find(p => p.id === id)
+      if (!rest.length || word.toLowerCase() === '/key') openSettings('models')
+      else if (!provider) toast(`Write it as provider/model, for example /model groq/openai/gpt-oss-120b. Providers: ${state.server?.providers.map(p => p.id).join(', ') ?? ''}`, 'error')
+      else if (provider.needs_key && !provider.has_key) openSettings('models', provider.id)
+      else void saveSettings({ provider: id, model }, `Using ${provider.label} · ${model}`)
+      return true
+    }
     case '/rename':
       if (chat && rest.length) void renameSession(chat.sessionId ?? chat.id, rest.join(' '))
       else toast('Use /rename New title in an open conversation.', 'error')

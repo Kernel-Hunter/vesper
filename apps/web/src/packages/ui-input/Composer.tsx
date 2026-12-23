@@ -3,6 +3,7 @@ import {
   attachFiles, COMMANDS, currentAttachments, currentBusy, currentChat, currentDraft, currentRemoteBusy, isDesktop, openSettings, pickAttachFolder, pickAttachments, pickFolder, removeAttachment,
   currentQueue, runCommand, steerMessage, saveSettings, send, setDraft, stop, togglePlan, unqueue, useStore,
 } from '../store/store'
+import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { ModelPicker } from '../ui-model-selection/ModelPicker'
 import { effortLabel, effortSupport } from '../ui-model-selection/effort'
@@ -144,7 +145,7 @@ export function Composer() {
   const tooLong = text.length > MAX_LEN
   return (
     <div className="composer-wrap">
-      {!!slash.length && (
+      <Presence open={!!slash.length}>
         <div className="slash-menu" role="listbox" aria-label="Commands">
           {slash.map((c, i) => (
             <button type="button" key={c.name} role="option" aria-selected={i === cmdIndex}
@@ -154,7 +155,7 @@ export function Composer() {
             </button>
           ))}
         </div>
-      )}
+      </Presence>
       <form className="composer" onSubmit={e => { e.preventDefault(); submit() }}>
         {!!queue.length && chatId && (
           <div className="queue-row" aria-label="Messages waiting to be sent">
@@ -260,8 +261,8 @@ export function Composer() {
             )}
           </div>
         </div>
-        {picker && <ModelPicker onClose={() => setPicker(false)} />}
-        {adding && <AddMenu onClose={() => setAdding(false)} />}
+        <Presence open={picker}><ModelPicker onClose={() => setPicker(false)} /></Presence>
+        <Presence open={adding}><AddMenu onClose={() => setAdding(false)} /></Presence>
       </form>
     </div>
   )

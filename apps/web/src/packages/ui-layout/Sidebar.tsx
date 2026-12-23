@@ -5,6 +5,7 @@ import {
   currentChat, deleteSession, exportSession, folderName, forkSession, isDesktop, newChat, openFolderIn, openLabs, openSession, openSessionWindow, openSettings,
   openFolder, renameSession, selectChat, toggleTranscript, updateSidebar, useStore,
 } from '../store/store'
+import { Presence, useGlide } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
 import { Menu } from '../ui-primitives/Menu'
 import { Wordmark } from '../ui-primitives/Logo'
@@ -28,7 +29,7 @@ function ChatRow({ row, active, onMenu }: { row: Row; active: boolean; onMenu: (
   const state = row.needsApproval ? 'Waiting for your answer' : row.working ? 'Working' : row.unread ? 'Unread' : row.completed ? 'Completed' : ''
   const kind = row.needsApproval ? 'asks' : row.working ? 'working' : row.unread ? 'unread' : row.completed ? 'completed' : ''
   return (
-    <div className={`chat-row${active ? ' active' : ''}${row.unread ? ' unread' : ''}`}
+    <div data-glide={row.id} className={`chat-row${active ? ' active' : ''}${row.unread ? ' unread' : ''}`}
       onContextMenu={e => { if (row.saved) { e.preventDefault(); onMenu(row, e.clientX, e.clientY) } }}>
       <button type="button" className="chat-title" aria-current={active || undefined}
         title={[row.title, row.cwd, row.source !== 'desktop' && 'Started in the terminal'].filter(Boolean).join('\n')}
@@ -213,6 +214,8 @@ export function Sidebar() {
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
   }, [activeId])
+  const list = useRef<HTMLElement>(null)
+  useGlide(list, groups.map(g => `${g.key} ${opened.includes(g.key)} ${g.rows.map(r => r.id).join()}`).join('|'), !searching)
   const start = (): void => { newChat(); window.dispatchEvent(new Event('vesper:focus-composer')) }
   return <aside className="sidebar">
     <div className="side-top drag"><Wordmark /></div>
@@ -237,18 +240,20 @@ export function Sidebar() {
         ...(workspace ? [{ label: `Only ${folderName(project)}`, checked: view.here && !view.archived, onSelect: () => change({ here: true, archived: false }) }] : []),
         { label: 'Archived', checked: view.archived, onSelect: () => change({ archived: true, here: false }) }] },
     ]} />}
-    <nav className="chat-list" aria-label={view.archived ? 'Archived conversations' : 'Conversations'}>
+    <nav ref={list} className="chat-list" aria-label={view.archived ? 'Archived conversations' : 'Conversations'}>
       {groups.map(g => {
         const closed = !searching && !!g.label && collapsed.includes(g.key)
         const cut = !searching && g.key !== '\u0000pinned' && view.group === 'folder' && !opened.includes(g.key) && g.rows.length > GROUP_START + 1
-        const rows = closed ? [] : cut ? g.rows.filter((r, i) => i < GROUP_START || r.id === activeId || r.working || r.needsApproval) : g.rows
+        const rows = cut ? g.rows.filter((r, i) => i < GROUP_START || r.id === activeId || r.working || r.needsApproval) : g.rows
         return <div key={g.key} className="chat-group">
-          {g.label && <div className="group-label"><button type="button" className="group-toggle" title={g.folder || undefined} aria-expanded={!closed} onClick={() => toggle(g.key)}>
+          {g.label && <div className="group-label" data-glide={g.key}><button type="button" className="group-toggle" title={g.folder || undefined} aria-expanded={!closed} onClick={() => toggle(g.key)}>
             <span>{g.label}</span><Icon name="chevron" size={12} /></button>
             {g.folder && !view.archived && <button type="button" className="icon-btn sm group-new" title={`New chat in ${g.label}`} aria-label={`New chat in ${g.label}`}
               onClick={() => { if (g.folder === serverFolder) start(); else void openFolder(g.folder).then(ok => { if (ok) start() }) }}><Icon name="plus" size={13} /></button>}</div>}
+          <Presence fold open={!closed}>
           {rows.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} onMenu={(row, x, y) => setMenu({ id: row.id, x, y })} />)}
-          {!closed && cut && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
+          {cut && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
+          </Presence>
         </div>
       })}
       {loaded && !groups.length && <p className="side-empty">{searching && search?.query !== query.trim() ? 'Searching…' : searching && search?.error ? 'The search did not work. Try again.' : searching ? 'No chat matches.' : view.archived ? 'Nothing is archived.' : view.here ? 'No chats in this folder yet.' : 'Chats from the app and the terminal show up here.'}</p>}

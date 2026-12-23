@@ -81,11 +81,25 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
     if (ok) onClose()
   }
 
+  // Up and down go through the list the focus is in; from the search box, into the models.
+  const move = (e: React.KeyboardEvent): void => {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    if (!step) return
+    const at = document.activeElement as HTMLElement
+    const list = ref.current?.querySelector(at.closest('.picker-providers') ? '.picker-providers' : '.picker-list')
+    const items = [...(list?.querySelectorAll<HTMLElement>('.picker-provider, .picker-model') ?? [])]
+    const now = items.indexOf(at)
+    if (!items.length || (now < 0 && step < 0)) return
+    e.preventDefault()
+    if (now === 0 && step < 0 && !at.closest('.picker-providers')) search.current?.focus()
+    else items[Math.max(0, Math.min(items.length - 1, now + step))]?.focus()
+  }
+
   const custom = query.trim()
   const showCustom = !!custom && !ids.has(custom) && /^[\w.:/@+-]{1,200}$/.test(custom)
 
   return (
-    <div className="picker" ref={ref} role="dialog" aria-label="Choose a model">
+    <div className="picker" ref={ref} role="dialog" aria-label="Choose a model" onKeyDown={move}>
       <div className="picker-providers" role="listbox" aria-label="Providers">
         {server.providers.map(p => (
           <button
@@ -123,7 +137,7 @@ export function ModelPicker({ onClose }: { onClose: () => void }) {
                   }
                 }}
               />
-              {loading && <span className="spinner" aria-label="Loading models" />}
+              {loading && <span className="spinner" role="status" aria-label="Loading models" />}
             </div>
             <div className="picker-filters" role="group" aria-label="Show">
               <button type="button" className={filter === 'all' ? 'on' : ''} aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>

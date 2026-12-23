@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ApprovalAnswer } from '../connection/api'
 import { respond, type ToolStep } from '../store/store'
+import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { argsDiff, diffStats } from './diffStats'
 
@@ -204,13 +205,15 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
       {step.approval && step.approval.answer === undefined && <Approval step={step} chatId={chatId} msgId={msgId} />}
       {/* A running command: its output as it arrives, whatever the view. */}
       {running && step.live && <pre className="tool-out live" aria-live="off">{step.live}</pre>}
-      {open && !(step.approval && step.approval.answer === undefined) && <Detail step={step} />}
-      {open && step.approval?.answer && step.approval.kind !== 'question' && (
+      <Presence fold open={open && !waiting}>
+      <Detail step={step} />
+      {step.approval?.answer && step.approval.kind !== 'question' && (
         <div className={`approval-result ${step.approval.answer === 'no' ? 'bad' : 'ok'}`}>
           {step.approval.answer === 'no' ? 'Denied' : step.approval.answer === 'always' ? 'Always allowed' : 'Allowed'}
         </div>
       )}
-      {open && step.output && <pre className="tool-out">{short(step.output, 4000)}</pre>}
+      {step.output && <pre className="tool-out">{short(step.output, 4000)}</pre>}
+      </Presence>
     </div>
   )
 }
@@ -268,11 +271,11 @@ export function ToolGroup({ steps, chatId, msgId, expanded = false }: { steps: T
         {!open && current && <span className="group-now">{TOOLS[current.name]?.verb ?? current.name} {short(String(current.args[TOOLS[current.name]?.arg ?? ''] ?? ''), 48)}</span>}
         <Icon name="chevron" size={13} className={`tool-chev${open ? ' rot' : ''}`} />
       </button>
-      {open && (
+      <Presence fold open={open}>
         <div className="group-body">
           {steps.map(s => <ToolRow key={s.id} step={s} chatId={chatId} msgId={msgId} expanded={expanded} />)}
         </div>
-      )}
+      </Presence>
     </div>
   )
 }
