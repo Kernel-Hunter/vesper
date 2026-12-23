@@ -250,3 +250,14 @@ def test_a_run_that_fails_names_its_conversation(tmp_path, jobs, monkeypatch, ca
     from vesper.store import Store
 
     assert Store().get_session(last["session"])["title"]
+
+
+def test_a_run_that_dies_at_once_does_not_look_busy(tmp_path, jobs, monkeypatch):
+    monkeypatch.setattr(sc, "vesper_command", lambda: [sys.executable, "-c", "pass"])
+    sc.add("a", "x", tmp_path, "hourly")
+    sc.start("a")
+    deadline = time.time() + 10
+    while sc.describe(sc.load()[0], time.time())["running"] and time.time() < deadline:
+        time.sleep(0.05)
+    assert not sc.describe(sc.load()[0], time.time())["running"]
+    assert sc.tick(now=time.time() + 3601) == ["a"]

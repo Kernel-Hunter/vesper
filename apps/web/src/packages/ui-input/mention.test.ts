@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mentionAt, withMention } from './mention'
+import { firstChoice, mentionAt, withMention } from './mention'
 
 const at = (text: string) => mentionAt(text.replace('|', ''), text.indexOf('|'))
 
@@ -13,6 +13,19 @@ describe('mentionAt', () => {
   it('leaves everything else alone', () => {
     for (const text of ['mail me@site|', 'done @a.py |', '@a.py| '.replace('| ', ' |'), 'see @https://x.y|', '@"my notes.md"|', 'no|', '@a\n|'])
       expect(at(text)).toBeNull()
+  })
+})
+
+describe('firstChoice', () => {
+  const hit = (path: string) => ({ path, folder: path.endsWith('/'), mention: `@${path}` })
+  it('chooses what clearly fits', () => {
+    expect(firstChoice('app', [hit('src/App.tsx')])).toBe(0)
+    expect(firstChoice('', [hit('src/')])).toBe(0)
+  })
+  it('chooses nothing when Enter should send: a person, a folder that is complete, no hit', () => {
+    expect(firstChoice('bob', [hit('src/blob.ts')])).toBe(-1)
+    expect(firstChoice('src/', [hit('src/app.ts')])).toBe(-1)
+    expect(firstChoice('x', [])).toBe(-1)
   })
 })
 

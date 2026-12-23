@@ -41,6 +41,10 @@ export function nextRun(next: number, now: number): string {
   return `Next ${day} ${pad(`${at.getHours()}:${String(at.getMinutes()).padStart(2, '0')}`)}`
 }
 
+/** The name to save: what was typed as a slug, or one made from the time when it has no letter the terminal takes. */
+export const taskName = (name: string, time: string): string =>
+  slug(name) || (name.trim() ? `task-${time.replace(':', '')}` : '')
+
 /** A name the terminal takes too: letters, digits, dots, dashes and underscores. */
 export const slug = (name: string): string =>
   name.normalize('NFD').replace(/[^\w\s.-]/g, '').trim().replace(/\s+/g, '-').replace(/^[^A-Za-z0-9]+/, '').slice(0, 40)

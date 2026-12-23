@@ -10,7 +10,7 @@ import { effortLabel, effortSupport } from '../ui-model-selection/effort'
 import { api, type FileHit, type Thinking } from '../connection/api'
 import { useDictation } from './useDictation'
 import { formatBytes } from './dictationProgress'
-import { mentionAt, withMention } from './mention'
+import { firstChoice, mentionAt, withMention } from './mention'
 
 const MAX_LEN = 100_000
 const MODE_LABEL = { ask: 'Ask first', 'auto-edit': 'Auto-edit', yolo: 'Full access', plan: 'Read only' } as const
@@ -87,21 +87,24 @@ export function Composer() {
 
   // `@`: files of the project while a path is typed at the caret.
   const [caret, setCaret] = useState(0)
-  const [files, setFiles] = useState<FileHit[]>([])
+  const [files, setFiles] = useState<{ query: string | null; hits: FileHit[] }>({ query: null, hits: [] })
+  const waiting = useRef<'Enter' | 'Tab' | null>(null) // pressed before the list for this name was there
   const nextCaret = useRef<number | null>(null)
   const folder = useStore(s => currentChat(s)?.cwd) || workspace || ''
   const typed = slash.length ? null : mentionAt(text, caret)
   const query = typed?.query ?? null
   useEffect(() => {
-    if (query === null) { setFiles([]); return }
+    waiting.current = null
+    if (query === null) { setFiles({ query, hits: [] }); return }
     let live = true
-    const t = setTimeout(() => api.files(query, folder).then(f => { if (live) setFiles(f) }, () => { if (live) setFiles([]) }), 60)
+    const t = setTimeout(() => api.files(query, folder).then(hits => { if (live) setFiles({ query, hits }) }, () => { if (live) setFiles({ query, hits: [] }) }), 60)
     return () => { live = false; clearTimeout(t) }
   }, [query, folder])
   const pickFile = (hit: FileHit): void => {
     if (!typed) return
     const next = withMention(text, typed, caret, hit)
-    nextCaret.current = next.caret
+    if (next.text === text) ref.current?.setSelectionRange(next.caret, next.caret)
+    else nextCaret.current = next.caret
     setText(next.text)
     setCaret(next.caret)
     ref.current?.focus()
@@ -116,7 +119,8 @@ export function Composer() {
   const [hidden, setHidden] = useState<string | null>(null)
   const options = hidden === text ? [] : slash.length
     ? slash.map(c => ({ key: c.name, name: c.name, hint: c.hint, icon: null, pick: () => { setText(c.name + ' '); ref.current?.focus() } }))
-    : typed ? files.map(f => {
+    : typed ? files.hits.map(f => {
+      if (f.at) return { key: `@${f.path}`, name: f.path, hint: f.at, icon: 'code' as const, pick: () => pickFile(f) }
       const cut = f.path.replace(/\/$/, '').lastIndexOf('/') + 1
       return { key: f.path, name: f.path.slice(cut), hint: f.path.slice(0, cut), icon: f.folder ? 'folder' as const : 'doc' as const, pick: () => pickFile(f) }
     }) : []
@@ -139,9 +143,15 @@ export function Composer() {
     window.addEventListener('vesper:focus-composer', focus)
     return () => window.removeEventListener('vesper:focus-composer', focus)
   }, [])
-  // Right after a folder nothing is chosen: Enter sends the message with the folder itself.
-  useEffect(() => setCmdIndex(query?.endsWith('/') ? -1 : 0), [text, query])
-  useEffect(() => setCmdIndex(i => Math.min(i, Math.max(0, files.length - 1))), [files])
+  useEffect(() => { if (text.startsWith('/')) setCmdIndex(0) }, [text])
+  useEffect(() => {
+    if (files.query === null) return
+    const first = firstChoice(files.query, files.hits)
+    setCmdIndex(first)
+    const key = waiting.current
+    waiting.current = null
+    if (key && files.query === query) choose(key, files.hits[key === 'Tab' ? 0 : first])
+  }, [files]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const submit = (): void => {
     const q = text.trim()
@@ -156,7 +166,22 @@ export function Composer() {
     void send(q)
   }
 
+  /** Tab takes the hit. Enter does too, and sends the message when there is none or its name is complete. */
+  const choose = (key: 'Enter' | 'Tab', hit: FileHit | undefined): void => {
+    if (key === 'Enter' && (!hit || (typed && text.slice(typed.start, caret) === hit.mention))) submit()
+    else if (hit) pickFile(hit)
+  }
+
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>): void => {
+    if (typed && hidden !== text && !e.shiftKey && !e.nativeEvent.isComposing && (e.key === 'Enter' || e.key === 'Tab')) {
+      const late = files.query !== query
+      if (e.key === 'Enter' || late || files.hits.length) {
+        e.preventDefault()
+        if (late && !query!.endsWith('/')) waiting.current = e.key
+        else choose(e.key, files.hits[e.key === 'Tab' && cmdIndex < 0 ? 0 : cmdIndex])
+        return
+      }
+    }
     if (options.length && !e.nativeEvent.isComposing) {
       const chosen = options[cmdIndex]
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {

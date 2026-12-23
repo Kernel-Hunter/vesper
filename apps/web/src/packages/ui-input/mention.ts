@@ -14,3 +14,8 @@ export function withMention(text: string, at: { start: number }, caret: number, 
   const put = text.slice(0, at.start) + hit.mention + (open || /^\s/.test(rest) ? '' : ' ')
   return { text: put + rest, caret: put.length + (!open && /^\s/.test(rest) ? 1 : 0) }
 }
+
+/** The hit that is chosen from the start, or -1: then Enter sends the message as it is. Hits that only have the
+ *  letters in order are a guess, and `@bob` is mostly a person. */
+export const firstChoice = (query: string, hits: FileHit[]): number =>
+  hits.length && !query.endsWith('/') && hits[0]!.path.toLowerCase().includes(query.toLowerCase()) ? 0 : -1

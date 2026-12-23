@@ -426,6 +426,7 @@ def _spawn(name: str) -> int | None:
         out.flush()
         proc = subprocess.Popen(vesper_command() + ["schedule", "run", name], stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=out, start_new_session=os.name != "nt", env=child_env())
+    threading.Thread(target=proc.wait, daemon=True).start()  # until someone waits for it, a dead process looks alive
     return proc.pid
 
 

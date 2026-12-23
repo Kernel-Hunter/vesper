@@ -543,7 +543,7 @@ class App:
         from vesper.attachments import suggest
 
         for hit in suggest(self.workspace, frag):
-            yield Completion(hit["mention"][1:], start_position=-len(frag), display=hit["path"])
+            yield Completion(hit["mention"][1:], start_position=-len(frag), display=hit["path"], display_meta=hit.get("at"))
 
     def _complete_path(self, frag: str, only_dirs: bool = False):
         """Entries that complete a path typed so far (relative to the working directory, absolute or ~)."""

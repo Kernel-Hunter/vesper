@@ -4,7 +4,7 @@ import { askFolder, canPickFolder, closeSettings, currentChat, openSession, useS
 import { ago } from '../ui-layout/sessions'
 import { Presence } from '../ui-primitives/Motion'
 import { Section } from './Settings'
-import { nextRun, slug, whenLabel, whenParts, whenText, type WhenKind } from './when'
+import { nextRun, taskName, whenLabel, whenParts, whenText, type WhenKind } from './when'
 
 const TIMES: { id: WhenKind; label: string }[] = [
   { id: 'daily', label: 'Every day' }, { id: 'weekdays', label: 'Weekdays' }, { id: 'weekends', label: 'Weekends' },
@@ -27,7 +27,7 @@ function Form({ from, folder, busy, onSave, onCancel }: {
   const [mode, setMode] = useState(from?.mode ?? 'ask')
   const first = useRef<HTMLInputElement & HTMLTextAreaElement>(null)
   useEffect(() => first.current?.focus(), [])
-  const id = from ? from.name : slug(name)
+  const id = from ? from.name : taskName(name, when.time)
   const ready = !!id && !!prompt.trim() && !!place.trim() && !!whenText(when)
   const save = (e: FormEvent): void => {
     e.preventDefault()

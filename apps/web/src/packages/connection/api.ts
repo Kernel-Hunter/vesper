@@ -323,7 +323,8 @@ export interface PluginInfo {
   name: string; version: string; enabled: boolean; origin: string; description: string
   commands: string[]; skills: string[]; runs: string[]
 }
-export interface FileHit { path: string; folder: boolean; mention: string }
+/** `at`: the hit is a definition of that name, found there, and not a file. */
+export interface FileHit { path: string; folder: boolean; mention: string; at?: string }
 export interface ScheduleFields { prompt: string; folder: string; when: string; mode: string }
 export interface Schedule extends ScheduleFields {
   name: string; next: string; next_at: number | null; paused: boolean; running: boolean; model: string | null

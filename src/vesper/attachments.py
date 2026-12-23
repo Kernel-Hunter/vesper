@@ -142,7 +142,8 @@ def without_images(content):
 # ---------------------------------------------------------------- paths
 def named_paths(workspace, text: str) -> list[str]:
     """The paths a message names with `@`. A name that is no file here is left alone, unless it is a full path
-    into a folder that exists: then the user meant a file, and `attach` says it was not found."""
+    into a folder that exists: then the user meant a file, and `attach` says it was not found. So are the home
+    folder and the folders around the project: `@/` and `HEAD @~` in a sentence do not ask for them."""
     from vesper.workspace import ToolError
 
     refs = []
@@ -152,6 +153,8 @@ def named_paths(workspace, text: str) -> list[str]:
             continue
         try:
             path = workspace.resolve(ref)
+            if path in (Path.home().resolve(), *workspace.root.parents, Path(path.anchor)):
+                continue
             if path.exists() or (ref.startswith(("/", "~")) and path.parent.is_dir() and path.parent != path.parent.parent):
                 refs.append(ref)
         except (OSError, ValueError, ToolError):
@@ -216,7 +219,8 @@ def _rank(query: str, path: str) -> int | None:
 
 
 def suggest(workspace, query: str, limit: int = MAX_SUGGESTIONS) -> list[dict]:
-    """Files and folders that could complete `@query`: [{"path", "folder", "mention"}].
+    """Files and folders that could complete `@query`: [{"path", "folder", "mention"}]. When it is the whole name
+    of a definition, that comes first, with the place it is "at".
 
     A name is looked for in the whole project. Nothing typed yet, a path that ends in "/" and one that starts
     outside the project (or with a dot) show what that folder holds. So does everything when the working
@@ -233,7 +237,11 @@ def suggest(workspace, query: str, limit: int = MAX_SUGGESTIONS) -> list[dict]:
         if any(rank < 4 for rank, _ in ranked):  # letters in order are a last resort
             ranked = [r for r in ranked if r[0] < 4]
         found = [path for _, path in sorted(ranked, key=lambda r: (r[0], r[1].count("/"), len(r[1]), r[1]))]
-    return [{"path": p, "folder": p.endswith("/"), "mention": mention(p)} for p in found[:limit]]
+    files = [{"path": p, "folder": p.endswith("/"), "mention": mention(p)} for p in found[:limit]]
+    if len(query) > 2 and SYMBOL_MENTION.fullmatch("@" + query) and workspace.root not in (home, *home.parents):
+        for path, line, _ in find_symbol(workspace, query)[:1]:
+            files.insert(0, {"path": query, "folder": False, "mention": "@" + query, "at": f"{path}:{line}"})
+    return files
 
 
 # ---------------------------------------------------------------- mentions

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextRun, slug, whenLabel, whenParts, whenText } from './when'
+import { nextRun, slug, taskName, whenLabel, whenParts, whenText } from './when'
 
 describe('schedule times', () => {
   it('reads and writes the same words the terminal uses', () => {
@@ -30,5 +30,6 @@ describe('schedule times', () => {
     expect(slug('  été 2026 ')).toBe('ete-2026')
     expect(slug('!!')).toBe('')
     expect(slug('a'.repeat(60))).toHaveLength(40)
+    expect([taskName('تقرير', '09:00'), taskName('Report', '09:00'), taskName(' ', '09:00')]).toEqual(['task-0900', 'Report', ''])
   })
 })

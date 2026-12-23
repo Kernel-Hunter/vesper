@@ -64,6 +64,8 @@ def test_paths_named_in_a_message_are_found_the_same_way_everywhere(tmp_path):
     (ws.root / "app" / "[slug]" / "page.tsx").write_text("p")
     text = 'see @src/parse.py, @"my notes.md" and @"app/[slug]/page.tsx". Ask @bob, not me@src/app.ts or @types/node or "@/components/x"'
     assert att.named_paths(ws, text) == ["src/parse.py", "my notes.md", "app/[slug]/page.tsx"]
+    # Prose with an @ must not send the names in the home folder or on the whole disk to a model.
+    assert att.named_paths(ws, "the `@/` alias, git log HEAD @~ and @~/ and @../ and @../.. and @./") == ["./"]
     assert att.named_paths(ws, "@" + "x" * 5000) == []  # no file name is that long
 
 
@@ -89,14 +91,14 @@ def test_the_list_of_files_is_made_once_while_typing(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
     ws, walks, walk = project(tmp_path), [], Workspace._walk
-    monkeypatch.setattr(Workspace, "_walk", lambda self, *a, **k: walks.append(1) or walk(self, *a, **k))
+    monkeypatch.setattr(Workspace, "_walk", lambda self, start, budget: (budget[0] == att.INDEX_FILES and walks.append(1)) or walk(self, start, budget))
     with ThreadPoolExecutor(4) as pool:
         assert all(r[0] == "src/parse.py" for r in pool.map(lambda q: names(ws, q), ("p", "pa", "par", "pars")))
     assert len(walks) == 1
 
 
 def names(ws, query):
-    return [f["path"] for f in att.suggest(ws, query)]
+    return [f["path"] for f in att.suggest(ws, query) if "at" not in f]
 
 
 def test_suggestions_find_files_anywhere_in_the_project(tmp_path):
@@ -117,6 +119,15 @@ def test_suggestions_find_files_anywhere_in_the_project(tmp_path):
     assert found == {"path": "docs/how to parse.md", "folder": False, "mention": '@"docs/how to parse.md"'}
 
 
+def test_a_definition_comes_before_the_files(tmp_path):
+    ws = project(tmp_path)
+    assert att.suggest(ws, "parse")[:2] == [
+        {"path": "parse", "folder": False, "mention": "@parse", "at": "src/parse.py:12"},
+        {"path": "src/parse.py", "folder": False, "mention": "@src/parse.py"}]
+    assert att.suggest(ws, "Parser.run")[0]["at"] == "src/parse.py:5"
+    assert "at" not in att.suggest(ws, "pars")[0]
+
+
 def test_a_suggested_mention_is_read_back_as_that_path(tmp_path, monkeypatch):
     monkeypatch.setattr(att, "INDEX_S", -1)  # the files are made one by one, within one tick of the clock on Windows
     ws = project(tmp_path)
@@ -131,7 +142,8 @@ def test_the_terminal_completes_a_file_from_anywhere_in_the_project(tmp_path):
 
     ws = project(tmp_path)
     (ws.root / "my notes.md").write_text("x")
-    [done] = tui.App._complete_mention(SimpleNamespace(workspace=ws), "parse")
+    name, done = tui.App._complete_mention(SimpleNamespace(workspace=ws), "parse")
+    assert (name.text, name.display_meta_text) == ("parse", "src/parse.py:12")
     assert (done.text, done.start_position, done.display_text) == ("src/parse.py", -5, "src/parse.py")
     [done] = tui.App._complete_mention(SimpleNamespace(workspace=ws), "my")
     assert done.text == '"my notes.md"'
