@@ -320,6 +320,7 @@ export async function resumeLast(): Promise<void> {
   for (let i = 0; i < 40 && !state.server; i++) await new Promise(r => setTimeout(r, 500)) // the engine is starting
   if (state.currentId || currentDraft(state)) return // the user already started something else
   try { await api.session(id) } catch { saveResume({ session: '' }); return } // deleted since
+  if (state.currentId || currentDraft(state)) return // or while it loaded
   await openSession(id)
 }
 

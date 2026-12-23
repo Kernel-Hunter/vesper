@@ -93,7 +93,7 @@ def build(session: Session, child: Workspace):
                 response = handler(request)
                 break
             except Exception as exc:  # noqa: BLE001 - re-raised unless it may pass by itself
-                if (tries == len(fallback.WAITS) or not session._may_pass(exc)
+                if (tries == len(fallback.WAITS) or not (session._may_pass(exc) or fallback.classify(exc) == "rate")
                         or not fallback.wait(tries, lambda: session.workspace.stopped)):
                     raise
         msg = response if isinstance(response, AIMessage) else next(

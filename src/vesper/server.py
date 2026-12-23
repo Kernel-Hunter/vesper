@@ -520,8 +520,8 @@ class Engine:
             # A stopped answer lets go as soon as the model call it was waiting on returns.
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
-            yield "error", {"message": ("The stopped answer is still finishing (a local model reads the whole prompt "
-                                        "first). Send your message again in a moment." if entry.get("stopping") else
+            yield "error", {"message": ("The model has not let go of the stopped answer yet. "
+                                        "Send your message again in a moment." if entry.get("stopping") else
                                         "This chat is still answering. Wait for it or stop it first.")}
             yield "done", {}
             return
@@ -795,7 +795,7 @@ class Engine:
                 if repo is None:
                     raise HTTPException(409, "This folder is not in a git repository.")
                 if action == "commit" and any(
-                        e["lock"].locked() and Path(e["session"].workspace.root).resolve().is_relative_to(repo)
+                        e["lock"].locked() and not e.get("stopping") and Path(e["session"].workspace.root).resolve().is_relative_to(repo)
                         for e in list(self._sessions.values()) if e is not entry):
                     raise HTTPException(409, "Another chat is working in this folder. Wait for it, then commit.")
                 try:
@@ -815,7 +815,7 @@ class Engine:
             if info is None:
                 raise HTTPException(409, "This chat is not in a separate copy.")
             if action == "merge":
-                busy = [e for e in self._sessions.values() if e is not entry and e["lock"].locked()
+                busy = [e for e in self._sessions.values() if e is not entry and e["lock"].locked() and not e.get("stopping")
                         and Path(e["session"].workspace.root).resolve().is_relative_to(info["main"])]
                 if busy:
                     raise HTTPException(409, "Another chat is working in the main checkout. Wait for it, then merge.")
@@ -957,7 +957,8 @@ class Engine:
             matching = [(chat_id, entry) for chat_id, entry in self._sessions.items()
                         if entry["session"].id == session_id]
             if any(entry["lock"].locked() for _, entry in matching):
-                raise HTTPException(409, "Stop this conversation and wait for it to finish first.")
+                raise HTTPException(409, "The stopped answer is still finishing. Try again in a moment." if any(
+                    entry.get("stopping") for _, entry in matching) else "Stop this conversation and wait for it to finish first.")
             for chat_id, _ in matching:
                 del self._sessions[chat_id]
             db.delete_session(session_id)

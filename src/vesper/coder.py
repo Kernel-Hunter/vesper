@@ -698,6 +698,8 @@ class Session:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
+                    if session.workspace.stopped:
+                        raise Halted from exc  # nobody waits for this answer: ask no other model
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1

@@ -382,11 +382,12 @@ OLD_CLAUDE = ("claude-3", "claude-haiku-4", "claude-sonnet-4-0", "claude-sonnet-
 def _patience(p: Provider, thinking: str) -> dict:
     """How long a hosted model may send nothing at all before Vesper asks another one. OpenAI's models
     and a model told to think can be quiet for minutes, a local one may still be reading its weights.
-    No retries inside the client: the session tries again itself and says so."""
+    Always streamed, so this is the silence between two pieces and never the length of an answer (helpers,
+    titles and summaries included). No retries inside the client: the session tries again itself and says so."""
     if p.local:
         return {}
     quiet = 300 if p.id == "openai" or thinking != "off" else SILENCE_S
-    return {"timeout": (20, quiet, 60, 20), "max_retries": 0}  # connect, read, write, wait for a free connection
+    return {"timeout": (20, quiet, 60, 20), "max_retries": 0, "streaming": True}  # connect, read, write, wait for a free connection
 
 
 def get_llm(provider: str | None = None, model: str | None = None, temperature: float = 0,
@@ -412,7 +413,7 @@ def get_llm(provider: str | None = None, model: str | None = None, temperature: 
             extra = {"thinking": {"type": "enabled", "budget_tokens": 4096}, "max_tokens": 16_000}
         elif thinking != "off":
             extra = {"thinking": {"type": "adaptive", "display": "summarized"}, "output_config": {"effort": thinking}}
-        return ChatAnthropic(model=model, api_key=key or "not-set", timeout=300.0, max_retries=0, **extra)
+        return ChatAnthropic(model=model, api_key=key or "not-set", timeout=300.0, max_retries=0, streaming=True, **extra)
     if p.id == "ollama":
         from langchain_ollama import ChatOllama
 

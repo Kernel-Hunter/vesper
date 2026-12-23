@@ -213,7 +213,7 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
               {msg.draft ? `Preparing ${TOOL_VERBS[msg.draft.name] ?? msg.draft.name} (${count(msg.draft.chars)} characters)`
                 : msg.tools.length ? 'Thinking' : 'Working on it'}
             </span>
-            <Waited key={`${parts.length} ${msg.draft?.name ?? ''}`} />
+            <Waited key={`${parts.length} ${msg.draft?.name ?? ''} ${msg.draft?.chars ?? 0}`} />
           </div>
         )}
         {msg.error && (
