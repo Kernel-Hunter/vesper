@@ -787,7 +787,12 @@ export async function loadHistory(): Promise<void> {
       // list is complete: a full page may leave out an old conversation that still exists.
       const ids = new Set(history.map(h => h.id))
       const complete = history.length < HISTORY_LIMIT
+      const names = new Map(history.map(h => [h.id, h.title]))
       const chats = s.chats.filter(c => !complete || !c.sessionId || ids.has(c.sessionId) || s.streamingIds.includes(c.id))
+        .map(c => { // renamed in another window or the terminal
+          const name = c.sessionId && !s.streamingIds.includes(c.id) ? names.get(c.sessionId) : ''
+          return name && name !== c.title ? { ...c, title: name } : c
+        })
       return {
         history,
         historyLoaded: true,
@@ -935,7 +940,7 @@ export async function undoChanges(): Promise<void> {
   try {
     const { paths, note } = await api.undo(chat.id, chat.sessionId)
     if (!paths.length) { toast('Nothing to undo in this chat.'); return }
-    if (note) window.dispatchEvent(new Event('vesper:git-changed'))
+    window.dispatchEvent(new Event('vesper:git-changed')) // the panel shows the files as they are now
     const changed = (m: Msg): boolean => m.tools.some(t => (t.name === 'edit_file' || t.name === 'write_file') && t.ok)
     const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && changed(m))
     if (target) patchMessage(chat.id, target.id, () => ({ undone: true }))
@@ -974,6 +979,7 @@ export async function rewindTo(chatId: string, msgId: string, opts: { files: boo
     ? { ...c, messages: c.messages.slice(0, at), updated: Date.now(), ...(emptied ? { sessionId: undefined, syncedAt: undefined } : {}) }
     : c)) }))
   const n = result.restored.length
+  if (n) window.dispatchEvent(new Event('vesper:git-changed'))
   if (n) toast(`${n} file${n === 1 ? '' : 's'} put back: ${result.restored.map(folderName).slice(0, 4).join(', ')}${n > 4 ? ', …' : ''}`)
   else if (opts.files && !result.files_known) toast('Only the conversation went back: this message is older than file tracking.')
   else if (opts.files) toast('Went back. No files had changed since that message.')

@@ -254,7 +254,8 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
             part = tools.get(m.tool_call_id or "")
             if part is not None:
                 out = text_of(m.content)
-                part["output"], part["ok"] = out, m.status != "error" and not out.startswith("Error:")
+                part["output"] = out
+                part["ok"] = m.status != "error" and not out.startswith("Error:") and out != INTERRUPTED
     return turns
 
 

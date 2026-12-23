@@ -89,6 +89,14 @@ def test_store_roundtrip(store, tmp_path):
     assert store.get_session(sid) is None and store.events(sid) == [] and store.load_messages(sid) == []
 
 
+def test_an_edit_that_never_ran_is_not_shown_as_done():
+    """Vesper was closed while the edit waited for approval; the reopened chat said "edited a file"."""
+    call = {"name": "edit_file", "args": {"path": "a.py", "old_string": "a", "new_string": "b"}, "id": "c1"}
+    turns = transcript(repair_history([HumanMessage("fix it"), AIMessage("", tool_calls=[call])]))
+    part = turns[-1]["parts"][-1]
+    assert part["ok"] is False and part["output"].startswith("Interrupted")
+
+
 def test_search_sessions_matches_saved_conversation_text_without_tool_results(store, tmp_path):
     first = store.create_session(tmp_path / "alpha", title="First")
     second = store.create_session(tmp_path / "beta", title="Second")
