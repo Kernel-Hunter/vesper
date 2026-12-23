@@ -46,7 +46,7 @@ from langchain_core.messages import (
 from vesper.attachments import human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id
-from vesper.workspace import Workspace
+from vesper.workspace import Workspace, as_lines
 from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
@@ -190,7 +190,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
                 turns.append({"role": "assistant", "parts": []})
             turns[-1]["parts"].append({"type": "tool", "id": m.id or "", "name": "run_check",
                                        "args": {"command": check.get("command", "")},
-                                       "output": check.get("output", ""), "ok": False})
+                                       "output": check.get("output", ""), "ok": check.get("code") == 0})
             continue
         if isinstance(m, HumanMessage) and m.additional_kwargs.get(IMAGES_KEY):
             continue  # images a tool produced: the tool step already shows them
@@ -223,8 +223,11 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
             if answer:
                 parts.append({"type": "text", "text": answer})
             for call in m.tool_calls or []:
+                args = call.get("args", {})
+                if call["name"] == "update_tasks":  # the app draws the list from this, one task per line
+                    args = {**args, "tasks": as_lines(args.get("tasks") or "")}
                 part = {"type": "tool", "id": call.get("id") or "", "name": call["name"],
-                        "args": call.get("args", {}), "output": None, "ok": None}
+                        "args": args, "output": None, "ok": None}
                 tools[part["id"]] = part
                 parts.append(part)
         elif isinstance(m, ToolMessage):
@@ -890,11 +893,12 @@ class Session:
         if not ANNOUNCED.search(tail) or tail.endswith("?"):
             return None
         self._nudged = True
-        self._event("notice", {"text": "The model said what it would do but stopped; Vesper asked it to go on."})
         self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        call_id, said = f"check-{self._turn_id}", "The model said what it would do and stopped. Vesper asked it to go on."
+        self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Follow-through"}})
+        self._event("tool_end", {"id": call_id, "name": "run_check", "output": said, "ok": True, "ms": 0})
         note = HumanMessage(FOLLOW_THROUGH_HINT, id=f"vesper-check-{self._turn_id}",
-                            additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 1,
-                                                           "output": "Stopped before doing the announced step."}})
+                            additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 0, "output": said}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_goal(self, messages: list[BaseMessage]) -> dict | None:

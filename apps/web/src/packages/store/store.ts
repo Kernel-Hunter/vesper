@@ -690,7 +690,12 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
     const finished = state.chats.find(c => c.id === cid)
     if (finished?.sessionId && state.currentId !== cid) void updateSidebar(finished.sessionId, { unread: true })
     void loadHistory()
-    const next = state.queued[cid]?.[0]
+    const waiting = state.queued[cid] ?? []
+    if (stopped && waiting.length) { // nothing goes out by itself after Stop: back into the message box, ready to edit or send
+      set(st => ({ queued: { ...st.queued, [cid]: [] } }))
+      setDraft(old => [...waiting, old].filter(Boolean).join('\n'), cid)
+    }
+    const next = waiting[0]
     if (next !== undefined && !stopped) { // typed while it worked: send it now, in the same chat
       unqueue(cid, 0)
       void send(next, { chatId: cid })
