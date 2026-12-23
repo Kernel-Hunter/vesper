@@ -452,9 +452,8 @@ export const api = {
     ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ''}`)).json()) as { checkpoints: Checkpoint[] }).checkpoints,
   restoreCheckpoint: async (chatId: string, turn: string, sessionId?: string): Promise<{ restored: string[]; note?: string }> =>
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/checkpoints/restore`, { method: 'POST', json: { turn, session_id: sessionId } })).json()) as { restored: string[]; note?: string },
-  revertFile: async (chatId: string, path: string, sessionId?: string): Promise<void> => {
-    await request(`/api/chats/${encodeURIComponent(chatId)}/changes/revert`, { method: 'POST', json: { path, session_id: sessionId } })
-  },
+  revertFile: async (chatId: string, path: string, sessionId?: string): Promise<string> =>
+    ((await (await request(`/api/chats/${encodeURIComponent(chatId)}/changes/revert`, { method: 'POST', json: { path, session_id: sessionId } })).json()) as { note?: string }).note ?? '',
   /** Puts back the files the agent's latest edits changed. */
   undo: async (chatId: string, sessionId?: string): Promise<{ paths: string[]; note?: string }> =>
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string },

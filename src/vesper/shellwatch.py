@@ -18,6 +18,7 @@ import stat
 import subprocess
 import tempfile
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,10 +74,24 @@ def digest(path: Path) -> str:
 
 def replaceable(path: Path) -> bool:
     """Whether undo may write here. Not through a link, which can lead anywhere, and not over a folder."""
-    junction = getattr(os.path, "isjunction", lambda _p: False)
-    if any(p.is_symlink() or junction(p) for p in (path, *path.parents)):
+    for p in (path, *path.parents):
+        found = _stat(p)
+        if found is None:
+            continue
+        # A junction, too. Not every reparse point: files in OneDrive are some.
+        if stat.S_ISLNK(found.st_mode) or getattr(found, "st_reparse_tag", 0) == getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+            return False
+        if not (stat.S_ISREG if p == path else stat.S_ISDIR)(found.st_mode):
+            return False
+    return True
+
+
+def same(a: Path, b: Path) -> bool:
+    """Two names of one file: `notes.txt` and `Notes.txt` where the file system ignores case."""
+    try:
+        return os.path.samefile(a, b)
+    except (OSError, ValueError):
         return False
-    return not os.path.lexists(path) or _plain(path) is not None
 
 
 def _stat(path: Path) -> os.stat_result | None:
@@ -189,8 +204,12 @@ def changed(state: State) -> tuple[list[Change], list[str]]:
         at, status = _at(repo), _status(repo)
         if at is None or status is None or (status[0], at) != state.at:
             return [], []
+        renamed = _case_only(repo, {*state.files, *status[1]}, state.sizes)
         for rel in sorted({*state.files, *status[1]}):
             path = repo / rel
+            if rel in renamed:
+                missed.append(rel)
+                continue
             now = _stat(path)
             plain = now is not None and stat.S_ISREG(now.st_mode)
             if rel in state.files:
@@ -225,6 +244,20 @@ def changed(state: State) -> tuple[list[Change], list[str]]:
     if sum(len(c.before or b"") for c in found) > MAX_TOTAL_BYTES:
         raise TooMuch
     return sorted(found, key=lambda c: c.path), sorted(missed)
+
+
+def _case_only(repo: Path, names: set[str], tracked: dict[str, int]) -> set[str]:
+    """Names that differ from another one only in case and mean the same file. Undoing "notes.txt became
+    Notes.txt" as one file gone and one new would remove the only copy."""
+    def fold(name: str) -> str:
+        return unicodedata.normalize("NFC", name).casefold()
+
+    groups: dict[str, set[str]] = {fold(name): {name} for name in names}
+    for name in (*names, *tracked):
+        if (group := groups.get(fold(name))) is not None:
+            group.add(name)
+    return {a for group in groups.values() if len(group) > 1 for a in group & names
+            if any(a != b and same(repo / a, repo / b) for b in group)}
 
 
 def _fresh(now: os.stat_result, state: State) -> bool:

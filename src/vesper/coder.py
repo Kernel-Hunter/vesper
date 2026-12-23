@@ -1146,10 +1146,30 @@ class Session:
             self._review_due = True
         key = (self._turn_id, str(path))
         if any((turn, p) == key for turn, p, _ in self._copies):
-            if self._by_command.pop(key, None) is not None and self.store is not None and self._saved:
-                self.store.unmark_command(self.id, *key)  # edited after a command changed it: the agent's own work now
+            if key in self._by_command:
+                self._edited_after_command(key, before)
             return
         self._keep(path, before)
+
+    def _edited_after_command(self, key: tuple[int, str], before: bytes | None) -> None:
+        """The agent edits what a command changed earlier in this turn: its own work now, unless the user
+        worked on the file in between."""
+        from vesper import shellwatch
+
+        after, mode = self._by_command[key]
+        mine = shellwatch.mark(before) == after
+        if mine:
+            del self._by_command[key]
+        else:
+            self._by_command[key] = (shellwatch.MIXED, mode)
+        if self.store is not None and self._saved:
+            try:
+                if mine:
+                    self.store.unmark_command(self.id, *key)
+                else:
+                    self.store.mark_command(self.id, *key, *self._by_command[key])
+            except Exception:  # noqa: BLE001 - a missing undo mark must not stop the edit
+                pass
 
     def _keep(self, path: Path, before: bytes | None) -> bool:
         if before is not None and len(before) > MAX_CHECKPOINT_BYTES:
@@ -1208,38 +1228,55 @@ class Session:
         for turn, path, before in sorted(rows, key=lambda r: r[0]):
             first.setdefault(path, (turn, before))
             last[path] = turn
-        rescue, paths, todo, changed, blocked, removed = shellwatch.Rescue(), [], [], [], [], []
-        for path, (turn, before) in first.items():
+        rescue = shellwatch.Rescue()
+        paths, new, old, changed, blocked, failed, removed, replaced = [], [], [], [], [], [], [], []
+        # New files first: where case does not count, a new `Notes.txt` can be the old `notes.txt`.
+        for path, (turn, before) in sorted(first.items(), key=lambda item: item[1][1] is not None):
             target, after = Path(path), by_command.get((last[path], path))
+            now = "" if any(shellwatch.same(target, p) for p, _ in new) else shellwatch.digest(target)
             if not shellwatch.replaceable(target):
                 blocked.append(target.name)
-            elif shellwatch.digest(target) == shellwatch.mark(before):
+            elif now == shellwatch.mark(before):
                 paths.append(path)  # it is back already
                 continue
-            elif after is not None and not force and shellwatch.digest(target) != after[0]:
+            elif after is not None and not force and now != after[0]:
                 changed.append(target.name)
+            elif before is None:
+                new.append((target, (turn, path) in by_command))
+                continue
             else:
-                todo.append((path, turn, before))
+                old.append((target, before, by_command.get((turn, path), ("", 0))[1]))
+                if after is not None and now not in ("", after[0]):
+                    replaced.append(target.name)
                 continue
             if before is not None:
                 rescue.write(target.name, before)
-        for path, _, before in todo:  # every copy first: when one fails, nothing has changed yet
-            if before is not None and os.path.lexists(path):
-                rescue.copy(Path(path))
-        for path, turn, before in todo:
-            target = Path(path)
-            if before is None:
+        for target, _, _ in old:  # every copy first: when one fails, nothing has changed yet
+            if os.path.lexists(target):
+                rescue.copy(target)
+        for target, by_a_command in new:
+            try:
                 rescue.take(target)
-                if (turn, path) in by_command:
-                    removed.append(target.name)
-            else:
-                gone = not target.exists()
+            except OSError as exc:
+                failed.append(f"{target.name} ({exc.strerror or exc})")
+                continue
+            paths.append(str(target))
+            if by_a_command:
+                removed.append(target.name)
+        for target, before, mode in old:
+            gone = not target.exists()
+            try:
                 target.parent.mkdir(parents=True, exist_ok=True)
+                if not gone and mode and os.name != "nt" and not os.access(target, os.W_OK):
+                    target.chmod(mode)  # the command took the right to write
                 target.write_bytes(before)
-                mode = by_command.get((turn, path), ("", 0))[1]
                 if gone and mode and os.name != "nt":
                     target.chmod(mode)
-            paths.append(path)
+            except OSError as exc:
+                failed.append(f"{target.name} ({exc.strerror or exc})")
+                rescue.write(target.name, before)
+                continue
+            paths.append(str(target))
 
         def some(names: list[str]) -> str:
             return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
@@ -1248,8 +1285,12 @@ class Session:
             said.append(f"Left alone, because it changed again after the command: {some(changed)}.")
         if blocked:
             said.append(f"Left alone, because a link or a folder is in its place now: {some(blocked)}.")
-        if (changed or blocked) and rescue.folder is not None and (rescue.folder / "before").exists():
+        if failed:
+            said.append(f"Could not be put back: {some(failed)}.")
+        if (changed or blocked or failed) and rescue.folder is not None and (rescue.folder / "before").exists():
             said.append(f"The old version is in {rescue}/before.")
+        if replaced:
+            said.append(f"What was there before is in {rescue}/replaced: {some(replaced)}.")
         if removed:
             said.append(f"New files are in {rescue}/removed: {some(removed)}.")
         return paths, " ".join(said)
@@ -1337,9 +1378,9 @@ class Session:
         baselines = self._baselines()
         if path not in baselines:
             return False
-        paths, note = self._put_back([r for r in self._checkpoint_rows() if r[1] == path], force=True)
+        paths, self.undo_note = self._put_back([r for r in self._checkpoint_rows() if r[1] == path], force=True)
         if not paths:
-            raise OSError(note)
+            raise OSError(self.undo_note)
         self._copies = [r for r in self._copies if r[1] != path]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_for_path(self.id, path)

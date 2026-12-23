@@ -109,9 +109,9 @@ export function Review({ onClose }: { onClose: () => void }) {
     if (!file || !chatId) return
     setConfirm(false)
     try {
-      await api.revertFile(chatId, file.path, sessionId)
+      const note = await api.revertFile(chatId, file.path, sessionId)
       window.dispatchEvent(new Event('vesper:git-changed'))
-      toast(`Reverted ${baseName(file.path)}`)
+      toast(`Reverted ${baseName(file.path)}${note ? `. ${note}` : ''}`)
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not revert the file.', 'error')
     }

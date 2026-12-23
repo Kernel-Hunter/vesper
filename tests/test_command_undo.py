@@ -302,24 +302,61 @@ def test_revert_file_also_keeps_what_it_replaces(repo, run):
     (repo / "clean.py").write_text("and by the user")
     assert run.session.revert_file(str(repo / "clean.py")) is True
     assert (repo / "clean.py").read_bytes() == b"clean = 1\n" and kept("replaced", "clean.py") == b"and by the user"
+    assert "/replaced: clean.py" in run.session.undo_note
 
 
-def test_an_undo_that_failed_half_way_can_be_repeated(repo, run, monkeypatch):
+def test_one_file_that_cannot_be_written_does_not_stop_the_others(repo, run, monkeypatch):
     from pathlib import Path
 
     run("Path('clean.py').write_text('z')\nPath('new.txt').write_text('z')")
     real = Path.write_bytes
 
     def locked(self, data):
-        if self == repo / "new.txt":
-            raise PermissionError("in use")
+        if self == repo / "clean.py":
+            raise PermissionError(13, "in use")
         return real(self, data)
     monkeypatch.setattr(Path, "write_bytes", locked)
-    with pytest.raises(PermissionError):
-        run.session.undo()
-    monkeypatch.undo()
-    assert names(run.session.undo()) == ["clean.py", "new.txt"] and run.session.undo_note == ""
-    assert (repo / "clean.py").read_bytes() == b"clean = 1\n" and (repo / "new.txt").read_bytes() == b"untracked\n"
+    assert names(run.session.undo()) == ["new.txt"] and (repo / "new.txt").read_bytes() == b"untracked\n"
+    assert "clean.py (in use)" in run.session.undo_note and kept("before", "clean.py") == b"clean = 1\n"
+    assert run.session.undo() == []  # and undo is not stuck on it
+
+
+def test_a_file_where_a_folder_was_does_not_stop_the_others(repo, run):
+    run("shutil.rmtree('src')\nPath('clean.py').unlink()")
+    (repo / "src").write_text("a file now")
+    assert names(run.session.undo()) == ["clean.py"] and (repo / "src").read_text() == "a file now"
+    assert kept("before", "a b é.py") == b"dirty = 'my own work'\r\n\xff"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no permission bits")
+def test_a_file_the_command_made_read_only(repo, run):
+    run("Path('clean.py').write_text('z')\nos.chmod('clean.py', 0o444)")
+    assert names(run.session.undo()) == ["clean.py"] and (repo / "clean.py").read_bytes() == b"clean = 1\n"
+
+
+@pytest.mark.parametrize("code", ["os.rename('new.txt', 'NEW.txt')", "subprocess.run(['git', 'mv', 'clean.py', 'Clean.py'])"])
+def test_a_change_of_case_never_removes_the_file(repo, run, code):
+    run(code)
+    run.session.undo()
+    there = {p.name.lower(): p.read_bytes() for p in repo.iterdir() if p.is_file()}
+    assert there["new.txt"] == b"untracked\n" and there["clean.py"] == b"clean = 1\n"
+
+
+def test_a_change_of_case_in_two_commands(repo, run):
+    run("os.rename('new.txt', 'other')")
+    run("os.rename('other', 'NEW.txt')")
+    run.session.undo()
+    assert [p.read_bytes() for p in repo.iterdir() if p.name.lower() == "new.txt"] == [b"untracked\n"]
+
+
+def test_the_users_work_between_a_command_and_an_edit(repo, run):
+    run("Path('clean.py').write_text('one')")
+    (repo / "clean.py").write_text("one and mine")
+    ws = run.session.workspace
+    ws.read_file("clean.py")
+    ws.edit_file("clean.py", "one", "two")
+    assert run.session.undo() == [] and (repo / "clean.py").read_text() == "two and mine"
+    assert "clean.py" in run.session.undo_note
 
 
 def test_old_rescue_folders_go_after_a_month(repo, run):
