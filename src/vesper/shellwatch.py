@@ -325,7 +325,14 @@ class Rescue:
         if self.folder is None:
             self.home.mkdir(parents=True, exist_ok=True, mode=0o700)
             self._tidy()
-            self.folder = Path(tempfile.mkdtemp(prefix=time.strftime("%Y-%m-%d %H.%M.%S "), dir=self.home))
+            stamp, n = time.strftime("%Y-%m-%d %H.%M.%S"), 1
+            while self.folder is None:
+                folder = self.home / (stamp if n == 1 else f"{stamp} {n}")
+                try:
+                    folder.mkdir(mode=0o700)
+                    self.folder = folder
+                except FileExistsError:  # another undo in the same second
+                    n += 1
         (self.folder / kind).mkdir(exist_ok=True)
         place, n = self.folder / kind / name, 2
         while os.path.lexists(place):

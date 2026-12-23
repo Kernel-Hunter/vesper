@@ -1292,7 +1292,7 @@ class Session:
         if replaced:
             said.append(f"What was there before is in {rescue}/replaced: {some(replaced)}.")
         if removed:
-            said.append(f"New files are in {rescue}/removed: {some(removed)}.")
+            said.append(f"Moved to {rescue}/removed: {some(removed)}.")
         return paths, " ".join(said)
 
     def undo(self) -> list[str]:
