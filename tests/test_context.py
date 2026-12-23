@@ -231,3 +231,101 @@ def test_compact_reports_the_whole_context(tmp_path):
     session.history = [HumanMessage('a' * 9000), AIMessage('b'), HumanMessage('c'), AIMessage('d'), HumanMessage('e'), AIMessage('f')]
     assert session.compact(keep_turns=1)
     assert session.tokens['context'] == session.context()['used'] > 1000  # prompt and tools too
+
+
+# ----- found in review -----
+def test_a_makers_documented_window_beats_a_borrowed_one(monkeypatch, tmp_path):
+    monkeypatch.setattr(providers, '_cache_dir', lambda: tmp_path)
+    # OpenRouter's figure for a Claude model is that of its long-context offer, which a plain key does not have.
+    (tmp_path / 'models-anthropic.json').write_text(json.dumps({'models': [
+        {'id': m, 'context': 1_000_000, 'price_source': 'openrouter'} for m in ('claude-sonnet-4-5', 'claude-sonnet-4-0')]}))
+    assert providers.context_window('anthropic', 'claude-sonnet-4-5') == (200_000, 'documented')
+    assert providers.context_window('anthropic', 'claude-sonnet-4-0') == (120_000, 'assumed')
+    (tmp_path / 'models-openrouter.json').write_text(json.dumps({'models': [{'id': 'openrouter/auto', 'context': 2_000_000}]}))
+    assert providers.context_window('openrouter', 'openrouter/auto') == (120_000, 'assumed')  # it may pick a small model
+
+
+def test_openrouter_size_is_what_its_server_takes():
+    def size(**kw):
+        return providers._from_openrouter({'id': 'a/b', 'pricing': {}, **kw})['context']
+    assert size(context_length=1_048_576, top_provider={'context_length': 262_144}) == 262_144
+    assert size(context_length=64_000, top_provider={'context_length': 128_000}) == 64_000
+    assert size(context_length=64_000, top_provider={'context_length': None}) == 64_000 == size(context_length=64_000)
+
+
+def test_a_refused_count_request_is_dropped_whatever_the_wording(monkeypatch):
+    monkeypatch.delenv('VESPER_FAKE_LLM', raising=False)
+    llm = providers.get_llm('lmstudio', 'any')
+    for text in ("extra fields not permitted: stream_options", "Unexpected field 'stream_options'", "stream_options is not permitted"):
+        assert providers.adapt(llm, ValueError(text))._should_stream_usage() is False, text
+
+
+def test_a_side_question_survives_a_refused_setting(tmp_path):
+    class Llm:
+        stream_usage = True
+
+        def model_copy(self, update):
+            new = Llm()
+            new.stream_usage = update['stream_usage']
+            return new
+
+        def stream(self, prompt):
+            if self.stream_usage:
+                raise ValueError("Unexpected field 'stream_options'")
+            yield AIMessage('42')
+    assert ''.join(Session(Llm(), Workspace(tmp_path)).aside('what?')) == '42'
+
+
+def test_a_shortened_copy_is_what_counts(tmp_path):
+    """The provider counted the copy cut to fit, so the panel shows that and not the whole saved chat."""
+    session = Session(None, Workspace(tmp_path), provider='openrouter', model='m', context_tokens=20_000)
+    for i in range(12):
+        session.history += [HumanMessage(f'{i}' * 9000), AIMessage('ok')]
+    session.history += [HumanMessage('last'), counted('answer', 15_000, 10)]
+    session._count()
+    report = session.context()
+    assert report['used'] <= 20_000 and report['history'] < sum(len(str(m.content)) for m in session.history) / 3.5 / 2
+
+
+def test_a_bad_count_does_not_erase_a_good_one(tmp_path):
+    session = answered(tmp_path, HumanMessage('question'), counted('answer', 9000))
+    session.history += [HumanMessage('next'), counted('fine', 3)]
+    session._count()
+    assert session.context()['used'] > 8900
+
+
+def test_damaged_saved_counts_are_ignored(tmp_path):
+    ws, good = Workspace(tmp_path), answered(tmp_path, HumanMessage('q'), counted('a', 9000))._basis
+    plain = context_report([], ws, 'openrouter', 'm')['used']
+    zero = dict.fromkeys(good['fixed'], 0)
+    for bad in (None, [], 'x', {}, {**good, 'fixed': zero}, {**good, 'fixed': None}, {**good, 'fixed': {**zero, 'system': True}},
+                {**good, 'chars': 0}, {k: v for k, v in good.items() if k != 'tokens'}, {**good, 'tokens': 'many'}, {**good, 'tokens': float('nan')}):
+        assert context_report([], ws, 'openrouter', 'm', basis=bad)['used'] in (plain, context_report([], ws, 'openrouter', 'm', fixed=good['fixed'])['used'])
+
+
+def test_a_home_folder_is_not_mapped(tmp_path, monkeypatch):
+    from vesper import repomap
+    monkeypatch.setattr(repomap, 'build', lambda ws: 'a map')
+    (tmp_path / 'project').mkdir()
+    repomap.cached.cache_clear()
+    monkeypatch.setattr('pathlib.Path.home', lambda: tmp_path)
+    assert repomap.cached(tmp_path) == '' and repomap.cached(tmp_path / 'project') == 'a map'
+    repomap.cached.cache_clear()
+
+
+def test_a_hanging_local_server_is_asked_once_in_a_while(monkeypatch, tmp_path):
+    monkeypatch.setattr(providers, '_cache_dir', lambda: tmp_path)
+    asked, now = [], [100.0]
+
+    def fetch(p, timeout):
+        asked.append(p.id)
+        now[0] += 2
+        raise TimeoutError
+    monkeypatch.setattr(providers, '_fetch_models', fetch)
+    monkeypatch.setattr(providers.time, 'monotonic', lambda: now[0])
+    for _ in range(3):
+        assert providers.context_window('colibri', 'slow-one') == (120_000, 'assumed')
+    assert len(asked) == 1
+    now[0] += 60
+    providers.context_window('colibri', 'slow-one')
+    assert len(asked) == 2

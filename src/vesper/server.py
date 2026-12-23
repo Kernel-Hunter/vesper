@@ -789,7 +789,7 @@ class Engine:
             session = entry["session"]
             if entry["lock"].locked() or entry["key"] == self._llm_identity():
                 return session.context()
-            return context_report(session._sent_view(), session.workspace, s["provider"], s["model"])
+            return context_report(session._sent_view(), session.workspace, s["provider"], s["model"], basis=session._basis)
         row = db.get_session(session_id) if db is not None and session_id else None
         place = Path(row["cwd"] if row else folder or s["workspace"] or Path.home()).expanduser()
         workspace = Workspace(place if place.is_dir() else Path.home(), mode=s["agent_mode"])

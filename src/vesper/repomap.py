@@ -87,4 +87,6 @@ def cached(root: Path, confined: bool = False) -> str:
     # ponytail: not refreshed while a session runs; the agent still sees new files with list_files.
     from vesper.workspace import Workspace
 
+    if root == Path.home().resolve():
+        return ""  # not a project, and reading all of it takes seconds and makes macOS ask for permissions
     return build(Workspace(root, confined=confined))

@@ -153,8 +153,6 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if p is not None and (p.local or p.id == "custom") and model and (served := _served_window(p.id, model)):
         return served, "reported"
     name = (model or (p.chat_model if p else "")).lower()
-    if p is not None and (listed := _listed_window(p, model or p.chat_model)):
-        return listed, "listed"
     if provider == "openai":
         if re.fullmatch(r"gpt-4\.1(?:-(?:mini|nano))?(?:-2025-04-14)?", name):
             return 1_047_576, "documented"
@@ -167,21 +165,31 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
             return 200_000, "documented"
     if provider == "groq" and name in {"llama-3.3-70b-versatile", "llama-3.1-8b-instant", "openai/gpt-oss-120b", "openai/gpt-oss-20b"}:
         return 131_072, "documented"
+    if p is not None and (listed := _listed_window(p, model or p.chat_model)):
+        return listed, "listed"
     return DEFAULT_CONTEXT_TOKENS, "assumed"
 
 
 def _listed_window(p: Provider, model: str) -> int | None:
     """The window in the provider's own model list, as last saved. Never touches the network, and never
-    another provider's list: the same model can be served with less room elsewhere."""
+    another provider's list: the same model can be served with less room elsewhere. A maker's list without
+    sizes borrows them from OpenRouter with the prices, which is right for all but Claude: there it is the
+    size of a long-context offer that a plain key does not have. A router's own size says nothing about the
+    model it picks."""
+    if model.startswith("openrouter/"):
+        return None
     saved = _read_json(_cache_dir() / f"models-{p.id}.json")
     for m in (saved.get("models") or []) if isinstance(saved, dict) else []:
         if isinstance(m, dict) and m.get("id") == model:
             context = m.get("context")
-            return context if isinstance(context, int) and context > 0 else None
+            borrowed = p.id == "anthropic" and m.get("price_source") == "openrouter"
+            return context if isinstance(context, int) and context > 0 and not borrowed else None
     return None
 
 
 _SERVED: dict[tuple[str, str], int] = {}
+_HUNG: dict[str, float] = {}  # local server -> when it last took too long to say what it runs
+HUNG_S = 30.0
 
 
 def _served_window(provider: str, model: str) -> int | None:
@@ -191,10 +199,13 @@ def _served_window(provider: str, model: str) -> int | None:
         store, key = _cache_dir() / "windows.json", f"{provider}/{model}"
         saved = _read_json(store)
         saved = saved if isinstance(saved, dict) else {}
-        try:
-            found = next((m["context"] for m in _fetch_models(PROVIDERS[provider], 2) if m["id"] == model), None)
-        except Exception:  # noqa: BLE001 - not running: use what it said last time, and ask again next time
-            found = None
+        began, found = time.monotonic(), None
+        if began - _HUNG.get(provider, -HUNG_S) >= HUNG_S:
+            try:
+                found = next((m["context"] for m in _fetch_models(PROVIDERS[provider], 2) if m["id"] == model), None)
+            except Exception:  # noqa: BLE001 - not running: use what it said last time, and ask again next time
+                if time.monotonic() - began > 1:  # it hangs: the panel must not wait for it on every click
+                    _HUNG[provider] = time.monotonic()
         if not found:
             return saved.get(key) if isinstance(saved.get(key), int) else None
         _SERVED[(provider, model)] = found
@@ -529,8 +540,8 @@ def adapt(llm, exc: BaseException):
     "temperature is not supported", the next try goes without one.
     """
     text = str(exc).lower()
-    if not any(word in text for word in REFUSED):
-        return None
+    if "stream_options" not in text and not any(word in text for word in REFUSED):
+        return None  # only Vesper's own wish for token counts sends stream_options, so any complaint drops it
     update = {}
     for word, fields in OPTIONAL_SETTINGS.items():
         if word in text:
@@ -592,7 +603,9 @@ def _from_openrouter(item: dict) -> dict | None:
         return None  # image, audio or embedding models
     params = item.get("supported_parameters")
     pricing = item.get("pricing") or {}
-    return {"id": item["id"], "name": item.get("name") or "", "context": item.get("context_length"),
+    # The headline size is the largest any server of the model has; most requests go to the top one.
+    sizes = [n for n in (item.get("context_length"), (item.get("top_provider") or {}).get("context_length")) if n]
+    return {"id": item["id"], "name": item.get("name") or "", "context": min(sizes, default=None),
             "tools": None if params is None else "tools" in params,
             **_price_fields(pricing.get("prompt"), pricing.get("completion")), "price_source": "provider"}
 

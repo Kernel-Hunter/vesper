@@ -362,13 +362,11 @@ def _basis_for(basis, provider: str, model: str) -> dict | None:
     """What was measured at the last answer, when it is sound and about this model."""
     if not isinstance(basis, dict) or (basis.get("provider"), basis.get("model")) != (provider, model):
         return None
-    fixed, tokens, estimate = basis.get("fixed"), basis.get("tokens"), basis.get("estimate")
-    if not isinstance(fixed, dict) or set(fixed) != set(FIXED_PARTS) or not all(isinstance(n, int) and n >= 0 for n in fixed.values()):
+    fixed, tokens, chars = basis.get("fixed"), basis.get("tokens"), basis.get("chars")
+    if not isinstance(fixed, dict) or set(fixed) != set(FIXED_PARTS) or not all(type(n) is int and n >= 0 for n in fixed.values()) or not any(fixed.values()):
         return None
-    if tokens is not None and not (isinstance(tokens, int) and isinstance(estimate, int) and estimate > 0
-                                   and LOWEST_COUNT <= tokens / estimate <= HIGHEST_COUNT):
-        return {**basis, "tokens": None}
-    return basis
+    sound = type(tokens) is int and type(chars) is int and chars > 0 and LOWEST_COUNT <= tokens * CHARS_PER_TOKEN / chars <= HIGHEST_COUNT
+    return {"fixed": fixed, "tokens": tokens if sound else None, "chars": chars if sound else 0}
 
 
 def context_report(messages: list[BaseMessage], workspace: Workspace, provider: str = "", model: str = "",
@@ -376,7 +374,8 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
                    basis: dict | None = None) -> dict:
     """How full the model's window is, and with what.
 
-    `basis` is what the provider counted at the last answer next to our own estimate of the same text
+    Measured is what the next call would send: a chat too long for the window is cut to fit first.
+    `basis` is what the provider counted at the last answer next to the length of the same text
     (`Session._count`). Nothing changed since: its count is the answer (`exact`). Otherwise the estimate
     is corrected by how far off it was then. Without a count it stays an estimate from the text.
     `free` is what the conversation can still take before older turns are summarized, `reserved` the
@@ -390,7 +389,7 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
         window = window if window is not None else known_window
     basis = _basis_for(basis, provider, model)
     chars = {**(fixed or (basis or {}).get("fixed") or fixed_sizes(workspace)), **dict.fromkeys(HISTORY_PARTS, 0)}
-    for message in messages:
+    for message in fit_history(messages, int(window * HISTORY_SHARE * CHARS_PER_TOKEN))[0]:
         if isinstance(message, HumanMessage) and text_of(message.content).startswith(SUMMARY_OPEN):
             key = "summary"
         elif isinstance(message, ToolMessage):
@@ -401,16 +400,17 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
     parts = {key: math.ceil(value / CHARS_PER_TOKEN) for key, value in chars.items()}
     estimate, budget = sum(parts.values()), int(window * HISTORY_SHARE)
     left = max(0, budget - sum(parts[k] for k in HISTORY_PARTS))
-    counted = basis["tokens"] if basis else None
-    if counted is not None:
-        ratio = counted / basis["estimate"]
-        used = counted if estimate == basis["estimate"] else round(estimate * ratio)
+    exact, whole = False, sum(chars.values())
+    if basis and basis["tokens"] is not None:
+        exact = whole == basis["chars"]
+        used = basis["tokens"] if exact else round(whole * basis["tokens"] / basis["chars"])
+        ratio = used / estimate
         parts = {k: int(n * used / estimate) for k, n in parts.items()}
         parts[max(parts, key=parts.get)] += used - sum(parts.values())  # what rounding down lost
         left = int(left * ratio)
     used = sum(parts.values())
     free = min(left, max(0, window - used))
-    return {"used": used, "window": window, "window_source": source, "exact": counted is not None and estimate == basis["estimate"],
+    return {"used": used, "window": window, "window_source": source, "exact": exact,
             "provider": provider, "model": model or (prov.PROVIDERS[provider].chat_model if provider in prov.PROVIDERS else ""),
             "history": sum(parts[k] for k in HISTORY_PARTS), "history_budget": budget,
             "free": free, "reserved": max(0, window - used - free), "breakdown": parts}
@@ -696,6 +696,7 @@ class Session:
         self._agent = None
         self._agent_key = None
         self._basis: dict | None = None             # what the provider counted at the last answer (`_count`)
+        self._sent: int | None = None               # characters of conversation in the latest model call
         self._pictures = False                      # this turn shows pictures, which later turns do not send again
         self._fixed: tuple | None = None            # (agent key, sizes) of what every call carries
         self._source_of: tuple | None = None        # (provider, model, window) and where that window came from
@@ -843,6 +844,7 @@ class Session:
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
+                session._sent = sum(map(_size, request.messages))
                 try:
                     response = handler(request)
                     break
@@ -1155,22 +1157,21 @@ class Session:
         return self._fixed[1]
 
     def _count(self) -> None:
-        """Remember what the provider counted for the latest answer, next to our estimate of the same text."""
-        view, fixed, tokens, end = self._sent_view(), self._sizes(), None, 0
-        for i in range(len(view) - 1, -1, -1):
-            if isinstance(view[i], HumanMessage):
-                break
-            used = view[i].usage_metadata if isinstance(view[i], AIMessage) else None
-            if used and used.get("input_tokens") and not self._pictures:
-                hidden = (used.get("output_token_details") or {}).get("reasoning") or 0  # not sent back
-                tokens, end = used["input_tokens"] + max(0, (used.get("output_tokens") or 0) - hidden), i + 1
-                break
-        if tokens is None:
+        """Remember what the provider counted for the latest answer, next to the length of the same text."""
+        view, fixed = self._sent_view(), self._sizes()
+        new = {"provider": self.provider, "model": self.model, "tokens": None, "chars": 0, "fixed": fixed}
+        at = next((i for i in range(len(view) - 1, -1, -1) if isinstance(view[i], (AIMessage, HumanMessage))), 0)
+        used = getattr(view[at], "usage_metadata", None) if view else None
+        if used and used.get("input_tokens") and not self._pictures:
+            hidden = (used.get("output_token_details") or {}).get("reasoning") or 0  # not sent back
+            sent = self._sent if self._sent is not None else sum(map(_size, view[:at]))
+            new["tokens"] = used["input_tokens"] + max(0, (used.get("output_tokens") or 0) - hidden)
+            new["chars"] = sum(fixed.values()) + sent + _size(view[at])
+        if (_basis_for(new, self.provider, self.model) or {}).get("tokens") is None:
             old = _basis_for(self._basis, self.provider, self.model)
             if old is not None and old["tokens"] is not None:
                 return  # an earlier count still says how far off the estimate is
-        plain = context_report(view[:end], self.workspace, self.provider, self.model, self.context_tokens, source="", fixed=fixed)
-        self._basis = {"provider": self.provider, "model": self.model, "tokens": tokens, "estimate": plain["used"], "fixed": fixed}
+        self._basis = new
 
     def context(self) -> dict:
         """How full the window is now (`context_report`)."""
@@ -1248,7 +1249,19 @@ class Session:
         prompt = [SystemMessage(ASIDE_PROMPT),
                   HumanMessage(f"<conversation>\n{_render(self.history)}\n</conversation>\n\nQuestion: {hide_keys(question)}")]
         whole, sent = None, ""
-        for piece in self._llm.stream(prompt):
+
+        def pieces(llm, tries: int = 3):
+            try:
+                yield from llm.stream(prompt)
+            except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
+                from vesper import providers as prov
+
+                fixed = prov.adapt(llm, exc) if tries and whole is None else None
+                if fixed is None:
+                    raise
+                yield from pieces(fixed, tries - 1)
+
+        for piece in pieces(self._llm):
             whole = piece if whole is None else whole + piece
             answer = split_thinking(text_of(whole.content))[1].lstrip()
             yield answer[len(sent):] if answer.startswith(sent) else ""
@@ -2081,7 +2094,7 @@ class Session:
                                            additional_kwargs=typed)]
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
-        self._pictures = bool(images)
+        self._pictures, self._sent = bool(images), None
 
         def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])

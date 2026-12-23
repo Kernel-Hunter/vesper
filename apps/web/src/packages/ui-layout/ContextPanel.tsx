@@ -26,12 +26,13 @@ function useFreshContext(): void {
   const folder = useStore(s => currentChat(s)?.cwd ?? s.server?.settings.workspace ?? '')
   const chatId = chat?.id ?? ''
   const sessionId = chat?.sessionId ?? ''
+  const length = chat?.messages.length ?? 0 // going back to an earlier message makes room
   useEffect(() => {
     if (!connected || busy) return
     let live = true
     api.context(chatId, sessionId, folder).then(r => { if (live) noteContext(chatId, r) }, () => { /* the engine is away: keep what is known */ })
     return () => { live = false }
-  }, [connected, busy, chatId, sessionId, folder, model])
+  }, [connected, busy, chatId, sessionId, folder, model, length])
 }
 
 export function ContextDetails({ report }: { report: ContextReport }) {

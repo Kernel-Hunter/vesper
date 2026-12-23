@@ -432,3 +432,13 @@ def test_a_git_action_or_an_undo_does_not_show_the_chat_as_answering(engine, mon
     list(engine.stream_answer("one", "w1", []))
     engine.git_action("w1", None, "auto_on")
     assert seen == [[False]]
+
+
+def test_context_keeps_the_count_when_only_the_thinking_level_changes(engine):
+    list(engine.stream_answer('hello', 'think-chat', []))
+    session = engine._sessions['think-chat']['session']
+    size = sum(session._basis['fixed'].values()) + sum(len(m.content) for m in session.history)
+    session._basis = {**session._basis, 'tokens': size // 2, 'chars': size}
+    counted = engine.context('think-chat')
+    engine._sessions['think-chat']['key'] = 'another'
+    assert counted['exact'] and engine.context('think-chat')['used'] == counted['used']
