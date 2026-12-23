@@ -21,11 +21,13 @@ describe('firstChoice', () => {
   it('chooses what clearly fits', () => {
     expect(firstChoice('app', [hit('src/App.tsx')])).toBe(0)
     expect(firstChoice('', [hit('src/')])).toBe(0)
+    expect(firstChoice('src\\app', [hit('src/app.ts')])).toBe(0) // as typed on Windows
   })
   it('chooses nothing when Enter should send: a person, a folder that is complete, no hit', () => {
     expect(firstChoice('bob', [hit('src/blob.ts')])).toBe(-1)
     expect(firstChoice('src/', [hit('src/app.ts')])).toBe(-1)
     expect(firstChoice('x', [])).toBe(-1)
+    expect(firstChoice('~', [hit('~/Desktop/')])).toBe(-1) // git's HEAD @~
   })
 })
 

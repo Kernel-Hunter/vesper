@@ -177,8 +177,8 @@ export function Composer() {
       const late = files.query !== query
       if (e.key === 'Enter' || late || files.hits.length) {
         e.preventDefault()
-        if (late && !query!.endsWith('/')) waiting.current = e.key
-        else choose(e.key, files.hits[e.key === 'Tab' && cmdIndex < 0 ? 0 : cmdIndex])
+        if (late && !(e.key === 'Enter' && /[\\/]$/.test(query!))) waiting.current = e.key
+        else choose(e.key, late ? undefined : files.hits[e.key === 'Tab' && cmdIndex < 0 ? 0 : cmdIndex])
         return
       }
     }
