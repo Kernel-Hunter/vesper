@@ -51,3 +51,36 @@ def test_a_key_at_the_cut_is_hidden(tmp_path, monkeypatch):
     assert "gsk_abc" not in tool["grep"].invoke({"pattern": "x"}) and "gsk_abc" not in tool["read_file"].invoke({"path": "log.txt"})
     half = wsmod.MAX_OUTPUT_CHARS // 2
     assert "gsk_abc" not in wsmod._middle("z" * (half - 20) + key + "z" * half * 2)
+
+
+def test_the_prompt_takes_in_nothing_from_outside(ws, tmp_path, monkeypatch):
+    from vesper import prompts
+    root, out = ws.root, tmp_path / "out"
+    (out / "a.py").write_text("def outside_name(token='abc123'):\n    pass\n")
+    (out / "SKILL.md").write_text("---\nname: x\ndescription: outside words\n---\noutside body")
+    (out / "AGENTS.md").write_text("outside rules")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / "AGENTS.md").write_text("parent folder words")
+    (root / "a.py").symlink_to(out / "a.py")
+    (root / "b.py").write_text("def inside_name():\n    pass\n")
+    (root / ".vesper/skills/x").mkdir(parents=True)
+    (root / ".vesper/skills/x/SKILL.md").symlink_to(out / "SKILL.md")
+    (root / "CLAUDE.md").symlink_to(out / "AGENTS.md")
+    (root / "AGENTS.md").write_text("inside rules\n@.git/config\n@../out/AGENTS.md")
+    text = prompts.agent_system_prompt(root, confined=True)
+    assert "inside_name" in text and "inside rules" in text
+    for word in ("outside_name", "abc123", "outside words", "outside rules", "parent folder words", "needle token"):
+        assert word not in text, word
+
+
+def test_a_confined_session_starts_no_servers_and_pulls_in_no_skill(ws, monkeypatch):
+    from langchain_core.messages import AIMessage
+    from test_limits import Model
+    from vesper import commands, mcp
+    from vesper.coder import Session
+    called = []
+    monkeypatch.setattr(mcp, "manager", lambda: called.append("mcp"))
+    monkeypatch.setattr(commands, "skill_note", lambda *a: called.append("skill"))
+    session = Session(Model(messages=iter([AIMessage("fine")])), ws, None)
+    events = list(session.ask("use the x skill"))
+    assert not called and any(kind == "token" and "fine" in str(data) for kind, data in events), events

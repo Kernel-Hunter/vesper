@@ -43,7 +43,7 @@ def _allowed(path: Path, top: Path) -> Path | None:
 
     try:
         path, top = path.resolve(), top.resolve()
-        fine = path.is_file() and top in path.parents and not Workspace._is_secret(path)
+        fine = path.is_file() and top in path.parents and ".git" not in path.relative_to(top).parts and not Workspace._is_secret(path)
     except (OSError, ValueError, RuntimeError):  # a link to itself, a name no file can have
         return None
     return path if fine and not permissions.guard("deny", "file", path) else None
@@ -74,7 +74,7 @@ def top_of(folder: Path) -> Path:
     return folder
 
 
-def collect(cwd: Path) -> list[tuple[str, str]]:
+def collect(cwd: Path, confined: bool = False) -> list[tuple[str, str]]:
     """[(which file, text)] for the system prompt, from the general to the particular."""
     from vesper import providers
 
@@ -83,7 +83,7 @@ def collect(cwd: Path) -> list[tuple[str, str]]:
     if own:
         found.append((f"the user's own {own[0]}, for every project", own[1]))
     cwd = Path(cwd).resolve()
-    top, seen = top_of(cwd), set()
+    top, seen = cwd if confined else top_of(cwd), set()
     for folder in reversed([p for p in (cwd, *cwd.parents) if p == top or top in p.parents]):
         here = read(folder, top, seen)
         if here:

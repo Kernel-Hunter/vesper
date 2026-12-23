@@ -82,9 +82,9 @@ def build(workspace, max_chars: int = MAX_CHARS) -> str:
 
 
 @functools.lru_cache(maxsize=8)
-def cached(root: Path) -> str:
+def cached(root: Path, confined: bool = False) -> str:
     """One map per folder per process; a new session in another folder builds its own."""
     # ponytail: not refreshed while a session runs; the agent still sees new files with list_files.
     from vesper.workspace import Workspace
 
-    return build(Workspace(root))
+    return build(Workspace(root, confined=confined))

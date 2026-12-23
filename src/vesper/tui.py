@@ -2152,7 +2152,7 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
-        message, images = attach_mentions(ws, expand(root, question) or question, err_console) if question else ("", [])
+        message, images = attach_mentions(ws, (None if read_only else expand(root, question)) or question, err_console) if question else ("", [])
         if piped:  # `git diff | vesper "write a commit message"`. An @name in it is no file to attach: others may have written it
             def with_input(text: str) -> str:
                 return f"{text}\n\n<stdin>\n{piped}\n</stdin>" if text else piped

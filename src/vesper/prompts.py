@@ -170,12 +170,13 @@ def _in_git_repo(cwd: Path) -> bool:
     return any((d / ".git").exists() for d in (cwd, *cwd.parents))
 
 
-def agent_system_prompt(cwd: Path, plan: bool = False) -> str:
-    """The coding agent's system prompt for a session whose working directory is `cwd`."""
+def agent_system_prompt(cwd: Path, plan: bool = False, confined: bool = False) -> str:
+    """The coding agent's system prompt for a session whose working directory is `cwd`. `confined`
+    (`--read-only`) takes in nothing from outside `cwd` that its files point to, and no skills."""
     from vesper.instructions import collect
 
     instructions = ""
-    for name, text in collect(cwd):
+    for name, text in collect(cwd, confined):
         whose = "The user asks" if name.startswith("the user's own") else "The project asks"
         title = "The user's instructions" if name.startswith("the user's own") else "Project instructions"
         instructions += (
@@ -184,7 +185,8 @@ def agent_system_prompt(cwd: Path, plan: bool = False) -> str:
         )
     from vesper.commands import skills_prompt
 
-    instructions += skills_prompt(cwd)
+    if not confined:  # they need commands, and a link in the project can lead out of it
+        instructions += skills_prompt(cwd)
     from vesper.memory import prompt_section
 
     instructions += prompt_section(cwd)
@@ -193,7 +195,7 @@ def agent_system_prompt(cwd: Path, plan: bool = False) -> str:
     if load_config().get("repo_map", True) is not False:
         from vesper import repomap
 
-        mapped = repomap.cached(Path(cwd).resolve())
+        mapped = repomap.cached(Path(cwd).resolve(), confined)
         if mapped:
             instructions += ("\n\n# Repository map\nThe project's most used files and their definitions "
                              "(path, then line: definition). Read a file before you change it.\n" + mapped)

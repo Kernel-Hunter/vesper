@@ -213,16 +213,14 @@ def new_lines(diff: str) -> dict[str, set[int]]:
 
 
 def quiet(text: str) -> str:
-    """The model's words as harmless Markdown: a hidden space after the sign turns off mentions (they
-    notify people), images (they are fetched without a click), HTML, and links to other sites. Also in
-    code, because whether something is code is for GitHub's parser to say."""
-    text = re.sub(r"@(?=\w)", "@\u200b", text)
-    text = re.sub(r"!(?=\[)", "!\u200b", text)
-    text = re.sub(r"<(?=[A-Za-z/!?])", "<\u200b", text)
+    """The model's words as harmless Markdown. A hidden space turns off mentions (they notify people),
+    images (they are fetched without a click), HTML, every Markdown link, and addresses of other sites.
+    Also in code, because whether something is code is for GitHub's parser to say."""
+    text = re.sub(r"@(?=\w)|!(?=\[)|<(?=[A-Za-z/!?])|&(?=#|\w+;)|\](?=[(:\[])", lambda m: m[0] + "\u200b", text)
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     own = re.escape(f"{server}/{os.environ.get('GITHUB_REPOSITORY', '')}") + r"(?=[/#?)\s]|$)"
-    text = re.sub(rf"(?!{own})\b([a-z][a-z0-9+.-]*):(?=//)", "\\1:\u200b", text, flags=re.I)
-    return re.sub(r"(\]\(\s*|\]:\s*)(?=[/\\]{2})|\bwww(?=\.)", lambda m: m[0] + "\u200b", text, flags=re.I)
+    text = re.sub(rf"(?<![A-Za-z0-9])(?!{own})([a-z][a-z0-9+.-]*\\?:)(?=\\?/\\?/)", "\\1\u200b", text, flags=re.I)
+    return re.sub(r"(?<![A-Za-z0-9])www(?=\\?\.)", lambda m: m[0] + "\u200b", text, flags=re.I)
 
 
 def sorry(repo: str, job: dict) -> None:

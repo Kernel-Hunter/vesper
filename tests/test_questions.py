@@ -29,7 +29,7 @@ def test_the_answer_goes_back_to_the_agent(tmp_path):
 def test_a_question_works_in_plan_mode_and_waiting_is_not_the_tools_time(tmp_path):
     ws, _ = asking(tmp_path, "", mode="plan")
     ws.ask = lambda action: time.sleep(0.05) or "yes"
-    assert "yes" in ws.ask_user("Go on?") and ws.waited >= 0.05
+    assert "yes" in ws.ask_user("Go on?") and ws.waited > 0.02  # the clock of Windows is coarse
 
 
 def test_with_nobody_there_or_no_answer_the_agent_decides(tmp_path):

@@ -237,7 +237,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
 
 def build_coder(llm, workspace: Workspace, middleware=(), extra_tools=()):
     plan = workspace.mode == "plan"
-    return create_agent(llm, tools=[*workspace.tools(), *extra_tools], system_prompt=agent_system_prompt(workspace.root, plan),
+    return create_agent(llm, tools=[*workspace.tools(), *extra_tools], system_prompt=agent_system_prompt(workspace.root, plan, workspace.confined),
                         middleware=list(middleware))
 
 
@@ -260,7 +260,7 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
     if window is not None and window != known_window:
         source = "assumed"
     window = window if window is not None else known_window
-    chars = {"instructions": len(agent_system_prompt(workspace.root, workspace.mode == "plan")),
+    chars = {"instructions": len(agent_system_prompt(workspace.root, workspace.mode == "plan", workspace.confined)),
              "tools": len(json.dumps([convert_to_openai_tool(t) for t in workspace.tools()], ensure_ascii=False)),
              "conversation": 0, "tool_results": 0, "summary": 0}
     for message in messages:
@@ -614,6 +614,8 @@ class Session:
         Waits a little for servers that are still starting, so the first answer can use them;
         a slow one joins on a later turn.
         """
+        if self.workspace.confined:
+            return []
         from vesper import mcp
 
         try:
@@ -1577,7 +1579,7 @@ class Session:
         try:
             from vesper.commands import skill_note
 
-            matched = skill_note(self.workspace.root, shown or text, self._injected)
+            matched = None if self.workspace.confined else skill_note(self.workspace.root, shown or text, self._injected)
         except Exception:  # noqa: BLE001 - a skill folder problem must never stop the turn
             matched = None
         if matched is not None:

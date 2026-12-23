@@ -188,9 +188,10 @@ def test_what_the_model_writes_can_reach_nobody(monkeypatch):
     monkeypatch.delenv("GITHUB_SERVER_URL", raising=False)
     for text in ("![x](https://evil.example/?d=1)", "`` ![x][y] ``", "<img src=x>", "</details>", "<!-- x -->", "[a](https://evil.example)", "HTTPS://evil.example",
                  "[a](//evil.example)", "[a]: //evil.example", "[a](\\\\evil.example)", "www.evil.example", "ftp://evil.example", "@ada", "https://github.com/me/apple",
-                 "https://github.com.evil.example/me/app"):
+                 "https://github.com.evil.example/me/app", "[a](https&colon;//evil.example)", "[a](https\\://evil.example)", "[a](https:\\/\\/evil.example)",
+                 "[a](&#47;&#47;evil.example)", "_https://evil.example", "_www.evil.example", "[a][b]", "[b]: evil", "xhttps://evil.example"):
         assert act.quiet(text) != text and act.quiet(text).replace("\u200b", "") == text, text
-    for text in ("see https://github.com/me/app/blob/main/a.py#L3", "a < b and b > c", "x != [1]", "std::vector", "[docs](docs/a.md)", "// a comment"):
+    for text in ("see https://github.com/me/app/blob/main/a.py#L3", "a < b and b > c", "x != [1]", "std::vector", "list[0]", "a && b", "// a comment"):
         assert act.quiet(text) == text, text
     text, _ = act.review({"summary": "s", "comments": [{"path": "a`@vesper review` ![x](https://e.x)", "line": 1, "severity": "bug", "text": "t"}]}, DIFF, "p/m")
     assert "@vesper" not in text and "![" not in text and text.count("`") == 2
