@@ -384,12 +384,13 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
     from vesper import providers as prov
 
     if window is None or source is None:
-        known_window, known_source = prov.context_window(provider, model)
+        known_window, known_source = prov.context_window(provider, model, quick=True)
         source = source or (known_source if window in (None, known_window) else "assumed")
         window = window if window is not None else known_window
     basis = _basis_for(basis, provider, model)
     chars = {**(fixed or (basis or {}).get("fixed") or fixed_sizes(workspace)), **dict.fromkeys(HISTORY_PARTS, 0)}
-    for message in fit_history(messages, int(window * HISTORY_SHARE * CHARS_PER_TOKEN))[0]:
+    messages, cut = fit_history(messages, int(window * HISTORY_SHARE * CHARS_PER_TOKEN))
+    for message in messages:
         if isinstance(message, HumanMessage) and text_of(message.content).startswith(SUMMARY_OPEN):
             key = "summary"
         elif isinstance(message, ToolMessage):
@@ -399,7 +400,7 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
         chars[key] += _size(message)
     parts = {key: math.ceil(value / CHARS_PER_TOKEN) for key, value in chars.items()}
     estimate, budget = sum(parts.values()), int(window * HISTORY_SHARE)
-    left = max(0, budget - sum(parts[k] for k in HISTORY_PARTS))
+    left = 0 if cut else max(0, budget - sum(parts[k] for k in HISTORY_PARTS))  # cut: the next message starts with a summary
     exact, whole = False, sum(chars.values())
     if basis and basis["tokens"] is not None:
         exact = whole == basis["chars"]
@@ -414,6 +415,22 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
             "provider": provider, "model": model or (prov.PROVIDERS[provider].chat_model if provider in prov.PROVIDERS else ""),
             "history": sum(parts[k] for k in HISTORY_PARTS), "history_budget": budget,
             "free": free, "reserved": max(0, window - used - free), "breakdown": parts}
+
+
+def _pieces(llm, prompt: list[BaseMessage], tries: int = 3) -> Iterator[BaseMessage]:
+    """A streamed answer outside a turn. A model that refuses one of Vesper's optional settings is asked again without it."""
+    began = False
+    try:
+        for piece in llm.stream(prompt):
+            began = True
+            yield piece
+    except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
+        from vesper import providers as prov
+
+        fixed = prov.adapt(llm, exc) if tries and not began else None
+        if fixed is None:
+            raise
+        yield from _pieces(fixed, prompt, tries - 1)
 
 
 def _shorter(m: ToolMessage, body: str) -> ToolMessage:
@@ -844,7 +861,6 @@ class Session:
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
-                session._sent = sum(map(_size, request.messages))
                 try:
                     response = handler(request)
                     break
@@ -879,6 +895,7 @@ class Session:
                             continue
                         raise Halted from exc
                     raise
+            session._sent = sum(map(_size, request.messages))  # once answered, so it belongs to the count that came with it
             example_retry = False
             for _attempt in range(2):
                 msg = response if isinstance(response, AIMessage) else next(
@@ -1179,7 +1196,7 @@ class Session:
 
         about = (self.provider, self.model, self.context_tokens)
         if self._source_of is None or self._source_of[0] != about:  # asked once: the saved list can change under a chat
-            window, source = prov.context_window(self.provider, self.model)
+            window, source = prov.context_window(self.provider, self.model, quick=True)
             self._source_of = (about, source if window == self.context_tokens else "assumed")
         fixed = None if self._agent is None and _basis_for(self._basis, self.provider, self.model) else self._sizes()
         report = context_report(self._sent_view(), self.workspace, self.provider, self.model, self.context_tokens,
@@ -1220,7 +1237,7 @@ class Session:
         for llm in [m for m in (self.small_llm, self._llm) if m is not None]:
             try:
                 reply = None  # streamed: some providers refuse a long non-streaming request
-                for piece in llm.stream(prompt):
+                for piece in _pieces(llm, prompt):
                     reply = piece if reply is None else reply + piece
                 if reply is not None and split_thinking(text_of(reply.content))[1].strip():
                     break
@@ -1249,19 +1266,7 @@ class Session:
         prompt = [SystemMessage(ASIDE_PROMPT),
                   HumanMessage(f"<conversation>\n{_render(self.history)}\n</conversation>\n\nQuestion: {hide_keys(question)}")]
         whole, sent = None, ""
-
-        def pieces(llm, tries: int = 3):
-            try:
-                yield from llm.stream(prompt)
-            except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
-                from vesper import providers as prov
-
-                fixed = prov.adapt(llm, exc) if tries and whole is None else None
-                if fixed is None:
-                    raise
-                yield from pieces(fixed, tries - 1)
-
-        for piece in pieces(self._llm):
+        for piece in _pieces(self._llm, prompt):
             whole = piece if whole is None else whole + piece
             answer = split_thinking(text_of(whole.content))[1].lstrip()
             yield answer[len(sent):] if answer.startswith(sent) else ""

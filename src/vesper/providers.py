@@ -140,8 +140,9 @@ def ollama_context_tokens() -> int:
         return OLLAMA_CONTEXT_TOKENS
 
 
-def context_window(provider: str | None, model: str | None = None) -> tuple[int, str]:
+def context_window(provider: str | None, model: str | None = None, quick: bool = False) -> tuple[int, str]:
     """Window and provenance. Unknown aliases remain an assumption, not a model claim.
+    `quick` is for showing it: a local server that just took too long is not waited for again.
 
     Provider documentation: platform.openai.com/docs/models, docs.anthropic.com/en/docs/about-claude/models/overview,
     console.groq.com/docs/models. Only match documented IDs on the provider that serves them;
@@ -150,7 +151,7 @@ def context_window(provider: str | None, model: str | None = None) -> tuple[int,
     if provider == "ollama":
         return ollama_context_tokens(), "requested"
     p = PROVIDERS.get(provider or "")
-    if p is not None and (p.local or p.id == "custom") and model and (served := _served_window(p.id, model)):
+    if p is not None and (p.local or p.id == "custom") and model and (served := _served_window(p.id, model, quick)):
         return served, "reported"
     name = (model or (p.chat_model if p else "")).lower()
     if provider == "openai":
@@ -192,7 +193,7 @@ _HUNG: dict[str, float] = {}  # local server -> when it last took too long to sa
 HUNG_S = 30.0
 
 
-def _served_window(provider: str, model: str) -> int | None:
+def _served_window(provider: str, model: str, quick: bool = False) -> int | None:
     """The window a local server says it runs `model` with (Colibri, LM Studio and llama.cpp report it in
     /models). It is remembered, so a chat opened while the server is off still shows the right size."""
     if (provider, model) not in _SERVED:
@@ -200,7 +201,7 @@ def _served_window(provider: str, model: str) -> int | None:
         saved = _read_json(store)
         saved = saved if isinstance(saved, dict) else {}
         began, found = time.monotonic(), None
-        if began - _HUNG.get(provider, -HUNG_S) >= HUNG_S:
+        if not quick or began - _HUNG.get(provider, -HUNG_S) >= HUNG_S:
             try:
                 found = next((m["context"] for m in _fetch_models(PROVIDERS[provider], 2) if m["id"] == model), None)
             except Exception:  # noqa: BLE001 - not running: use what it said last time, and ask again next time

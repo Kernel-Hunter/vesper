@@ -15,7 +15,7 @@ const ROW_HELP: Partial<Record<ContextRow['key'], string>> = {
 }
 
 /** How full the context of the open chat is; for a chat that has not started, what its first message will carry. */
-export const useContextReport = (): ContextReport | null => useStore(s => (s.currentId ? currentChat(s)?.contextReport : s.freshContext) ?? null)
+export const useContextReport = (): ContextReport | null => useStore(s => currentChat(s)?.contextReport ?? s.freshContext) // the first answer has not begun to report: keep showing
 
 /** Asks the engine again when the chat, its folder or the model changes. While an answer runs its events do that. */
 function useFreshContext(): void {

@@ -324,8 +324,64 @@ def test_a_hanging_local_server_is_asked_once_in_a_while(monkeypatch, tmp_path):
     monkeypatch.setattr(providers, '_fetch_models', fetch)
     monkeypatch.setattr(providers.time, 'monotonic', lambda: now[0])
     for _ in range(3):
-        assert providers.context_window('colibri', 'slow-one') == (120_000, 'assumed')
+        assert providers.context_window('colibri', 'slow-one', quick=True) == (120_000, 'assumed')
     assert len(asked) == 1
     now[0] += 60
-    providers.context_window('colibri', 'slow-one')
+    providers.context_window('colibri', 'slow-one', quick=True)
     assert len(asked) == 2
+
+
+def test_a_new_chat_still_asks_a_server_that_was_slow(monkeypatch, tmp_path):
+    monkeypatch.setattr(providers, '_cache_dir', lambda: tmp_path)
+    monkeypatch.setattr(providers, '_HUNG', {'colibri': providers.time.monotonic()})
+    monkeypatch.setattr(providers, '_fetch_models', lambda p, timeout: [{'id': 'late-one', 'context': 32_768}])
+    assert providers.context_window('colibri', 'late-one', quick=True) == (120_000, 'assumed')
+    assert providers.context_tokens('colibri', 'late-one') == 32_768
+
+
+def test_stop_during_a_later_call_keeps_the_count_of_the_first(tmp_path):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+    from langchain_core.outputs import ChatGeneration, ChatResult
+    (tmp_path / 'a.txt').write_text('some words\n' * 700)
+    session = Session(None, Workspace(tmp_path, mode='yolo'), provider='openrouter', model='m')
+    calls = []
+
+    class Model(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, *a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                session.workspace.stopped = True
+                raise ConnectionError('cut')
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(
+                '', tool_calls=[{'name': 'read_file', 'args': {'path': 'a.txt'}, 'id': 'x'}],
+                usage_metadata={'input_tokens': 3000, 'output_tokens': 20, 'total_tokens': 3020}))])
+
+    session._llm = Model(messages=iter([]), disable_streaming=True)
+    list(session.ask('read a.txt'))
+    assert len(calls) == 2 and session.context()['used'] > 3020 + 1500  # the file came after the count
+
+
+def test_nothing_is_free_when_the_chat_is_over_its_budget(tmp_path):
+    history = [m for i in range(12) for m in (HumanMessage(f'{i}' * 9000), AIMessage('ok'))]
+    assert context_report(history, Workspace(tmp_path), window=20_000)['free'] == 0
+
+
+def test_a_summary_survives_a_refused_setting(tmp_path):
+    class Llm:
+        stream_usage = True
+
+        def model_copy(self, update):
+            new = Llm()
+            new.stream_usage = update['stream_usage']
+            return new
+
+        def stream(self, prompt):
+            if self.stream_usage:
+                raise ValueError("Unexpected field 'stream_options'")
+            yield AIMessage('short summary')
+    session = Session(Llm(), Workspace(tmp_path))
+    session.history = [HumanMessage('a' * 9000), AIMessage('b'), HumanMessage('c'), AIMessage('d')]
+    assert session.compact(keep_turns=1) and 'short summary' in session.history[0].content
