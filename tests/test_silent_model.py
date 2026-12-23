@@ -137,7 +137,7 @@ def test_a_provider_that_refuses_to_count_is_asked_without(monkeypatch):
     assert llm.stream_usage is True and prov.adapt(llm, said).stream_usage is None
 
 
-def test_stop_cuts_the_answer_the_model_is_writing(tmp_path, monkeypatch):
+def test_stop_cuts_the_answer_the_model_is_writing(tmp_path, monkeypatch, caplog):
     """The provider sees the connection close; nothing goes on writing, and being paid for, unseen."""
     sent, gone = [], threading.Event()
 
@@ -179,8 +179,9 @@ def test_stop_cuts_the_answer_the_model_is_writing(tmp_path, monkeypatch):
         helper = threading.Timer(0.3, s.workspace.cancel)
         helper.start()
         began = time.monotonic()
-        subagents.run(s, "count", 1)
+        assert subagents.run(s, "count", 1) == "Error: the user stopped this request."
         assert time.monotonic() - began < 5
+        assert not caplog.records  # and no line of the library's about it in the terminal
     finally:
         server.shutdown()
         server.server_close()

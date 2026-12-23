@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ast
 import json
+import logging
 import math
 import re
 import sys
@@ -126,6 +127,10 @@ class CutOnStop(BaseCallbackHandler):
     def on_llm_new_token(self, token, **kwargs) -> None:
         if self.workspace.stopped:
             raise Halted
+
+
+# LangChain warns about every callback that raises. Here that is the point, and the line would land in the terminal.
+logging.getLogger("langchain_core.callbacks.manager").addFilter(lambda record: "CutOnStop" not in record.getMessage())
 
 
 class ThinkSplitter:

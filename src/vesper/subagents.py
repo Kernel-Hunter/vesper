@@ -143,6 +143,8 @@ def run(session: Session, task: str, number: int) -> str:
             out_of_steps = True
         except Exception as exc:  # noqa: BLE001 - the agent gets the reason and can carry on alone
             session._add_helper_usage(messages)
+            if parent.stopped:
+                return "Error: the user stopped this request."
             return f"Error: the helper failed: {str(exc)[:300]}"
         finally:
             child.stopped = True
