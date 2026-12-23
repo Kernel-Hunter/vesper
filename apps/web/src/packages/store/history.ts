@@ -26,11 +26,21 @@ export function parseTasks(text: unknown): Task[] {
   }).slice(0, 20)
 }
 
+/** The answers to these messages have no file changes left: undo or a restore put them back. */
+export function markUndone(messages: Msg[], undone: string[]): Msg[] {
+  let asked = ''
+  return messages.map(m => {
+    if (m.role === 'user') asked = m.turnId ?? ''
+    return m.role === 'bot' && asked && undone.includes(asked) && !m.undone ? { ...m, undone: true } : m
+  })
+}
+
 /** Turns from the session database, as the messages this app draws. */
 export function turnsToMessages(turns: Turn[]): Msg[] {
   return turns.map((turn): Msg => {
     if (turn.role === 'user') return { ...blankMsg('user'), text: turn.text, attachments: turn.attachments, turnId: turn.turn }
     const msg = blankMsg('bot')
+    if (turn.undone) msg.undone = true
     for (const part of turn.parts) {
       const n = msg.tools.length + msg.thoughts.length
       if (part.type === 'text') msg.text += (msg.text ? '\n\n' : '') + part.text.replace(/(^|\n)\[(stopped|cut off by an error)\]$/, (_, start: string, why: string) => `${start}_${why === 'stopped' ? 'Stopped' : 'Cut off by an error'}._`)

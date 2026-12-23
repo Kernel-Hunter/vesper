@@ -302,6 +302,11 @@ class Store:
             ).fetchall()
         return [(r["turn"], r["path"], None if r["before"] is None else bytes(r["before"])) for r in rows]
 
+    def replace_checkpoint(self, session_id: str, turn: int, path: str, before: bytes) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE checkpoints SET before = ? WHERE session_id = ? AND turn = ? AND path = ?",
+                             (before, session_id, int(turn), str(path)))
+
     def checkpoints_since(self, session_id: str, turn: int) -> list[tuple[int, str, bytes | None]]:
         """(turn, path, old bytes) of every turn from `turn` on, oldest first."""
         with self._lock:
@@ -364,6 +369,19 @@ class Store:
             if row["kind"] == "usage":
                 continue
         return False
+
+    def undone_turns(self, session_id: str) -> set[int]:
+        """The user's messages (their turn numbers) whose file changes were all put back (`Session._log_undo`)."""
+        with self._lock:
+            rows = self._db.execute("SELECT detail FROM events WHERE session_id = ? AND kind = 'undo'", (session_id,)).fetchall()
+        found: set[int] = set()
+        for row in rows:
+            try:
+                turns = json.loads(row["detail"]).get("turns")
+            except (ValueError, AttributeError):
+                continue
+            found.update(t for t in turns or () if isinstance(t, int))
+        return found
 
     def events(self, session_id: str, limit: int = 200) -> list[dict]:
         """The last `limit` events of a session, oldest first."""

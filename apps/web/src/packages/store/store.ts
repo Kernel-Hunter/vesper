@@ -4,8 +4,7 @@ import {
   type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
 } from '../connection/api'
 import { APPEARANCE_KEY, applyAppearance, loadAppearance, saveAppearance, type Appearance } from '../ui-theme/appearance'
-import { changedFiles } from '../ui-conversation/diffStats'
-import { blankMsg, MAX_TOOL_OUTPUT, turnsToMessages, uid } from './history'
+import { blankMsg, markUndone, MAX_TOOL_OUTPUT, turnsToMessages, uid } from './history'
 
 /** One tool call the agent made, drawn inline at text offset `at`. */
 export interface ToolStep {
@@ -941,16 +940,20 @@ export async function runPlan(): Promise<void> {
   }
 }
 
+/** Marks the answers whose changes were all put back, so they offer no undo any more. */
+export function noteUndone(chatId: string, undone: string[] = []): void {
+  if (undone.length) set(st => ({ chats: st.chats.map(c => (c.id === chatId ? { ...c, messages: markUndone(c.messages, undone) } : c)) }))
+}
+
 /** Puts back the files the agent's latest edits changed in the open chat. */
 export async function undoChanges(): Promise<void> {
   const chat = currentChat(state)
   if (!chat || state.streamingIds.includes(chat.id)) return
   try {
-    const { paths, note } = await api.undo(chat.id, chat.sessionId)
+    const { paths, note, undone } = await api.undo(chat.id, chat.sessionId)
     if (!paths.length) { toast(note || 'Nothing to undo in this chat.'); return }
     window.dispatchEvent(new Event('vesper:git-changed')) // the panel shows the files as they are now
-    const target = [...chat.messages].reverse().find(m => m.role === 'bot' && !m.undone && m.tools.some(changedFiles))
-    if (target) patchMessage(chat.id, target.id, () => ({ undone: true }))
+    noteUndone(chat.id, undone)
     toast(`${paths.length} file${paths.length === 1 ? '' : 's'} put back: ${paths.map(folderName).slice(0, 4).join(', ')}${paths.length > 4 ? ', …' : ''}${note ? `. ${note}` : ''}`)
   } catch (e) {
     toast(errorText(e), 'error')

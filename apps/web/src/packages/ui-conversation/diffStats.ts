@@ -1,5 +1,17 @@
 import type { ToolStep } from '../store/store'
 
+/** The lines of a diff without its file headers. A removed `-- comment` also starts with `---`, so a header is the pair before `@@`. */
+function bodyLines(diff: string): string[] {
+  const lines = diff.split('\n')
+  const header = (i: number): boolean => !!lines[i]?.startsWith('--- ') && !!lines[i + 1]?.startsWith('+++ ') && !!lines[i + 2]?.startsWith('@@ ')
+  return lines.filter((_, i) => !header(i) && !header(i - 1))
+}
+
+/** The blocks of a file's diff, each as its own text; '' for one that was cut. */
+export function diffBlocks(diff: string): string[] {
+  return bodyLines(diff).join('\n').split(/\n(?=@@ )/).filter(b => b.startsWith('@@ ')).map(b => (/\n\.\.\. \(diff cut[^\n]*$/.test(b) ? '' : b))
+}
+
 /** Lines added and removed by an edit, from whatever diff we have. */
 export function diffStats(step: ToolStep): { add: number; del: number } | null {
   if (step.name !== 'edit_file' && step.name !== 'write_file') return null
@@ -8,8 +20,7 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
   if (!diff) return null
   let add = 0
   let del = 0
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++') || line.startsWith('---')) continue
+  for (const line of bodyLines(diff)) {
     if (line.startsWith('+')) add++
     else if (line.startsWith('-')) del++
   }
@@ -37,8 +48,7 @@ export function diffRows(diff: string): DiffRow[] {
   const rows: DiffRow[] = []
   let old = 0
   let now = 0
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('---') || line.startsWith('+++')) continue
+  for (const line of bodyLines(diff)) {
     const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line)
     if (hunk) {
       old = Number(hunk[1])

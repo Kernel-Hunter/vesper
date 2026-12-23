@@ -236,6 +236,7 @@ function BotMessage({ msg, chatId, last }: { msg: Msg; chatId: string; last: boo
             {last && edited && !busy && (
               <button type="button" className="icon-btn sm" onClick={() => void undoChanges()} title="Undo the file changes of this answer" aria-label="Undo file changes"><Icon name="undo" size={15} /></button>
             )}
+            {msg.undone && !msg.usage && <span className="usage">Changes undone</span>}
             {msg.usage && <span className="usage">
               {seconds(msg.usage.seconds)}
               {msg.usage.tools ? ` · ${msg.usage.tools} tool call${msg.usage.tools === 1 ? '' : 's'}` : ''}

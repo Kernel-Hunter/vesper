@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseTasks, turnsToMessages } from './history'
+import { markUndone, parseTasks, turnsToMessages } from './history'
 
 describe('turnsToMessages', () => {
   it('rebuilds a saved conversation in order: thinking, tool calls, text', () => {
@@ -41,5 +41,17 @@ describe('parseTasks', () => {
       { text: 'plain line', status: 'pending' },
     ])
     expect(parseTasks(undefined)).toEqual([])
+  })
+})
+
+describe('markUndone', () => {
+  it('marks only the answers to those messages', () => {
+    const msgs = turnsToMessages([
+      { role: 'user', text: 'a', turn: 'vesper-turn-1' }, { role: 'assistant', parts: [] },
+      { role: 'user', text: 'b', turn: 'vesper-turn-2' }, { role: 'assistant', parts: [], undone: true },
+      { role: 'user', text: 'c' }, { role: 'assistant', parts: [] },
+    ])
+    expect(msgs.map(m => !!m.undone)).toEqual([false, false, false, true, false, false])
+    expect(markUndone(msgs, ['vesper-turn-1']).map(m => !!m.undone)).toEqual([false, true, false, true, false, false])
   })
 })
