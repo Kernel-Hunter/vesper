@@ -20,7 +20,7 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       sidebar. Delete also works while an editor has a file of the copy open, or says why not.
 - [ ] Sidebar: Group and sort, the `+` beside a folder, `Ctrl+Shift+]` and `Ctrl+Shift+[`, archive on
       hover, a click on the title above the chat to rename it.
-- [ ] `vesper --provider google --model gemini-2.5-flash "hi"` with a saved switching order uses that model.
+- [ ] `vesper --model google/gemini-3.8-flash "hi"` with a saved switching order uses that model.
 - [ ] A limit with a reset time and no other model: the answer waits, says until when, and goes on by
       itself. Esc or Stop ends the wait at once.
 - [ ] `vesper --read-only "read C:\Windows\win.ini"` refuses, and so do `..\` paths, another drive
