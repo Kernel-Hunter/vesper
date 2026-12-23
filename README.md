@@ -10,7 +10,7 @@
 
 Vesper reads, searches and edits files, runs commands when you allow it, and moves between
 folders and projects when you ask. It can plan before it acts, keeps a task list for longer
-jobs, and can undo its own edits. Every conversation is saved, so you can resume it later
+jobs, and can undo what it changed. Every conversation is saved, so you can resume it later
 and see exactly what the agent did. Use it with 17 model providers, or local models through Ollama.
 
 [![tests](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml/badge.svg)](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml)
@@ -191,8 +191,22 @@ On a job with several steps Vesper keeps a task list and updates it as it goes:
 
 Before Vesper changes a file it keeps a copy of the old content. `/undo` puts back every
 file the last round of edits touched, including files it created, and tells the model on
-your next message. Undo covers files, so a command the agent ran (a `git commit`, a
-database migration) stays as it is.
+your next message.
+
+In a git repository this includes files that a command changed: a formatter, a script, an
+`rm`, a `git checkout -- .` over your uncommitted work. The first line of the command's result
+names them: `exit code 0 [changed: src/app.py, notes.txt]`. A file that changed again after the command is left
+alone and named. Undo goes by what changed while the command ran, so a file you saved in your
+editor during a long command counts as part of it.
+
+Undo destroys nothing. Whatever it replaces or removes goes to a new folder in `~/.vesper/undone/`
+first and stays there for 30 days; so does an old version it could not put back.
+
+Undo does not cover files that git ignores, caches, files that look like secrets (Vesper says so
+when a command changes one), links, files over 5 MB, background commands, a command that changed more than 500 files, or a command that moved git itself (a
+commit, a checkout of another branch, a stash). In a repository so large that looking at it takes
+more than a second, commands are not covered either. What a command did outside the repository, a
+database migration for example, stays as it is.
 
 In a git repository, `/git auto on` adds a commit after every turn that changed files, so
 each step Vesper takes is its own entry in `git log`. It commits only the files Vesper wrote
@@ -684,7 +698,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.54.0
+      - uses: Kernel-Hunter/vesper@v0.55.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -744,8 +758,8 @@ loses at most the step that was running. An answer cut off half way is kept with
 `[stopped]` (or `[cut off by an error]`) at the end. In long conversations the model gets a
 shortened copy to fit its context, but the saved conversation keeps every turn.
 
-The database is an ordinary SQLite file with four tables (`sessions`, `messages`,
-`events`, and `checkpoints` for undo), so `sqlite3 ~/.vesper/vesper.db` works on it too.
+The database is an ordinary SQLite file with five tables (`sessions`, `messages`,
+`events`, and `checkpoints` and `command_changes` for undo), so `sqlite3 ~/.vesper/vesper.db` works on it too.
 The desktop app reads and writes the same file: a conversation started in the terminal can
 be continued in the app and the other way round, and one deleted or renamed in either app
 is gone or renamed in the other. Inside a session, `/sessions rm N` and

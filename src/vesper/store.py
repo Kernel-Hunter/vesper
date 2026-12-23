@@ -67,6 +67,17 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     before      BLOB,                               -- the old content; NULL when the file did not exist
     PRIMARY KEY (session_id, turn, path)
 );
+CREATE TABLE IF NOT EXISTS command_changes (       -- checkpoints made for a command and not for an edit
+    session_id  TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn        INTEGER NOT NULL,
+    path        TEXT NOT NULL,
+    after       TEXT NOT NULL,                      -- hash of what the command left: undo leaves later work alone
+    mode        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (session_id, turn, path)
+);
+CREATE TRIGGER IF NOT EXISTS checkpoint_gone AFTER DELETE ON checkpoints BEGIN
+    DELETE FROM command_changes WHERE session_id = OLD.session_id AND turn = OLD.turn AND path = OLD.path;
+END;
 CREATE INDEX IF NOT EXISTS events_by_session ON events(session_id, id);
 CREATE INDEX IF NOT EXISTS sessions_by_time ON sessions(updated_at DESC);
 """
@@ -264,6 +275,23 @@ class Store:
             self._db.execute(
                 "DELETE FROM checkpoints WHERE session_id = ? AND turn NOT IN (SELECT DISTINCT turn FROM checkpoints "
                 "WHERE session_id = ? ORDER BY turn DESC LIMIT ?)", (session_id, session_id, KEEP_CHECKPOINT_TURNS))
+
+    def mark_command(self, session_id: str, turn: int, path: str | Path, after: str, mode: int = 0) -> None:
+        """The checkpoint of `path` in this turn was made for a command, which left the file as `after`."""
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO command_changes (session_id, turn, path, after, mode) VALUES (?, ?, ?, ?, ?)",
+                             (session_id, int(turn), str(path), after, int(mode)))
+
+    def unmark_command(self, session_id: str, turn: int, path: str | Path) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM command_changes WHERE session_id = ? AND turn = ? AND path = ?",
+                             (session_id, int(turn), str(path)))
+
+    def command_files(self, session_id: str) -> dict[tuple[int, str], tuple[str, int]]:
+        """{(turn, path): (hash of what the command left, old mode)}"""
+        with self._lock:
+            rows = self._db.execute("SELECT turn, path, after, mode FROM command_changes WHERE session_id = ?", (session_id,)).fetchall()
+        return {(r["turn"], r["path"]): (r["after"], r["mode"]) for r in rows}
 
     def checkpoints(self, session_id: str) -> list[tuple[int, str, bytes | None]]:
         """(turn, path, old bytes) of the latest turn that changed files."""

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolStep } from '../store/store'
-import { diffStats } from './diffStats'
+import { changedFiles, diffStats } from './diffStats'
 
 const step = (over: Partial<ToolStep>): ToolStep => ({ id: '1', name: 'edit_file', args: {}, at: 0, n: 0, ok: true, output: 'ok', ...over })
 
@@ -14,5 +14,18 @@ describe('diffStats', () => {
   it('has nothing to say about other tools or writes that changed nothing', () => {
     expect(diffStats(step({ name: 'read_file' }))).toBeNull()
     expect(diffStats(step({ name: 'write_file', args: { content: 'x' }, output: 'x already has this content; nothing changed.' }))).toBeNull()
+  })
+})
+
+describe('changedFiles', () => {
+  it('knows edits, and commands that name what they changed', () => {
+    const run = (output: string, ok = true): boolean => changedFiles(step({ name: 'run_command', output, ok }))
+    expect(run('exit code 0 (no output) [changed: a.py, b.py]')).toBe(true)
+    expect(run('exit code 0 [changed: a.py]\nformatted')).toBe(true)
+    expect(run('Error: The user stopped this command. [changed: a.py]\nhalf', false)).toBe(true)
+    expect(run('exit code 0\n[changed: a.py]')).toBe(false) // printed by the command, not by Vesper
+    expect(run('exit code 0\nsaid\nx [changed: a.py]')).toBe(false)
+    expect(changedFiles(step({ ok: false }))).toBe(false)
+    expect(changedFiles(step({}))).toBe(true)
   })
 })
