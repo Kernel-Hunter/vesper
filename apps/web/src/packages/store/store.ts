@@ -242,7 +242,7 @@ export const toggleSidebar = (): void => set(s => ({ sidebar: !s.sidebar }))
 export function toggleTranscript(): void {
   set(s => ({ transcript: !s.transcript }))
   try { localStorage.setItem('vesper.transcript', state.transcript ? '1' : '0') } catch { /* private mode */ }
-  toast(state.transcript ? 'Transcript view: thinking, commands and output in full' : 'Transcript view off')
+  toast(state.transcript ? 'Transcript view: thinking, commands and output in full' : 'Transcript view off', 'info', 'transcript')
 }
 
 export function setAppearance(patch: Partial<Appearance>): void {
