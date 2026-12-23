@@ -22,6 +22,8 @@ export interface Settings {
   thinking: Thinking
   small_provider: string
   small_model: string
+  /** Total tokens at which older turns are summarized; 0: when the model's window asks for it. */
+  compact_at: number
 }
 
 /** One model in the automatic switching order. */
@@ -178,6 +180,10 @@ export interface ContextReport {
   model: string
   history: number
   history_budget: number
+  /** The total at which older turns are summarized, whether the user chose it, and what it is without a choice. */
+  compact_at: number
+  limited: boolean
+  compact_auto: number
   /** Room left before older turns are summarized, and the part of the window kept for the answer. */
   free: number
   reserved: number
@@ -220,6 +226,9 @@ export interface GitState {
   changes: { files: GitFile[]; count: number; add: number; del: number; uncommitted: number; failed: boolean }
   worktree: { branch: string; base: string; main: string; lost: [number, number] } | null
 }
+/** What the fixed parts of the context are made of. */
+export type ContextItems = Record<'instructions' | 'memory' | 'skills' | 'mcp_tools' | 'tools', { name: string; chars: number }[]>
+
 export interface Surroundings {
   folder: string
   exists: boolean
@@ -473,6 +482,8 @@ export const api = {
     (await (await request(`/api/chats/${encodeURIComponent(chatId)}/undo`, { method: 'POST', json: { session_id: sessionId } })).json()) as { paths: string[]; note?: string; undone?: Undone },
   surroundings: async (folder: string, chatId = ''): Promise<Surroundings> =>
     (await (await request(`/api/environment?folder=${encodeURIComponent(folder)}&chat_id=${encodeURIComponent(chatId)}`)).json()) as Surroundings,
+  contextItems: async (chatId: string, folder: string): Promise<ContextItems> =>
+    (await (await request(`/api/context/items?${new URLSearchParams({ chat_id: chatId, folder })}`)).json()) as ContextItems,
   context: async (chatId: string, sessionId: string, folder: string): Promise<ContextReport> =>
     (await (await request(`/api/context?${new URLSearchParams({ chat_id: chatId, session_id: sessionId, folder })}`)).json()) as ContextReport,
   pullRequest: async (folder: string): Promise<PullRequest | null> =>

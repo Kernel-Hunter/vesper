@@ -78,6 +78,7 @@ DEFAULTS = {
     "thinking": "off",
     "small_provider": "",
     "small_model": "",
+    "compact_at": 0,  # total tokens at which older turns are summarized; 0: when the model's window asks for it
 }
 
 
@@ -161,6 +162,10 @@ def _check_field(name: str, value) -> object:
     if name == "agent_mode":
         if value not in AGENT_MODES:
             _bad("agent_mode must be ask, auto-edit, yolo or plan.")
+        return value
+    if name == "compact_at":
+        if type(value) is not int or not (value == 0 or 1_000 <= value <= 100_000_000):
+            _bad("compact_at must be 0 or a number of tokens from 1000.")
         return value
     if name == "thinking":
         if value not in prov.THINKING:
@@ -796,6 +801,17 @@ class Engine:
         return context_report(db.load_messages(row["id"]) if row else [], workspace, s["provider"], s["model"],
                               basis=(db.last_usage(row["id"]) or {}).get("basis") if row else None)
 
+    def context_items(self, chat_id: str, folder: str = "") -> dict:
+        """What the instructions, memory, skills and tools of a chat are made of, by name and size."""
+        from vesper.coder import context_items
+        from vesper.workspace import Workspace
+
+        workspace = self.chat_workspace(chat_id)
+        if workspace is None:
+            place = Path(folder or self.settings["workspace"] or Path.home()).expanduser()
+            workspace = Workspace(place if place.is_dir() else Path.home(), mode=self.settings["agent_mode"])
+        return context_items(workspace)
+
     def stop_job(self, chat_id: str, number: int) -> bool:
         ws = self.chat_workspace(chat_id)
         if ws is None or number not in ws.jobs:
@@ -1148,6 +1164,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
     @app.get("/api/context", dependencies=[Depends(auth)])
     def get_context(chat_id: str = "", session_id: str = "", folder: str = ""):
         return engine.context(chat_id if CHAT_ID.match(chat_id) else "", session_id if SESSION_ID.match(session_id) else None, folder)
+
+    @app.get("/api/context/items", dependencies=[Depends(auth)])
+    def get_context_items(chat_id: str = "", folder: str = ""):
+        return engine.context_items(chat_id if CHAT_ID.match(chat_id) else "", folder)
 
     @app.get("/api/pull-request", dependencies=[Depends(auth)])
     def get_pull_request(folder: str = ""):

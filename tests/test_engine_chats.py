@@ -442,3 +442,21 @@ def test_context_keeps_the_count_when_only_the_thinking_level_changes(engine):
     counted = engine.context('think-chat')
     engine._sessions['think-chat']['key'] = 'another'
     assert counted['exact'] and engine.context('think-chat')['used'] == counted['used']
+
+
+def test_the_limit_is_a_setting_and_the_parts_have_their_own_address(engine, client, server, tmp_path, monkeypatch):
+    monkeypatch.setenv('VESPER_OLLAMA_CTX', '200000')
+    app = client.__class__(server.create_app('t', engine))
+    app.headers['X-Token'] = 't'
+    folder = tmp_path / 'listed'
+    folder.mkdir()
+    (folder / 'AGENTS.md').write_text('Use tabs.')
+    assert app.get('/api/state').json()['settings']['compact_at'] == 0
+    assert app.post('/api/settings', json={'compact_at': 50_000}).json()['settings']['compact_at'] == 50_000
+    report = app.get('/api/context', params={'folder': str(folder)}).json()
+    assert report['limited'] and abs(report['compact_at'] - 50_000) <= 2
+    for bad in ('50000', True, -1, 10, 1.5):
+        assert app.post('/api/settings', json={'compact_at': bad}).status_code == 400, bad
+    app.post('/api/settings', json={'compact_at': 0})
+    items = app.get('/api/context/items', params={'folder': str(folder)}).json()
+    assert [i['name'] for i in items['instructions']] == ['AGENTS.md'] and 'Use tabs' not in str(items)

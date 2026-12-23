@@ -20,7 +20,7 @@ export function percent(value: number, total: number): string {
 
 const PARTS: [ContextPart, string][] = [
   ['system', 'System prompt'], ['instructions', 'Instructions'], ['memory', 'Memory'], ['skills', 'Skills'], ['repo_map', 'Repository map'],
-  ['tools', 'Tools'], ['mcp_tools', 'Tool servers'], ['conversation', 'Messages'], ['tool_results', 'Tool results'], ['summary', 'Summary'],
+  ['tools', 'Tools'], ['mcp_tools', 'MCP tools'], ['conversation', 'Messages'], ['tool_results', 'Tool results'], ['summary', 'Summary'],
 ]
 
 /** Older turns are about to be summarized. */
@@ -28,11 +28,24 @@ export const isLow = (report: ContextReport): boolean => report.free < report.hi
 
 export interface ContextRow { key: ContextPart | 'free' | 'reserved'; label: string; tokens: number; /** Width in the bar, in percent. */ share: number }
 
-/** What takes room in the window, in the order it is sent, then what is left of it. */
-export function contextRows(report: ContextReport): ContextRow[] {
-  const rows = [...PARTS.map(([key, label]) => ({ key, label, tokens: report.breakdown[key] })),
-    { key: 'free' as const, label: 'Free space', tokens: report.free }, { key: 'reserved' as const, label: 'Kept for the answer', tokens: report.reserved }]
-    .filter(r => r.tokens > 0)
-  const whole = rows.reduce((n, r) => n + r.tokens, 0)
-  return rows.map(r => ({ ...r, share: r.tokens / whole * 100 }))
+/** What the context is measured against: the total the user chose, else the model's window. */
+export const contextSize = (report: ContextReport): number => report.limited ? report.compact_at : report.window
+
+/** What takes room, the biggest first, then what is left. */
+export function contextRows(report: ContextReport): { parts: ContextRow[]; rest: ContextRow[] } {
+  const parts = PARTS.map(([key, label]) => ({ key, label, tokens: report.breakdown[key] })).filter(r => r.tokens > 0).sort((a, b) => b.tokens - a.tokens)
+  const rest = [...(report.limited ? [] : [{ key: 'reserved' as const, label: 'Auto-compact buffer', tokens: report.reserved }]),
+    { key: 'free' as const, label: 'Free space', tokens: report.free }].filter(r => r.tokens > 0)
+  const whole = [...parts, ...rest].reduce((n, r) => n + r.tokens, 0)
+  const shared = <T extends { tokens: number }>(rows: T[]) => rows.map(r => ({ ...r, share: r.tokens / whole * 100 }))
+  return { parts: shared(parts), rest: shared(rest) }
+}
+
+const SMALLEST_HISTORY = 8_000 // MIN_HISTORY in coder.py
+
+/** Totals worth offering for this model. None: its window leaves no real choice. `chosen` is always among them. */
+export function compactChoices(report: ContextReport, chosen: number): number[] {
+  const least = report.used - report.history + SMALLEST_HISTORY
+  const all = [50_000, 100_000, 200_000, 300_000, 500_000, 750_000].filter(n => n >= least && n < report.compact_auto * 0.95)
+  return chosen && !all.includes(chosen) ? [...all, chosen].sort((a, b) => a - b) : all
 }

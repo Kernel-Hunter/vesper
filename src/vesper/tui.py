@@ -117,7 +117,7 @@ SLASH = {
     "/btw": "a quick question on the side: answered from this conversation, not added to it",
     "/copy": "copy the last answer (/copy code: its last code block, /copy code 2: the second)",
     "/diff": "what this conversation changed in your files (/diff NAME for one file)",
-    "/context": "what fills the model's context window",
+    "/context": "what fills the model's context window; /context 200k summarizes older turns at that size, /context auto lets the model decide",
     "/fork": "continue in a copy of this conversation; the original stays as it is",
     "/init": "look at the project and write an AGENTS.md for it",
     "/sound": "a sound when a long answer ends or Vesper waits for you (/sound on, /sound off)",
@@ -1388,12 +1388,23 @@ class App:
         if len(shown) > 1:
             note(f"{len(shown)} files, +{sum(c['add'] for c in shown)} -{sum(c['del'] for c in shown)}")
 
-    def show_context(self) -> None:
+    def show_context(self, limit: str = "") -> None:
         self.wait_idle()
+        if limit.strip():
+            size = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([km]?)", limit.strip().lower())
+            tokens = 0 if limit.strip().lower() == "auto" else int(float(size[1]) * {"k": 1e3, "m": 1e6}.get(size[2], 1)) if size else -1
+            if tokens != 0 and not 1_000 <= tokens <= 100_000_000:
+                note("Give a size such as /context 200k, or /context auto.", WARN)
+                return
+            from vesper.onboarding import save_config
+
+            save_config({"compact_at": tokens})
+            note(f"Older turns are summarized at {fmt_tokens(self.session.context()['compact_at'])} tokens.")
+            return
         report = self.session.context()
-        window = max(1, report["window"])
+        window = max(1, report["compact_at"] if report["limited"] else report["window"])
         rows = [(CONTEXT_PARTS[key], n) for key, n in report["breakdown"].items() if n]
-        rows += [(label, n) for label, n in (("free space", report["free"]), ("kept for the answer", report["reserved"])) if n]
+        rows += [(label, n) for label, n in (("free space", report["free"]), ("kept for the answer", 0 if report["limited"] else report["reserved"])) if n]
         t = Table.grid(padding=(0, 2))
         t.add_column(style=MUTED, justify="right")
         t.add_column()
@@ -1402,7 +1413,7 @@ class App:
         for label, n in rows:
             t.add_row(label, Text.assemble(*meter_parts(min(1.0, n / window), 20)), fmt_tokens(n), f"{100 * n / window:.0f}%")
         title = (f"context · {'' if report['exact'] else 'about '}{fmt_tokens(report['used'])} of {fmt_tokens(window)}"
-                 f"{' (window size assumed)' if report['window_source'] == 'assumed' else ''} · {100 * report['used'] / window:.0f}%")
+                 f"{' (your limit)' if report['limited'] else ' (window size assumed)' if report['window_source'] == 'assumed' else ''} · {100 * report['used'] / window:.0f}%")
         console.print(Panel(t, title=title, title_align="left", border_style=ACCENT, box=box.ROUNDED, expand=False))
         if report["used"] > window / 2:
             note("/compact turns the older part into a summary; /new starts empty.")
@@ -1801,7 +1812,7 @@ class App:
         elif cmd == "/diff":
             self.diff(arg)
         elif cmd == "/context":
-            self.show_context()
+            self.show_context(arg)
         elif cmd == "/fork":
             self.fork()
         elif cmd == "/sound":

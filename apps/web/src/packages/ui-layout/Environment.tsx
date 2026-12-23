@@ -6,8 +6,6 @@ import {
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { Menu, Switch } from '../ui-primitives/Menu'
-import { ContextDetails, useContextReport } from './ContextPanel'
-import { percent } from './context'
 import { changeStats, conversationChanges } from './changes'
 import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
 
@@ -191,12 +189,7 @@ function TasksCard({ chatId, tasks, running, reload }: { chatId: string; tasks: 
   </Card>
 }
 
-function ContextCard() {
-  const report = useContextReport()
-  return report && <Card title="Context" meta={percent(report.used, report.window)}><ContextDetails report={report} /></Card>
-}
-
-/** What this chat works on and with: its folder, its changes, its tasks and how full its context is. */
+/** What this chat works on and with: its folder, its changes and its tasks. */
 export function Environment({ onClose }: { onClose: () => void }) {
   const chat = useStore(currentChat)
   const busy = useStore(currentBusy)
@@ -245,6 +238,5 @@ export function Environment({ onClose }: { onClose: () => void }) {
     <EnvironmentCard workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
     <ChangesCard key={`${chatId} ${workspace}`} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
     <TasksCard chatId={chatId} tasks={tasks} running={info?.running ?? []} reload={() => void load()} />
-    <ContextCard />
   </aside>
 }
