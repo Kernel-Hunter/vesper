@@ -253,6 +253,12 @@ def test_commands_that_only_look_read_only_ask(command):
     assert not perm.is_safe(command, windows=False)
 
 
+@pytest.mark.parametrize("command", ["git log --out^put=o", "git log ^--output=o", "git log %X%--output=o", "cd x && git diff %X%"])
+def test_cmd_cannot_hide_an_option(command):
+    assert not perm.is_safe(command, windows=True)
+    assert perm.is_safe("git log --format=%h", windows=True) and perm.is_safe("git status", windows=True)
+
+
 def test_settings_that_cannot_be_read_at_the_start_make_everything_ask(ws):
     perm._config_path().parent.mkdir(parents=True, exist_ok=True)
     perm._config_path().write_text('{"deny_rules": ["git push"')
