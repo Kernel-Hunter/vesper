@@ -412,6 +412,18 @@ def test_think_tags_are_split_from_the_answer_even_across_pieces():
     assert split_thinking("<think>unfinished") == ("unfinished", "")
 
 
+def test_only_a_finished_plan_can_be_run():
+    from vesper.coder import PLAN_KEY
+
+    asked = HumanMessage("plan it", additional_kwargs={PLAN_KEY: True})
+    call = {"name": "read_file", "args": {"path": "a.py"}, "id": "c1"}
+    assert transcript([asked, AIMessage("1. Do it")])[-1]["plan"] is True
+    assert "plan" not in transcript([asked, AIMessage("half a\n\n[cut off by an error]")])[-1]
+    assert "plan" not in transcript([asked, AIMessage("[stopped]")])[-1]
+    assert "plan" not in transcript([asked, AIMessage("Reading", tool_calls=[call])])[-1]
+    assert "plan" not in transcript([asked])[-1]
+
+
 def test_reasoning_events_and_transcript(store, proj):
     from vesper.coder import reasoning_of, transcript
 

@@ -188,6 +188,7 @@ IMAGES_KEY = "vesper_images"  # on the message that shows the model images its t
 STEER_KEY = "vesper_steer"  # on a message the user sent while the agent was working (Session.steer)
 MAX_STEER_CHARS = 20_000
 SHOWN_KEY = "vesper_typed"  # on a message sent by a custom command: the "/name args" the user typed
+PLAN_KEY = "vesper_plan"  # on a message sent in plan mode: its answer is a plan the user can run
 
 
 def user_text(m: BaseMessage) -> str:
@@ -206,6 +207,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
     """
     turns: list[dict] = []
     tools: dict[str, dict] = {}
+    plans: list[int] = []  # where the answers to messages sent in plan mode start
     for m in messages:
         if isinstance(m, HumanMessage) and isinstance(m.additional_kwargs.get(CHECK_KEY), dict):
             check = m.additional_kwargs[CHECK_KEY]  # a failed check handed back: drawn as a step
@@ -232,6 +234,8 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
                 if names:
                     turn["attachments"] = names
                 turns.append(turn)
+                if m.additional_kwargs.get(PLAN_KEY):
+                    plans.append(len(turns))
             continue
         if not turns or turns[-1]["role"] != "assistant":
             turns.append({"role": "assistant", "parts": []})
@@ -259,6 +263,10 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
                 out = text_of(m.content)
                 part["output"] = out
                 part["ok"] = m.status != "error" and not out.startswith("Error:") and out != INTERRUPTED
+    for i in plans:
+        last = turns[i]["parts"][-1:] if i < len(turns) and turns[i]["role"] == "assistant" else []
+        if last and last[0]["type"] == "text" and not last[0]["text"].endswith(("[stopped]", "[cut off by an error]")):
+            turns[i]["plan"] = True  # a finished plan: the app offers to run it
     return turns
 
 
@@ -2159,6 +2167,8 @@ class Session:
                                      "and turns are trimmed. The full conversation stays saved."}
         # The id carries the turn, so rewinding to this message knows which file copies came after it.
         typed = {SHOWN_KEY: shown} if shown and shown.startswith("/") and shown != text else {}  # a custom command
+        if self.workspace.mode == "plan":
+            typed[PLAN_KEY] = True
         messages = [*history, HumanMessage(human_content(text, images or []), id=f"{TURN_ID_PREFIX}{self._turn_id}",
                                            additional_kwargs=typed)]
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.

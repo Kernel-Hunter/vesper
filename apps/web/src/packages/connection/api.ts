@@ -150,7 +150,7 @@ export type TurnPart =
 /** Messages with nothing left to undo: whether all the file changes of their answer were put back. */
 export type Undone = Record<string, boolean>
 
-export type Turn = { role: 'user'; text: string; attachments?: string[]; turn?: string } | { role: 'assistant'; parts: TurnPart[]; undone?: boolean | 'partly' }
+export type Turn = { role: 'user'; text: string; attachments?: string[]; turn?: string } | { role: 'assistant'; parts: TurnPart[]; undone?: boolean | 'partly'; /** A finished plan. */ plan?: boolean }
 
 /** One line of the agent's task list. */
 export interface Task {

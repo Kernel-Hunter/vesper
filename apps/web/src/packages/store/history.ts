@@ -41,6 +41,7 @@ export function turnsToMessages(turns: Turn[]): Msg[] {
     if (turn.role === 'user') return { ...blankMsg('user'), text: turn.text, attachments: turn.attachments, turnId: turn.turn }
     const msg = blankMsg('bot')
     if (turn.undone) msg.undone = turn.undone
+    if (turn.plan) msg.plan = true
     for (const part of turn.parts) {
       const n = msg.tools.length + msg.thoughts.length
       if (part.type === 'text') msg.text += (msg.text ? '\n\n' : '') + part.text.replace(/(^|\n)\[(stopped|cut off by an error)\]$/, (_, start: string, why: string) => `${start}_${why === 'stopped' ? 'Stopped' : 'Cut off by an error'}._`)

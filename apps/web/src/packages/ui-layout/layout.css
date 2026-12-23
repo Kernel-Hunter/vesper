@@ -280,7 +280,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .context-select:hover { background: color-mix(in srgb, var(--text) 7%, transparent); }
 .context-select select { height: 26px; padding: 0 22px 0 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align-last: right; appearance: none; cursor: pointer; }
 .context-select svg { position: absolute; right: 6px; color: var(--text-3); pointer-events: none; }
-.context-note { margin: 2px 0 10px; line-height: 1.45; color: var(--text-3); }
+.context-note { margin: 2px 0 10px; line-height: 1.45; color: var(--text-2); }
 .context-rows { margin: 0; padding: 0; list-style: none; }
 .context-rows li { display: flex; align-items: center; gap: 12px; min-height: 26px; }
 .context-rows + .context-rows { margin-top: 12px; }

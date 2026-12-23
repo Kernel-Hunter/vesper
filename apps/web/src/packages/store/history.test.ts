@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { markUndone, parseTasks, turnsToMessages } from './history'
 
 describe('turnsToMessages', () => {
+  it('knows which answer is a plan', () => {
+    const parts = [{ type: 'text' as const, text: '1. Do it' }]
+    expect(turnsToMessages([{ role: 'assistant', parts, plan: true }, { role: 'assistant', parts }]).map(m => m.plan)).toEqual([true, undefined])
+  })
   it('rebuilds a saved conversation in order: thinking, tool calls, text', () => {
     const msgs = turnsToMessages([
       { role: 'user', text: 'fix it' },
