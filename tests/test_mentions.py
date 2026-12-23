@@ -118,7 +118,7 @@ def test_suggestions_find_files_anywhere_in_the_project(tmp_path):
 
 
 def test_a_suggested_mention_is_read_back_as_that_path(tmp_path, monkeypatch):
-    monkeypatch.setattr(att, "INDEX_S", 0)  # the files are made one by one
+    monkeypatch.setattr(att, "INDEX_S", -1)  # the files are made one by one, within one tick of the clock on Windows
     ws = project(tmp_path)
     for name in ("a b.txt", "[id].tsx", "it's.txt", "plain-1.2+x.txt", "naïve.md", *(["end."] if os.name == "posix" else [])):
         (ws.root / name).write_text("x")
