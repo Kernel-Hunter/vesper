@@ -150,6 +150,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/diff` | what this conversation changed in your files; `/diff NAME` for one file |
 | `/context` | what fills the model's context window |
 | `/fork` | continue in a copy of the conversation; the original stays as it is |
+| `/goal all tests pass` | work on until that is true |
 | `/init` | look at the project and write an `AGENTS.md` for it |
 | `/sound` | a sound when a long answer ends or Vesper waits for you: `/sound on`, `/sound off` |
 | `Ctrl+G` | write the message in your editor (`$VISUAL` or `$EDITOR`) |
@@ -418,8 +419,9 @@ main model writes the summary and the chat keeps its first words as the title.
 Automatic switching is on by default since 0.48.0. When a model runs out of credits or
 quota, hits a rate limit, refuses its key or has been retired, Vesper moves to the next
 model and repeats the same step, so the task goes on without an error. It does not help
-with a bad request or a prompt that is too long; those stop the turn with the error. Turn switching off with `/fallback off` in the terminal, or Settings,
-Models, "Switch models automatically" in the app. With it off, a rate limit stops the turn.
+with a bad request or a prompt that is too long; those stop the turn with the error. Turn
+switching off with `/fallback off` in the terminal, or Settings, Models, "Switch models
+automatically" in the app. With it off, a rate limit stops the turn.
 
 After a lost connection, or when the provider is down, Vesper tries the same model again
 after 2, 5, 10 and 20 seconds, and says so.
@@ -691,6 +693,12 @@ is gone or renamed in the other. Inside a session, `/sessions rm N` and
 When a request can mean different things, Vesper asks before it starts: one question with a few
 options. Pick one, write your own answer or skip it. This works in the terminal, the app, Telegram
 and editors. In a one-shot run nobody is there to ask, so it decides and says what it assumed.
+
+`/goal` is for work you want to leave alone. When Vesper stops, a separate look at the files and
+the command output decides whether the goal is reached. If it is not, Vesper goes on with what is
+missing, up to 15 times. It stops earlier when the goal cannot be reached or nothing moves. In a
+one-shot run it works with the limits: `vesper "/goal all tests pass" --max-time 30m --max-cost 2`
+ends with code 3 when the goal is not reached.
 
 A project can tell Vesper how to work in it, with a `VESPER.md`, `AGENTS.md`, `CLAUDE.md` or
 `.cursorrules` file (the first one found in a folder counts; `/init` writes one):

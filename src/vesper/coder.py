@@ -49,6 +49,8 @@ from vesper.workspace import Workspace
 from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
+GOAL = re.compile(r"/goal(?:\s+(.*))?", re.S)
+GOAL_ROUNDS = 15                 # times the agent is sent back to work toward a /goal
 RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per question
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed context window when the provider does not say
 HISTORY_SHARE = 0.6              # part of the window the history may fill; the rest is prompt, tools and the answer
@@ -566,6 +568,8 @@ class Session:
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
+        self._goal, self._goal_rounds, self._goal_seen = "", 0, 0  # this turn's /goal, tries so far, tool results at the last look
+        self._idle_rounds = 0
         self._nudged = False                        # sent back once this turn for announcing a step without taking it
         self._start_source: str | None = "startup"  # SessionStart hooks still to run, and why
         self._injected: set[str] = set()            # skills pulled into a turn already, so each lands only once
@@ -755,7 +759,7 @@ class Session:
             if not isinstance(last, AIMessage) or last.tool_calls:
                 return None
             return (session._run_check() or session._run_review(last) or session._follow_through(last)
-                    or session._run_stop_hooks(last))
+                    or session._run_goal(state["messages"]) or session._run_stop_hooks(last))
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
 
@@ -828,7 +832,7 @@ class Session:
         from vesper.prompts import REVIEW_TASK
 
         ws = self.workspace
-        if self._review_due is not True or ws.stopped or ws.mode == "plan" or not load_config().get("review"):
+        if self._goal or self._review_due is not True or ws.stopped or ws.mode == "plan" or not load_config().get("review"):
             return None
         self._review_due = None  # once per turn: later edits do not ask for another review
         diff = "\n".join(c["diff"] for c in self.changes() if c["diff"])[:20_000]
@@ -868,6 +872,51 @@ class Session:
         note = HumanMessage(FOLLOW_THROUGH_HINT, id=f"vesper-check-{self._turn_id}",
                             additional_kwargs={CHECK_KEY: {"command": "Follow-through", "code": 1,
                                                            "output": "Stopped before doing the announced step."}})
+        return {"messages": [note], "jump_to": "model"}
+
+    def _run_goal(self, messages: list[BaseMessage]) -> dict | None:
+        """The agent wants to stop: a read-only helper checks the project against the /goal, and what is
+        missing goes back to the agent."""
+        from vesper import subagents
+        from vesper.prompts import GOAL_TASK
+
+        ws = self.workspace
+        if not self._goal or ws.stopped or ws.mode == "plan":
+            return None
+        results = sum(isinstance(m, ToolMessage) for m in messages)
+        self._idle_rounds = 0 if results > self._goal_seen else self._idle_rounds + 1
+        self._goal_seen = results
+        diff = "\n".join(c["diff"] for c in self.changes() if c["diff"])[:20_000]
+        call_id = f"goal-{self._turn_id}"
+        self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Goal"}})
+        began = time.monotonic()
+        reply = subagents.run(self, GOAL_TASK.format(goal=self._goal, log=_render(messages)[-15_000:], diff=diff or "(none)"), 0).strip()
+        word, why = next(((w, reply[len(w):].strip(" :*\n")) for w in ("REACHED", "IMPOSSIBLE", "NOT YET")
+                          if reply.lstrip("*# ").upper().startswith(w)), ("", reply))
+        self._event("tool_end", {"id": call_id, "name": "run_check", "output": reply[:4000], "ok": word == "REACHED",
+                                 "ms": int((time.monotonic() - began) * 1000)})
+        if ws.stopped:
+            return None
+        if word == "REACHED":
+            self._event("notice", {"text": "Goal reached. " + why[:300]})
+            return None
+        end = ""
+        if word == "IMPOSSIBLE":
+            end = f"The goal cannot be reached: {why[:600]}"
+        elif not reply or reply.startswith("Error:"):
+            end = f"The goal could not be checked, so Vesper stopped. {reply[:300]}".strip()
+        elif self._idle_rounds >= 2:
+            end = f"Vesper stopped twice without a step toward the goal. Still missing: {why[:600]}"
+        elif self._goal_rounds >= GOAL_ROUNDS:
+            end = f"The goal is not reached after {GOAL_ROUNDS} more tries. Still missing: {why[:600]}"
+        if end:
+            self._event("notice", {"text": end, "limit": True})
+            return None
+        self._goal_rounds += 1
+        self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        note = HumanMessage(f"The goal is not reached yet. Someone checked the project and found this:\n\n{why[:4000]}\n\n"
+                            f"Go on with the work. The goal: {self._goal}", id=f"vesper-check-{self._turn_id}",
+                            additional_kwargs={CHECK_KEY: {"command": "Goal", "code": 1, "output": why[:4000]}})
         return {"messages": [note], "jump_to": "model"}
 
     def _run_stop_hooks(self, last: AIMessage) -> dict | None:
@@ -1453,6 +1502,16 @@ class Session:
         """`shown` is what the user typed when `text` also carries attached files (for titles and logs).
         `images` are image content blocks (`attachments.image_block`), sent with this message only."""
         self.workspace.stopped = False
+        self._goal, self._goal_rounds, self._goal_seen, self._idle_rounds = "", 0, 0, 0
+        if (goal := GOAL.fullmatch(text)) is not None:
+            from vesper.prompts import GOAL_START
+
+            if not (goal[1] or "").strip():
+                yield "notice", {"text": "Say what must be true at the end: /goal all tests pass and the README is up to date"}
+                yield "done", {}
+                return
+            shown, self._goal = shown or text, hide_keys(goal[1].strip())[:4000]
+            text = GOAL_START.format(goal=goal[1].strip())
         self.start_with_preferred(shown or text)  # routing, or a model that ran out earlier may be usable again
         self._edited, self._check_rounds, self._stop_rounds, self._review_due = False, 0, 0, False
         self._stand_in_hops, self._nudged = 0, False
@@ -1550,7 +1609,7 @@ class Session:
         try:
             steps = self._agent_for_cwd().stream(
                 {"messages": messages},
-                {"recursion_limit": RECURSION_LIMIT},
+                {"recursion_limit": RECURSION_LIMIT * (8 if self._goal else 1)},
                 stream_mode=["messages", "updates", "values", "custom"],
             )
             for mode, chunk in steps:

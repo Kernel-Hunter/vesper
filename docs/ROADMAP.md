@@ -36,6 +36,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Repo map** (0.43.0): the first message carries a ranked outline of the project (about 1,500 tokens): the files most other files use, with their top-level classes and functions, so the agent knows where things are before it searches. Built in milliseconds without a parser; `"repo_map": false` in config.json turns it off.
 - **Images from tools** (0.43.0): `read_file` on a PNG, JPEG, GIF or WebP and the browser's new `screenshot` action show the image to models that read images, once, in the next step; the saved conversation keeps a note instead of the image.
 - **`vesper doctor`** (0.50.0): checks the model, keys, sandbox, MCP servers, hooks and plugins, and prints how to fix each problem. It explains why Ubuntu blocks the command sandbox, and a broken hooks file is no longer ignored without a word.
+- **`/goal`** (0.51.0): Vesper works on until a separate look at the project says the goal is reached.
 - **Dropped connections** (0.51.0): a lost connection or a provider that is down is tried again four times, and Vesper says so.
 - **The agent asks** (0.51.0): one question with options, answered with a click, a number or your own words, in the terminal, the app, Telegram and editors.
 - **Instructions everywhere** (0.50.0): your own `~/.vesper/AGENTS.md`, one file per folder of a repository, `@file` imports, and searches that follow `.gitignore`.
@@ -87,8 +88,7 @@ Claude Code, Codex, Gemini CLI, Copilot, Qwen Code, Kimi, Vibe, OpenCode, Crush,
 Pi, Amp, Droid, Cline, Kilo Code, Cursor, Zed, Antigravity, Kiro, Warp, Junie, Augment, Devin,
 OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the work it takes.
 
-**1. Work that runs without you.** `/goal` works on until a second
-model says it is done; answers that match a JSON schema. Then the **GitHub Action** on pull requests
+**1. Work that runs without you.** Answers that match a JSON schema. Then the **GitHub Action** on pull requests
 and `@vesper` comments, and waiting for a limit to reset.
 
 **2. Review and undo.** Undo that covers what commands changed; keep or revert one block of a diff;

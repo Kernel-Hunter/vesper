@@ -113,6 +113,7 @@ SLASH = {
     "/logs": "what the agent did in this conversation (/logs full for details)",
     "/verbose": "transcript view: show thinking and full tool output while working (ctrl+o)",
     "/transcript": "print this whole conversation in detail: thinking, commands, edits, output",
+    "/goal": "work on until something is true: /goal all tests pass. A second look decides when it is",
     "/btw": "a quick question on the side: answered from this conversation, not added to it",
     "/copy": "copy the last answer (/copy code: its last code block, /copy code 2: the second)",
     "/diff": "what this conversation changed in your files (/diff NAME for one file)",
@@ -156,7 +157,7 @@ SLASH = {
 ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sessions", "/delete": "/sessions rm", "/log": "/logs",
            "/allow": "/permissions", "/thinking": "/think"}
 HELP_GROUPS = [
-    ("Conversation", ["/new", "/resume", "/sessions", "/fork", "/btw", "/copy", "/diff", "/rewind", "/undo", "/checkpoints", "/compact", "/context", "/transcript", "/export", "/logs"]),
+    ("Conversation", ["/goal", "/new", "/resume", "/sessions", "/fork", "/btw", "/copy", "/diff", "/rewind", "/undo", "/checkpoints", "/compact", "/context", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
     ("How Vesper works", ["/init", "/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
     ("Look", ["/theme", "/verbose", "/sound", "/vim", "/keys"]),
@@ -1778,6 +1779,10 @@ class App:
             self.rewind(arg)
         elif cmd == "/compact":
             self.compact(arg)
+        elif cmd == "/goal":
+            console.print()
+            self.run_turn(line.strip(), shown=line.strip())
+            console.print()
         elif cmd == "/btw":
             self.aside(arg)
         elif cmd == "/copy":

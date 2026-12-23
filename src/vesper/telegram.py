@@ -82,6 +82,7 @@ ICONS = {
 COMMANDS = (("new", "Start a new conversation"), ("resume", "Go back to an earlier conversation"),
             ("stop", "Stop what Vesper is doing"), ("mode", "How much Vesper asks first"),
             ("cd", "Work in another folder"), ("undo", "Put back the last change"),
+            ("goal", "Work on until something is true"),
             ("status", "Model, folder and conversation"), ("help", "What you can do"))
 HELP = """<b>Vesper on Telegram</b>
 Send any message and Vesper works on it, in <code>{folder}</code>. You see every step as it happens. Photos and files work too.
@@ -92,6 +93,7 @@ Send any message and Vesper works on it, in <code>{folder}</code>. You see every
 /mode how much Vesper asks before acting
 /cd <i>folder</i> work in another folder
 /undo put back the files of the last change
+/goal <i>all tests pass</i> work on until that is true
 /status model, folder and conversation
 /help this message
 
@@ -926,7 +928,8 @@ class Bot:
         text = (msg.get("text") or msg.get("caption") or "").strip()
         chat = self.chat(chat_id)
         chat.name = self.remember_name(user, msg)
-        if text.startswith("/"):
+        text = re.sub(r"^/goal(@\w+)?(?=\s|$)", "/goal", text, flags=re.I)
+        if text.startswith("/") and not re.match(r"/goal(\s|$)", text):  # a goal is a message for the agent
             cmd, _, arg = text.partition(" ")
             return self.command(chat, cmd.split("@")[0].lower(), arg.strip())
         if msg.get("text") and self.typed_answer(chat, text):  # a file with a caption is no answer

@@ -134,6 +134,21 @@ REVIEW_TASK = (
     "Otherwise list each problem in one line with the file and what to fix."
 )
 
+GOAL_START = (
+    "Work until this goal is reached. Do not stop before, and do not ask whether to go on: when you stop, "
+    "someone else checks the project against the goal.\n\nGoal: {goal}"
+)
+
+GOAL_TASK = (
+    "Another agent works toward a goal and just stopped. Decide whether the goal is reached. Trust what you find "
+    "in the files and in the output of commands, not what the agent says about itself.\n\nGoal:\n{goal}\n\n"
+    "What happened, newest last:\n{log}\n\nThe diff of the files it changed:\n{diff}\n\n"
+    "Start your reply with one of these:\n"
+    "REACHED: then the proof in one sentence.\n"
+    "NOT YET: then what is still missing, concretely. Also when a check the goal needs was not run after the last change.\n"
+    "IMPOSSIBLE: then why no further work here can reach it. Only when you are sure."
+)
+
 TITLE_PROMPT = (
     "Write a title of at most six words for a conversation that starts with the user's message "
     "below. Name the task, not the user. No quotes, no final period, no emoji. Reply with the title only."

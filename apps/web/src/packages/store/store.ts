@@ -979,6 +979,7 @@ export async function compactChat(): Promise<void> {
 export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/new', hint: 'start a new conversation' },
   { name: '/plan', hint: 'plan mode on or off' },
+  { name: '/goal', hint: 'work on until something is true: /goal all tests pass' },
   { name: '/undo', hint: 'put back the files of the last change' },
   { name: '/rewind', hint: 'go back before your last message to edit it (or use ↶ on any message)' },
   { name: '/compact', hint: 'summarize older turns to free context' },
