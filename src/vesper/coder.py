@@ -890,7 +890,8 @@ class Session:
         call_id = f"goal-{self._turn_id}"
         self._event("tool_start", {"id": call_id, "name": "run_check", "args": {"command": "Goal"}})
         began = time.monotonic()
-        reply = subagents.run(self, GOAL_TASK.format(goal=self._goal, log=_render(messages)[-15_000:], diff=diff or "(none)"), 0).strip()
+        reply = subagents.run(self, GOAL_TASK.format(goal=self._goal, log=_render(messages)[-15_000:], diff=diff or "(none)"), 0)
+        reply = re.sub(r"\s*\(helper 0: [^)]*\)\s*$", "", reply).strip()
         word, why = next(((w, reply[len(w):].strip(" :*\n")) for w in ("REACHED", "IMPOSSIBLE", "NOT YET")
                           if reply.lstrip("*# ").upper().startswith(w)), ("", reply))
         self._event("tool_end", {"id": call_id, "name": "run_check", "output": reply[:4000], "ok": word == "REACHED",

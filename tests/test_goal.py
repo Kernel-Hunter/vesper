@@ -21,11 +21,11 @@ def start(tmp_path, monkeypatch, replies, verdicts, mode="yolo", question="/goal
 def test_it_goes_on_until_the_goal_is_reached(tmp_path, monkeypatch):
     s, asked, notes, _ = start(tmp_path, monkeypatch, [
         AIMessage("I looked."), call("write_file", "w1", path="a.txt", content="hi\n"), AIMessage("Written."),
-    ], ["NOT YET: a.txt does not exist", "REACHED: a.txt says hi"])
+    ], ["NOT YET: a.txt does not exist", "REACHED: a.txt says hi\n\n(helper 0: 3 steps.)"])
     assert (tmp_path / "a.txt").read_text() == "hi\n" and s.history[-1].content == "Written."
     assert len(asked) == 2 and "a.txt says hi" in asked[0] and "Written." in asked[1] and "+hi" in asked[1]
     assert any("a.txt does not exist" in str(m.content) for m in s.history if isinstance(m, HumanMessage))
-    assert "reached" in notes[-1]["text"].lower() and not notes[-1].get("limit")
+    assert notes[-1]["text"] == "Goal reached. a.txt says hi" and not notes[-1].get("limit")
 
 
 def test_the_model_sees_the_goal_and_the_next_message_has_none(tmp_path, monkeypatch):
