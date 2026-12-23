@@ -238,6 +238,7 @@ def test_images_from_tools_reach_the_model_once(tmp_path, fake):
 
     s = Session(Model(messages=iter([AIMessage("Looks fine.")])), ws)
     list(s.ask("look"))
+    assert s._pictures  # so the provider's count of this turn is not taken for the next one
     shown = [m for m in seen[0] if isinstance(m, HumanMessage) and m.additional_kwargs.get(IMAGES_KEY)]
     assert len(shown) == 1 and sum(b.get("type") == "image" for b in shown[0].content) == 2 and ws.images == []
     assert all(t["role"] != "user" or t["text"] == "look" for t in transcript(s.history))

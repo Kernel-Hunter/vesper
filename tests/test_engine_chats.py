@@ -75,6 +75,25 @@ def test_context_report_and_last_usage_survive_reopening(engine, client, server)
     assert saved['context_report']['used'] == usage['context_report']['used']
     assert saved['last_usage']['input'] == usage['input']
     assert saved['last_usage']['output'] == usage['output']
+    # The same numbers from the panel's own question, for the open chat, the saved one and after a restart.
+    asked = app.get('/api/context', params={'chat_id': 'context-chat', 'session_id': sid}).json()
+    assert asked['used'] == usage['context_report']['used']
+    engine._sessions.clear()
+    assert app.get('/api/context', params={'chat_id': 'other', 'session_id': sid}).json()['used'] == usage['context_report']['used']
+    empty = app.get('/api/context', params={'chat_id': 'new-chat'}).json()
+    assert empty['history'] == 0 and empty['used'] > 1000 and 'new-chat' not in engine._sessions
+    assert app.get('/api/context', params={'session_id': 'not an id'}).json()['history'] == 0
+
+
+def test_context_follows_the_chosen_model(engine, client, server, monkeypatch):
+    events = list(engine.stream_answer('hello', 'model-chat', []))
+    sid = next(data['id'] for event, data in events if event == 'session')
+    app = client.__class__(server.create_app('t', engine))
+    app.headers['X-Token'] = 't'
+    monkeypatch.setitem(engine.settings, 'provider', 'openai')
+    monkeypatch.setitem(engine.settings, 'model', 'gpt-4o-mini')
+    asked = app.get('/api/context', params={'chat_id': 'model-chat', 'session_id': sid}).json()
+    assert (asked['provider'], asked['model'], asked['window']) == ('openai', 'gpt-4o-mini', 128_000)
 
 
 def test_retry_forgets_the_last_answer(engine):
@@ -413,3 +432,13 @@ def test_a_git_action_or_an_undo_does_not_show_the_chat_as_answering(engine, mon
     list(engine.stream_answer("one", "w1", []))
     engine.git_action("w1", None, "auto_on")
     assert seen == [[False]]
+
+
+def test_context_keeps_the_count_when_only_the_thinking_level_changes(engine):
+    list(engine.stream_answer('hello', 'think-chat', []))
+    session = engine._sessions['think-chat']['session']
+    size = sum(session._basis['fixed'].values()) + sum(len(m.content) for m in session.history)
+    session._basis = {**session._basis, 'tokens': size // 2, 'chars': size}
+    counted = engine.context('think-chat')
+    engine._sessions['think-chat']['key'] = 'another'
+    assert counted['exact'] and engine.context('think-chat')['used'] == counted['used']

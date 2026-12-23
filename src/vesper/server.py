@@ -775,6 +775,27 @@ class Engine:
         entry = self._sessions.get(chat_id)
         return entry["session"].workspace if entry else None
 
+    def context(self, chat_id: str, session_id: str | None = None, folder: str = "") -> dict:
+        """How full the context of a chat is for the model now chosen: an open chat, a saved one, or one
+        that has not started. Starts nothing."""
+        from vesper.coder import context_report
+        from vesper.workspace import Workspace
+
+        s, db = self.settings, self.history_db()
+        with self._sessions_lock:
+            entry = self._sessions.get(chat_id) or next(
+                (e for e in self._sessions.values() if session_id and e["session"].id == session_id), None)
+        if entry is not None:
+            session = entry["session"]
+            if entry["lock"].locked() or entry["key"] == self._llm_identity():
+                return session.context()
+            return context_report(session._sent_view(), session.workspace, s["provider"], s["model"], basis=session._basis)
+        row = db.get_session(session_id) if db is not None and session_id else None
+        place = Path(row["cwd"] if row else folder or s["workspace"] or Path.home()).expanduser()
+        workspace = Workspace(place if place.is_dir() else Path.home(), mode=s["agent_mode"])
+        return context_report(db.load_messages(row["id"]) if row else [], workspace, s["provider"], s["model"],
+                              basis=(db.last_usage(row["id"]) or {}).get("basis") if row else None)
+
     def stop_job(self, chat_id: str, number: int) -> bool:
         ws = self.chat_workspace(chat_id)
         if ws is None or number not in ws.jobs:
@@ -882,13 +903,10 @@ class Engine:
         """Summarize the older turns of a chat to free context."""
         entry, session = self._idle_session(chat_id, session_id)
         try:
-            before = session.tokens["context"]
+            before = session.context()["used"]
             session.small_llm = self.small_llm()
             done = session.compact()
-            from vesper.coder import context_report
-
-            report = context_report(session._sent_view(), session.workspace, session.provider, session.model,
-                                    session.context_tokens)
+            report = session.context()
             return {"compacted": done, "before": before, "context": report["used"], "context_report": report}
         finally:
             entry["lock"].release()
@@ -920,17 +938,14 @@ class Engine:
 
     def saved_session(self, session_id: str) -> dict | None:
         """One saved conversation with its turns, ready for the app to draw."""
-        from vesper.coder import context_report, mark_undone, transcript
-        from vesper.workspace import Workspace
+        from vesper.coder import mark_undone, transcript
 
         db = self.history_db()
         row = db.get_session(session_id) if db is not None else None
         if row is None:
             return None
         messages = db.load_messages(row["id"])
-        s = self.settings
-        workspace = Workspace(Path(row["cwd"]) if Path(row["cwd"]).is_dir() else Path.home(), mode=s["agent_mode"])
-        report = context_report(messages, workspace, s["provider"], s["model"])
+        report = self.context("", row["id"])
         with self._sessions_lock:
             running = any(e["session"].id == row["id"] and e["lock"].locked() for e in self._sessions.values())
         done, held = db.undone_turns(row["id"])
@@ -1129,6 +1144,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         path = Path(folder or engine.settings["workspace"] or Path.home()).expanduser()
         ws = engine.chat_workspace(chat_id) if CHAT_ID.match(chat_id) else None
         return {**surroundings.describe(path), "running": surroundings.running(ws) if ws is not None else []}
+
+    @app.get("/api/context", dependencies=[Depends(auth)])
+    def get_context(chat_id: str = "", session_id: str = "", folder: str = ""):
+        return engine.context(chat_id if CHAT_ID.match(chat_id) else "", session_id if SESSION_ID.match(session_id) else None, folder)
 
     @app.get("/api/pull-request", dependencies=[Depends(auth)])
     def get_pull_request(folder: str = ""):

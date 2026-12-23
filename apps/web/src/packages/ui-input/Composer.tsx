@@ -5,6 +5,7 @@ import {
 } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
+import { ContextRing } from '../ui-layout/ContextPanel'
 import { ModelPicker } from '../ui-model-selection/ModelPicker'
 import { effortLabel, effortSupport } from '../ui-model-selection/effort'
 import { api, type FileHit, type Thinking } from '../connection/api'
@@ -326,6 +327,7 @@ export function Composer() {
             {dictation.phase !== 'idle' && dictation.progress?.phase !== 'loading' && <span className="dictation-status" role="status">
               {dictation.phase === 'recording' ? 'Recording · click mic to finish' : dictation.phase === 'requesting' ? 'Opening microphone…' : dictation.progress?.phase === 'transcribing' ? 'Transcribing locally…' : 'Preparing dictation…'}
             </span>}
+            <ContextRing />
             <button type="button" className={`mic-btn${dictation.phase === 'recording' ? ' recording' : ''}`}
               onClick={() => void dictation.toggle()} disabled={streaming || (dictation.phase !== 'idle' && dictation.phase !== 'recording')}
               aria-label={dictation.phase === 'recording' ? 'Finish dictation' : 'Dictate a message'}

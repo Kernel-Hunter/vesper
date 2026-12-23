@@ -59,6 +59,7 @@ RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per 
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed context window when the provider does not say
 HISTORY_SHARE = 0.6              # part of the window the history may fill; the rest is prompt, tools and the answer
 CHARS_PER_TOKEN = 3.5            # rough, on the safe side for code
+LOWEST_COUNT, HIGHEST_COUNT = 0.4, 5  # a provider's count this far from our estimate left something out, or is not a count
 OLD_OUTPUT_CHARS = 1_200         # tool output from earlier turns is cut to this when space runs out
 RECENT_OUTPUTS = 3               # tool results of the current turn that are never shortened
 KEEP_TURNS = 2                   # latest turns kept word for word when older ones are summarized
@@ -335,24 +336,60 @@ def _size(m: BaseMessage) -> int:
     return len(text_of(m.content)) + sum(len(str(c.get("args", ""))) + 40 for c in (getattr(m, "tool_calls", None) or []))
 
 
-def context_report(messages: list[BaseMessage], workspace: Workspace, provider: str = "", model: str = "",
-                   window: int | None = None) -> dict:
-    """Estimate the retained text, prompt and tool schemas for the next model call.
+FIXED_PARTS = ("system", "instructions", "memory", "skills", "repo_map", "tools", "mcp_tools")  # sent with every call
+HISTORY_PARTS = ("conversation", "tool_results", "summary")
 
-    This is not a tokenizer or a provider count: image, protocol and hidden reasoning tokens
-    vary by provider. Only aggregate sizes leave the engine, never instructions or schemas.
-    """
+
+def fixed_sizes(workspace: Workspace) -> dict[str, int]:
+    """Characters of what is sent with every model call: the system prompt by source, and the tools."""
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
+    from vesper.prompts import prompt_parts
+    from vesper.subagents import make_tool
+
+    parts = prompt_parts(workspace.root, workspace.confined)
+    whole = agent_system_prompt(workspace.root, workspace.mode == "plan", workspace.confined, parts)
+    sizes = {k: len(v) for k, v in parts.items()}
+    sizes["system"] = len(whole) - sum(sizes.values())
+    sizes["tools"] = sizes["mcp_tools"] = 0
+    for t in [*workspace.tools(), make_tool(None)]:  # the helper tool joins the others in every session
+        key = "mcp_tools" if t.name.startswith("mcp__") else "tools"
+        sizes[key] += len(json.dumps(convert_to_openai_tool(t), ensure_ascii=False)) + 2
+    return {k: sizes[k] for k in FIXED_PARTS}
+
+
+def _basis_for(basis, provider: str, model: str) -> dict | None:
+    """What was measured at the last answer, when it is sound and about this model."""
+    if not isinstance(basis, dict) or (basis.get("provider"), basis.get("model")) != (provider, model):
+        return None
+    fixed, tokens, chars = basis.get("fixed"), basis.get("tokens"), basis.get("chars")
+    if not isinstance(fixed, dict) or set(fixed) != set(FIXED_PARTS) or not all(type(n) is int and n >= 0 for n in fixed.values()) or not any(fixed.values()):
+        return None
+    sound = type(tokens) is int and type(chars) is int and chars > 0 and LOWEST_COUNT <= tokens * CHARS_PER_TOKEN / chars <= HIGHEST_COUNT
+    return {"fixed": fixed, "tokens": tokens if sound else None, "chars": chars if sound else 0}
+
+
+def context_report(messages: list[BaseMessage], workspace: Workspace, provider: str = "", model: str = "",
+                   window: int | None = None, *, source: str | None = None, fixed: dict[str, int] | None = None,
+                   basis: dict | None = None) -> dict:
+    """How full the model's window is, and with what.
+
+    Measured is what the next call would send: a chat too long for the window is cut to fit first.
+    `basis` is what the provider counted at the last answer next to the length of the same text
+    (`Session._count`). Nothing changed since: its count is the answer (`exact`). Otherwise the estimate
+    is corrected by how far off it was then. Without a count it stays an estimate from the text.
+    `free` is what the conversation can still take before older turns are summarized, `reserved` the
+    part kept for the answer. Only sizes leave the engine, never instructions or schemas.
+    """
     from vesper import providers as prov
 
-    known_window, source = prov.context_window(provider, model)
-    if window is not None and window != known_window:
-        source = "assumed"
-    window = window if window is not None else known_window
-    chars = {"instructions": len(agent_system_prompt(workspace.root, workspace.mode == "plan", workspace.confined)),
-             "tools": len(json.dumps([convert_to_openai_tool(t) for t in workspace.tools()], ensure_ascii=False)),
-             "conversation": 0, "tool_results": 0, "summary": 0}
+    if window is None or source is None:
+        known_window, known_source = prov.context_window(provider, model, quick=True)
+        source = source or (known_source if window in (None, known_window) else "assumed")
+        window = window if window is not None else known_window
+    basis = _basis_for(basis, provider, model)
+    chars = {**(fixed or (basis or {}).get("fixed") or fixed_sizes(workspace)), **dict.fromkeys(HISTORY_PARTS, 0)}
+    messages, cut = fit_history(messages, int(window * HISTORY_SHARE * CHARS_PER_TOKEN))
     for message in messages:
         if isinstance(message, HumanMessage) and text_of(message.content).startswith(SUMMARY_OPEN):
             key = "summary"
@@ -361,11 +398,39 @@ def context_report(messages: list[BaseMessage], workspace: Workspace, provider: 
         else:
             key = "conversation"
         chars[key] += _size(message)
-    breakdown = {key: math.ceil(value / CHARS_PER_TOKEN) for key, value in chars.items()}
-    history = sum(breakdown[k] for k in ("conversation", "tool_results", "summary"))
-    return {"used": sum(breakdown.values()), "window": window, "window_source": source,
+    parts = {key: math.ceil(value / CHARS_PER_TOKEN) for key, value in chars.items()}
+    estimate, budget = sum(parts.values()), int(window * HISTORY_SHARE)
+    left = 0 if cut else max(0, budget - sum(parts[k] for k in HISTORY_PARTS))  # cut: the next message starts with a summary
+    exact, whole = False, sum(chars.values())
+    if basis and basis["tokens"] is not None:
+        exact = whole == basis["chars"]
+        used = basis["tokens"] if exact else round(whole * basis["tokens"] / basis["chars"])
+        ratio = used / estimate
+        parts = {k: int(n * used / estimate) for k, n in parts.items()}
+        parts[max(parts, key=parts.get)] += used - sum(parts.values())  # what rounding down lost
+        left = int(left * ratio)
+    used = sum(parts.values())
+    free = min(left, max(0, window - used))
+    return {"used": used, "window": window, "window_source": source, "exact": exact,
             "provider": provider, "model": model or (prov.PROVIDERS[provider].chat_model if provider in prov.PROVIDERS else ""),
-            "history": history, "history_budget": int(window * HISTORY_SHARE), "breakdown": breakdown}
+            "history": sum(parts[k] for k in HISTORY_PARTS), "history_budget": budget,
+            "free": free, "reserved": max(0, window - used - free), "breakdown": parts}
+
+
+def _pieces(llm, prompt: list[BaseMessage], tries: int = 3) -> Iterator[BaseMessage]:
+    """A streamed answer outside a turn. A model that refuses one of Vesper's optional settings is asked again without it."""
+    began = False
+    try:
+        for piece in llm.stream(prompt):
+            began = True
+            yield piece
+    except Exception as exc:  # noqa: BLE001 - perhaps only a setting it does not take
+        from vesper import providers as prov
+
+        fixed = prov.adapt(llm, exc) if tries and not began else None
+        if fixed is None:
+            raise
+        yield from _pieces(fixed, prompt, tries - 1)
 
 
 def _shorter(m: ToolMessage, body: str) -> ToolMessage:
@@ -647,6 +712,11 @@ class Session:
         self.key_index = 0                          # which of the provider's keys is in use (rotation)
         self._agent = None
         self._agent_key = None
+        self._basis: dict | None = None             # what the provider counted at the last answer (`_count`)
+        self._sent: int | None = None               # characters of conversation in the latest model call
+        self._pictures = False                      # this turn shows pictures, which later turns do not send again
+        self._fixed: tuple | None = None            # (agent key, sizes) of what every call carries
+        self._source_of: tuple | None = None        # (provider, model, window) and where that window came from
         self._pending: list[tuple[str, dict]] = []  # events raised by tools while the agent runs
         self._turn_id = 0                           # groups the file copies kept for undo
         self._copies: list[tuple[int, str, bytes | None]] = []  # (turn, path, old bytes), newest last
@@ -686,6 +756,7 @@ class Session:
             if row:
                 self.id, self.title, self._saved = row["id"], row["title"], True
                 self.history = repair_history(store.load_messages(self.id))
+                self._basis = (store.last_usage(self.id) or {}).get("basis")
 
     # ---------------------------------------------------------------- setup
     def set_llm(self, llm, provider: str = "", model: str = "", context_tokens: int | None = None) -> None:
@@ -704,6 +775,7 @@ class Session:
         self.tokens = {"input": 0, "output": 0, "cached": 0, "context": 0}
         self._copies, self._undone, self.workspace.tasks = [], [], []
         self._by_command, self._gone = {}, (set(), set())
+        self._basis = None
 
     def _mcp_servers(self) -> list:
         """Start this folder's MCP servers (once per process) and give their tools to the agent.
@@ -823,6 +895,7 @@ class Session:
                             continue
                         raise Halted from exc
                     raise
+            session._sent = sum(map(_size, request.messages))  # once answered, so it belongs to the count that came with it
             example_retry = False
             for _attempt in range(2):
                 msg = response if isinstance(response, AIMessage) else next(
@@ -859,6 +932,7 @@ class Session:
                 from vesper.attachments import human_content
 
                 names = ", ".join(str(b.get("id", "")).removeprefix("attachment:") for b in shots)
+                session._pictures = True
                 shown = HumanMessage(human_content(f"[Images from your tool calls: {names}]", shots),
                                      additional_kwargs={IMAGES_KEY: True})
                 if not texts:
@@ -1091,6 +1165,45 @@ class Session:
         return [_shorter(m, CLEARED) if isinstance(m, ToolMessage) and m.tool_call_id in self._cleared else m
                 for m in self.history]
 
+    def _sizes(self) -> dict[str, int]:
+        """What every call carries, measured once per agent: its prompt and tools are fixed when it is built."""
+        if self._agent is None:
+            return fixed_sizes(self.workspace)
+        if self._fixed is None or self._fixed[0] is not self._agent:
+            self._fixed = (self._agent, fixed_sizes(self.workspace))
+        return self._fixed[1]
+
+    def _count(self) -> None:
+        """Remember what the provider counted for the latest answer, next to the length of the same text."""
+        view, fixed = self._sent_view(), self._sizes()
+        new = {"provider": self.provider, "model": self.model, "tokens": None, "chars": 0, "fixed": fixed}
+        at = next((i for i in range(len(view) - 1, -1, -1) if isinstance(view[i], (AIMessage, HumanMessage))), 0)
+        used = getattr(view[at], "usage_metadata", None) if view else None
+        if used and used.get("input_tokens") and not self._pictures:
+            hidden = (used.get("output_token_details") or {}).get("reasoning") or 0  # not sent back
+            sent = self._sent if self._sent is not None else sum(map(_size, view[:at]))
+            new["tokens"] = used["input_tokens"] + max(0, (used.get("output_tokens") or 0) - hidden)
+            new["chars"] = sum(fixed.values()) + sent + _size(view[at])
+        if (_basis_for(new, self.provider, self.model) or {}).get("tokens") is None:
+            old = _basis_for(self._basis, self.provider, self.model)
+            if old is not None and old["tokens"] is not None:
+                return  # an earlier count still says how far off the estimate is
+        self._basis = new
+
+    def context(self) -> dict:
+        """How full the window is now (`context_report`)."""
+        from vesper import providers as prov
+
+        about = (self.provider, self.model, self.context_tokens)
+        if self._source_of is None or self._source_of[0] != about:  # asked once: the saved list can change under a chat
+            window, source = prov.context_window(self.provider, self.model, quick=True)
+            self._source_of = (about, source if window == self.context_tokens else "assumed")
+        fixed = None if self._agent is None and _basis_for(self._basis, self.provider, self.model) else self._sizes()
+        report = context_report(self._sent_view(), self.workspace, self.provider, self.model, self.context_tokens,
+                                source=self._source_of[1], fixed=fixed, basis=self._basis)
+        self.tokens["context"] = report["used"]
+        return report
+
     def _clear_old(self) -> bool:
         """Stop sending older tool output: that of turns before the latest KEEP_TURNS, and of more
         recent ones too until what is sent is at most CLEAR_TO of the budget, so one clearing
@@ -1124,7 +1237,7 @@ class Session:
         for llm in [m for m in (self.small_llm, self._llm) if m is not None]:
             try:
                 reply = None  # streamed: some providers refuse a long non-streaming request
-                for piece in llm.stream(prompt):
+                for piece in _pieces(llm, prompt):
                     reply = piece if reply is None else reply + piece
                 if reply is not None and split_thinking(text_of(reply.content))[1].strip():
                     break
@@ -1136,13 +1249,12 @@ class Session:
         summary = split_thinking(text_of(reply.content))[1].strip() if reply is not None else ""
         if not summary:
             return False
-        before = sum(map(_size, self.history))
+        before = self.context()["used"]
         self.history = [HumanMessage(f"{SUMMARY_OPEN}\n{summary}\n</summary>"), AIMessage(SUMMARY_ACK), *self.history[cut:]]
         used = getattr(reply, "usage_metadata", None) or {}
         self.tokens["input"] += used.get("input_tokens", 0)
         self.tokens["output"] += used.get("output_tokens", 0)
-        self.tokens["context"] = int(sum(map(_size, self.history)) / CHARS_PER_TOKEN)
-        self._log("compact", detail={"before": int(before / CHARS_PER_TOKEN), "after": self.tokens["context"]})
+        self._log("compact", detail={"before": before, "after": self.context()["used"]})
         self.workspace.forget_reads()
         self._start_source = "compact"  # what a SessionStart hook gave was summarized away
         self._save()
@@ -1154,7 +1266,7 @@ class Session:
         prompt = [SystemMessage(ASIDE_PROMPT),
                   HumanMessage(f"<conversation>\n{_render(self.history)}\n</conversation>\n\nQuestion: {hide_keys(question)}")]
         whole, sent = None, ""
-        for piece in self._llm.stream(prompt):
+        for piece in _pieces(self._llm, prompt):
             whole = piece if whole is None else whole + piece
             answer = split_thinking(text_of(whole.content))[1].lstrip()
             yield answer[len(sent):] if answer.startswith(sent) else ""
@@ -1987,6 +2099,7 @@ class Session:
                                            additional_kwargs=typed)]
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
+        self._pictures, self._sent = bool(images), None
 
         def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])
@@ -2105,6 +2218,9 @@ class Session:
                     final = chunk.get("messages")
                     if final:
                         keep(final)  # every finished step is saved, so a crash or force quit loses little
+                        if isinstance(final[-1], AIMessage):
+                            self._count()
+                            yield "context", self.context()
                         if isinstance(final[-1], ToolMessage) and (reached := spent.reason()):
                             break
             yield from self._drain()
@@ -2161,13 +2277,14 @@ class Session:
     def _usage(self, final: list[BaseMessage], sent: int, started: float, tools: int) -> dict:
         """Sum each model call, estimating only the fields a provider did not report."""
         # What the model gets: cleared output counts as its short note, not as the saved text.
-        report = context_report(self._sent_view(), self.workspace, self.provider, self.model, self.context_tokens)
+        self._count()
+        report = self.context()
         # The graph may have trimmed messages; a stale positional offset can miss model calls.
         start = next((i + 1 for i in range(len(final) - 1, -1, -1) if isinstance(final[i], HumanMessage)), sent)
         inp = out = cached = 0
         estimated = False
         last_call = None
-        overhead = report["breakdown"]["instructions"] + report["breakdown"]["tools"]
+        overhead = math.ceil(sum(self._sizes().values()) / CHARS_PER_TOKEN)
         for i in range(start, len(final)):
             m = final[i]
             if not isinstance(m, AIMessage):
@@ -2196,7 +2313,6 @@ class Session:
         self.tokens["input"] += inp
         self.tokens["output"] += out
         self.tokens["cached"] += cached
-        self.tokens["context"] = report["used"]
         cost = None
         try:
             from vesper import providers as prov
@@ -2209,5 +2325,5 @@ class Session:
             self.tokens["cost"] = round(self.tokens.get("cost", 0.0) + cost, 6)
         return {"input": inp, "output": out, "cached": cached, "context": report["used"], "estimated": estimated,
                 "cost": cost, "total_cost": self.tokens.get("cost") if cost is not None else None,
-                "context_report": report, "last_call": last_call,
+                "context_report": report, "basis": self._basis, "last_call": last_call,
                 "seconds": round(time.monotonic() - started, 1), "tools": tools}

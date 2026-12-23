@@ -148,7 +148,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `/btw` | a quick question on the side, answered from the conversation and not added to it |
 | `/copy` | copy the last answer; `/copy code` its last code block, `/copy code 2` the second |
 | `/diff` | what this conversation changed in your files; `/diff NAME` for one file |
-| `/context` | what fills the model's context window |
+| `/context` | what fills the model's context window: system prompt, instructions, memory, skills, tools, messages, and the room left |
 | `/fork` | continue in a copy of the conversation; the original stays as it is |
 | `/goal all tests pass` | work on until that is true |
 | `/init` | look at the project and write an `AGENTS.md` for it |
@@ -698,7 +698,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.56.0
+      - uses: Kernel-Hunter/vesper@v0.57.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -848,7 +848,10 @@ servers in use. Changes lists what git sees since the last commit, whether Vespe
 or you changed it; there you review, commit with your own message, push and open a pull
 request, and see its CI checks when the `gh` command is signed in. Tasks has the task list
 and the commands still running, with Stop. Context shows how full the model's context is and
-what fills it.
+what fills it: the system prompt, your instructions, memory, skills, tools, messages and tool
+results, the free space, and the part kept for the answer. The numbers are the provider's own
+count after each step; `~` marks an estimate made from the text. The ring beside the message
+box shows the same with the panel closed.
 
 Type `/` in the message box for commands such as
 `/rename`, `/delete`, `/model`, `/undo` and `/compact`. The Transcript button in the top bar (`Cmd+O` or `Ctrl+O`) opens every

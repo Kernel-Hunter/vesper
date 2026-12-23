@@ -7,6 +7,15 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.57.0
+
+- [ ] * Click the ring beside the microphone: the Context details open above the message box, inside the window, also
+      in a narrow window. Escape and a click elsewhere close them.
+- [ ] * Send a message with your usual model: during the answer the numbers move, and after it there is no `~` before the total.
+- [ ] The same with a local server (LM Studio, llama.cpp or Colibri). If the total keeps its `~`, note which server and version.
+- [ ] Pick another model in an open chat: the size of the window changes at once.
+- [ ] `/context` in Windows Terminal and in `cmd.exe`: the bars line up.
+
 ## 0.56.0
 
 - [ ] * Have Vesper change one file in three places far apart, in a file with CRLF line endings. Open Review and click

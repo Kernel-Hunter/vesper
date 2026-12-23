@@ -73,7 +73,7 @@ def test_context_says_what_fills_the_window(app, capsys):
     capsys.readouterr()
     app.command("/context")
     out = capsys.readouterr().out
-    for word in ("instructions", "tools", "conversation", "tool results", "free"):
+    for word in ("system prompt", "tools", "messages", "tool results", "free space", "kept for the answer"):
         assert word in out
 
 
