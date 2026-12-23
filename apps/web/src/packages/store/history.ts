@@ -4,13 +4,6 @@ import type { Msg } from './store'
 /** Kept per tool call in saved chats. */
 export const MAX_TOOL_OUTPUT = 4000
 
-/** The start of a long output, with the last line that names the files a command changed: undo needs it. */
-export function shortOutput(output: string): string {
-  if (output.length <= MAX_TOOL_OUTPUT) return output
-  const changed = /\n\[changed: .+\]$/m.exec(output)
-  return output.slice(0, MAX_TOOL_OUTPUT) + (changed && changed.index >= MAX_TOOL_OUTPUT ? changed[0] : '')
-}
-
 // Also the engine's chat id, so only letters, digits and dashes.
 export const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -46,7 +39,7 @@ export function turnsToMessages(turns: Turn[]): Msg[] {
       else {
         msg.tools.push({
           id: part.id || uid(), name: part.name, args: part.args ?? {}, at: msg.text.length, n,
-          output: shortOutput(part.output ?? 'Stopped before it finished.'), ok: part.ok ?? false,
+          output: (part.output ?? 'Stopped before it finished.').slice(0, MAX_TOOL_OUTPUT), ok: part.ok ?? false,
         })
       }
     }

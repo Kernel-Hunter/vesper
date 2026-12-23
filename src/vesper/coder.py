@@ -1162,8 +1162,10 @@ class Session:
                 pass
         return True
 
-    def _on_command(self, changes: list | None) -> None:
+    def _on_command(self, changes: list | None, missed: list[str]) -> None:
         """A command changed these files (shellwatch.Change). They count for undo, not as edits: no checks, no commit."""
+        from vesper import shellwatch
+
         if changes is None:
             self._pending.append(("notice", {"text": "That command changed too many files to keep copies: undo does not cover it."}))
             return
@@ -1171,10 +1173,13 @@ class Session:
             key = (self._turn_id, str(c.path))
             if not any((turn, p) == key for turn, p, _ in self._copies):
                 if not self._keep(c.path, c.before):
+                    missed = [*missed, c.path.name]
                     continue
                 self._by_command[key] = (c.after, c.mode)
             elif key in self._by_command:
-                self._by_command[key] = (c.after, self._by_command[key][1])
+                after, mode = self._by_command[key]
+                # Not what the last command left: the user worked on it in between, so undo must not decide.
+                self._by_command[key] = (c.after if shellwatch.mark(c.before) == after else shellwatch.MIXED, mode)
             else:
                 continue  # the agent edited it earlier in this turn, and that copy is older
             if self.store is not None and self._saved:
@@ -1182,29 +1187,51 @@ class Session:
                     self.store.mark_command(self.id, *key, *self._by_command[key])
                 except Exception:  # noqa: BLE001
                     pass
+        if missed:
+            more = f" and {len(missed) - 5} more" if len(missed) > 5 else ""
+            self._pending.append(("notice", {"text": f"That command also changed files that undo does not cover: {', '.join(missed[:5])}{more}."}))
 
     def _command_files(self) -> dict[tuple[int, str], tuple[str, int]]:
         if self.store is not None and self._saved:
             return self.store.command_files(self.id)
         return dict(self._by_command)
 
-    def _put_back(self, rows: list[tuple[int, str, bytes | None]]) -> tuple[list[str], str]:
-        """Writes the oldest copy of every file in `rows`. (paths, what was left alone and why)"""
+    def _put_back(self, rows: list[tuple[int, str, bytes | None]], force: bool = False) -> tuple[list[str], str]:
+        """Writes the oldest copy of every file in `rows`. (paths, what the user should know)
+
+        Nothing is lost: what is replaced or removed, and old versions that could not go back, are kept by
+        `shellwatch.Rescue`. `force`: also a file that changed again after a command (the user chose this file).
+        """
         from vesper import shellwatch
 
         by_command, first, last = self._command_files(), {}, {}
         for turn, path, before in sorted(rows, key=lambda r: r[0]):
             first.setdefault(path, (turn, before))
             last[path] = turn
-        paths, kept = [], []
+        rescue, paths, todo, changed, blocked, removed = shellwatch.Rescue(), [], [], [], [], []
         for path, (turn, before) in first.items():
-            target = Path(path)
-            after = by_command.get((last[path], path))
-            if after is not None and shellwatch.digest(target) != after[0]:
-                kept.append(target.name)  # somebody worked on it after the command: do not lose that
+            target, after = Path(path), by_command.get((last[path], path))
+            if not shellwatch.replaceable(target):
+                blocked.append(target.name)
+            elif shellwatch.digest(target) == shellwatch.mark(before):
+                paths.append(path)  # it is back already
                 continue
+            elif after is not None and not force and shellwatch.digest(target) != after[0]:
+                changed.append(target.name)
+            else:
+                todo.append((path, turn, before))
+                continue
+            if before is not None:
+                rescue.write(target.name, before)
+        for path, _, before in todo:  # every copy first: when one fails, nothing has changed yet
+            if before is not None and os.path.lexists(path):
+                rescue.copy(Path(path))
+        for path, turn, before in todo:
+            target = Path(path)
             if before is None:
-                target.unlink(missing_ok=True)
+                rescue.take(target)
+                if (turn, path) in by_command:
+                    removed.append(target.name)
             else:
                 gone = not target.exists()
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -1213,7 +1240,19 @@ class Session:
                 if gone and mode and os.name != "nt":
                     target.chmod(mode)
             paths.append(path)
-        return paths, (f"Left alone, because it changed again after the command: {', '.join(kept)}." if kept else "")
+
+        def some(names: list[str]) -> str:
+            return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        said = []
+        if changed:
+            said.append(f"Left alone, because it changed again after the command: {some(changed)}.")
+        if blocked:
+            said.append(f"Left alone, because a link or a folder is in its place now: {some(blocked)}.")
+        if (changed or blocked) and rescue.folder is not None and (rescue.folder / "before").exists():
+            said.append(f"The old version is in {rescue}/before.")
+        if removed:
+            said.append(f"New files are in {rescue}/removed: {some(removed)}.")
+        return paths, " ".join(said)
 
     def undo(self) -> list[str]:
         """Put files back to how they were before the latest turn that changed any.
@@ -1298,12 +1337,9 @@ class Session:
         baselines = self._baselines()
         if path not in baselines:
             return False
-        before, target = baselines[path], Path(path)
-        if before is None:
-            target.unlink(missing_ok=True)
-        else:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(before)
+        paths, note = self._put_back([r for r in self._checkpoint_rows() if r[1] == path], force=True)
+        if not paths:
+            raise OSError(note)
         self._copies = [r for r in self._copies if r[1] != path]
         if self.store is not None and self._saved:
             self.store.delete_checkpoints_for_path(self.id, path)

@@ -10,11 +10,12 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 ## 0.55.0
 
 - [ ] * In a git repository, ask Vesper to run `del README.md`, then to run a formatter or a script that rewrites
-      a few files. Each result ends with `[changed: ...]`, the answer gets the undo button, and undo brings the
+      a few files. The first line of each result ends with `[changed: ...]`, the answer gets the undo button, and undo brings the
       files back byte for byte: compare with `git status` and `git diff`, with `core.autocrlf` true and false.
 - [ ] The same with a name that has a space or é, in a deep folder, and with a path over 200 characters.
-- [ ] Undo while an editor or a server holds one of the files open: the message names the problem, and nothing
-      is half restored.
+- [ ] Undo after a command made a new file: the message names a folder in `~/.vesper/undone`, and the file is in it.
+- [ ] Undo while an editor or a server holds one of the files open: the message names the problem, and a
+      second undo after closing it finishes the job.
 - [ ] No console window flashes before or after a command in the desktop app, and commands do not feel slower.
 
 ## 0.54.0

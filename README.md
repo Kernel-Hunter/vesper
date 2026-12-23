@@ -194,13 +194,16 @@ file the last round of edits touched, including files it created, and tells the 
 your next message.
 
 In a git repository this includes files that a command changed: a formatter, a script, an
-`rm`, a `git checkout -- .` over your uncommitted work. The command's output ends with a line
-such as `[changed: src/app.py, notes.txt]`. A file that changed again after the command is left
+`rm`, a `git checkout -- .` over your uncommitted work. The first line of the command's result
+names them: `exit code 0 [changed: src/app.py, notes.txt]`. A file that changed again after the command is left
 alone and named. Undo goes by what changed while the command ran, so a file you saved in your
 editor during a long command counts as part of it.
 
-Undo does not cover files that git ignores, caches, files that look like secrets, background
-commands, a command that changed more than 500 files, or a command that moved git itself (a
+Undo destroys nothing. Whatever it replaces or removes goes to a new folder in `~/.vesper/undone/`
+first and stays there for 30 days; so does an old version it could not put back.
+
+Undo does not cover files that git ignores, caches, files that look like secrets (Vesper says so
+when a command changes one), links, files over 5 MB, background commands, a command that changed more than 500 files, or a command that moved git itself (a
 commit, a checkout of another branch, a stash). In a repository so large that looking at it takes
 more than a second, commands are not covered either. What a command did outside the repository, a
 database migration for example, stays as it is.

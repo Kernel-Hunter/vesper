@@ -16,9 +16,9 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
   return { add, del }
 }
 
-/** Whether a step changed files that undo can put back: an edit, or a command that says so in its last line. */
+/** Whether a step changed files that undo can put back: an edit, or a command whose first line says so. */
 export function changedFiles(step: ToolStep): boolean {
-  if (step.name === 'run_command') return /^\[changed: .+\]$/m.test(step.output ?? '')
+  if (step.name === 'run_command') return /^[^\n]* \[changed: [^\n]+\](\n|$)/.test(step.output ?? '')
   return (step.name === 'edit_file' || step.name === 'write_file') && !!step.ok
 }
 

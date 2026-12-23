@@ -204,7 +204,7 @@ class Workspace:
     on_output: Callable[[str], None] | None = None      # a line of output from a running command
     on_rule: Callable[[str, str], None] | None = None   # the user saved a rule: (config key, rule)
     on_change: Callable[[Path, bytes | None], None] | None = None  # a file is about to change (its old bytes)
-    on_command: Callable[[list | None], None] | None = None  # files a command changed (shellwatch); None: too many to keep
+    on_command: Callable[[list | None, list], None] | None = None  # files a command changed (shellwatch), and those not kept
     on_tasks: Callable[[list], None] | None = None      # the agent updated its task list
     always: set[str] = field(default_factory=set)       # "edit", or exact commands, allowed for this session
     sandbox: bool | None = None  # auto-edit runs unlisted commands in a sandbox; None: config "sandbox" (on)
@@ -852,16 +852,16 @@ class Workspace:
             if before is not None:  # also after Stop: half of the work is still a change
                 files = self._report_changes(before)
         if self.stopped:
-            raise ToolError(f"The user stopped this command.\n{_middle(text)}".rstrip() + files)
+            raise ToolError(f"The user stopped this command.{files}\n{_middle(text)}".rstrip())
         if code is None:
-            return f"Error: the command did not finish within {timeout} s and was stopped.\n{_middle(text)}".rstrip() + files
+            return f"Error: the command did not finish within {timeout} s and was stopped.{files}\n{_middle(text)}".rstrip()
         hint = ""
         if boxed:
             from vesper import sandbox as sb
 
             hint = sb.note(code, text)
         text = _middle(text).strip()
-        return (f"exit code {code}\n{text}" if text else f"exit code {code} (no output)") + hint + files
+        return (f"exit code {code}{files}\n{text}" if text else f"exit code {code} (no output){files}") + hint
 
     def _look(self, command: str):
         """The state of the repository before `command`, for undo. None when it only reads or nobody asks."""
@@ -879,21 +879,22 @@ class Workspace:
         return state
 
     def _report_changes(self, before) -> str:
-        """Hands what the command changed to `on_command`. Returns a last line for the output that names it."""
+        """Hands what the command changed to `on_command`. Returns the end of the result's first line."""
         from vesper import shellwatch
 
         try:
-            changes = shellwatch.changed(before)
+            changes, missed = shellwatch.changed(before)
+            if changes or missed:
+                self.on_command(changes, missed)
             if not changes:
                 return ""
-            self.on_command(changes)
         except shellwatch.TooMuch:
-            self.on_command(None)
+            self.on_command(None, [])
             return ""
         except Exception:  # noqa: BLE001
             return ""
-        names = [c.path.relative_to(before.repo).as_posix() for c in changes]
-        return f"\n[changed: {', '.join(names[:8])}{f' and {len(names) - 8} more' if len(names) > 8 else ''}]"
+        names = [" ".join(c.path.relative_to(before.repo).as_posix().split()) for c in changes]
+        return f" [changed: {', '.join(names[:8])}{f' and {len(names) - 8} more' if len(names) > 8 else ''}]"
 
     def _run(self, command: str, timeout: int, boxed: bool = False) -> tuple[int | None, str]:
         """Runs `command` in a shell. Returns (exit code, output); the code is None after a timeout.
