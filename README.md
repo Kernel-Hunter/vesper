@@ -422,6 +422,9 @@ with a dropped connection, a bad request or a prompt that is too long; those sto
 with the error. Turn switching off with `/fallback off` in the terminal, or Settings,
 Models, "Switch models automatically" in the app. With it off, a rate limit stops the turn.
 
+A lost connection or a provider that is down is another matter: Vesper tries the same model
+again after 2, 5, 10 and 20 seconds, and says so.
+
 The order is built from the keys you have. Your own model comes first, then the strongest
 paid model each of your other keys can use, then free models ranked from strongest to
 weakest (OpenRouter `:free` models, and the free plans of Groq, Cerebras, Google, NVIDIA

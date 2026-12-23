@@ -26,6 +26,9 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
       and the text is back in the message box after closing it. `/sound on` plays a sound.
 - [ ] `vesper --max-time 5 --mode yolo "run: ping -n 60 127.0.0.1"` ends after about 5 seconds, no
       `ping.exe` is left, and `echo %ERRORLEVEL%` says 3.
+- [ ] Read-only git commands: in Ask mode have it run `git log --out^put=x.txt`. It must ask.
+- [ ] Dropped connection: turn Wi-Fi off during an answer. Vesper says it tries again in 2 s; turn Wi-Fi on
+      and the answer comes.
 - [ ] Questions: say "ask me which database to use, with three options". In the terminal a number, own words
       and Enter (skip) each work; in the app a click, own words and Skip; in Telegram a button and a typed answer.
 - [ ] Instructions: a `web\AGENTS.md` below the project is shown to Vesper when it first reads a file in
