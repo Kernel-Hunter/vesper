@@ -2090,7 +2090,8 @@ def _sum_cost(a: dict, b: dict) -> float | None:
 
 
 def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resume: dict | None = None,
-               json_out: bool = False, limits=None, schema: dict | None = None) -> int:
+               json_out: bool = False, limits=None, schema: dict | None = None,
+               piped: str = "") -> int:
     """`vesper "question"`: the answer on stdout, tool activity on stderr, no prompts.
 
     Nobody can answer an approval prompt here, so in "ask" mode edits and commands are refused.
@@ -2151,7 +2152,11 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
         session.switcher = make_switcher(cfg)  # a limit must not stop a one-shot, scheduled or CI run
         from vesper.commands import expand
 
-        message, images = attach_mentions(ws, expand(root, question) or question, err_console)
+        message, images = attach_mentions(ws, expand(root, question) or question, err_console) if question else ("", [])
+        if piped:  # `git diff | vesper "write a commit message"`. An @name in it is no file to attach: others may have written it
+            def with_input(text: str) -> str:
+                return f"{text}\n\n<stdin>\n{piped}\n</stdin>" if text else piped
+            message, question = with_input(message), with_input(question)
         if schema is not None:
             from vesper import schema as js
 
@@ -2603,9 +2608,7 @@ def _dispatch(argv: list[str]) -> int:
 
     if one_shot:
         question = " ".join(args.prompt)
-        if piped:  # `git diff | vesper "write a commit message"`: the piped text comes with the question
-            question = f"{question}\n\n<stdin>\n{piped}\n</stdin>" if question else piped
-        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits, schema=schema)
+        return print_mode(root, question, cfg, mode, store, resume, json_out=args.json, limits=limits, schema=schema, piped=piped)
 
     console.print()
     if not trust_folder(root):

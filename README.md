@@ -647,6 +647,44 @@ when it wakes, without catching up on every missed run. On macOS and Linux one l
 and removed with the last. Elsewhere, run `vesper schedule tick` every minute from the
 system's task scheduler.
 
+## Reviews on GitHub
+
+Vesper can review pull requests and answer `@vesper` comments, with your own key and any model.
+Save the key as a repository secret and add `.github/workflows/vesper.yml`:
+
+```yaml
+name: Vesper
+on:
+  pull_request:
+    types: [opened, ready_for_review]
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+jobs:
+  vesper:
+    if: github.event_name == 'pull_request' || contains(github.event.comment.body, '@vesper')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: Kernel-Hunter/vesper@v0.52.0
+        with:
+          model: google/gemini-2.5-flash
+          api_key: ${{ secrets.GEMINI_API_KEY }}
+```
+
+A review has a summary and remarks on the lines they are about. In a comment, `@vesper review` asks
+for a new one and `@vesper why is this loop needed?` gets an answer. Only owners, members and
+collaborators can call it. Drafts and forks are not reviewed by themselves; a maintainer can ask.
+
+Vesper only reads. It cannot edit, push or open web pages there, and the model never gets the
+GitHub token. `instructions` adds what your project cares about, `max_time` and `max_turns` keep the
+bill small, and `dry_run: "true"` writes the answer to the log only.
+
 ## When something does not work
 
 ```bash

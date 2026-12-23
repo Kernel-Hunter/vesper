@@ -36,6 +36,25 @@ jobs:
           VESPER_HOME: ${{ runner.temp }}/vesper-home
         run: vesper -C . "hello" 
 
+  action:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./
+        env:
+          VESPER_FAKE_LLM: "1"
+          VESPER_FAKE_ANSWER: '{"summary": "Checked by the demo model.", "comments": []}'
+        with:
+          model: google/demo
+          api_key: not-a-key
+          dry_run: "true"
+
   web:
     runs-on: ubuntu-latest
     steps:
