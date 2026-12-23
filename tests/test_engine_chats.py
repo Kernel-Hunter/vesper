@@ -398,3 +398,18 @@ def test_a_project_slash_command_sends_its_text_and_the_chat_shows_the_command(e
     sid = next(d for e, d in events if e == "session")["id"]
     first = engine.saved_session(sid)["turns"][0]
     assert first["text"] == "/explain notes.md"  # what the user typed, not the template
+
+
+def test_a_git_action_or_an_undo_does_not_show_the_chat_as_answering(engine, monkeypatch):
+    """The app would block the message box and say that another window is working."""
+    from vesper import gitnet
+
+    seen = []
+
+    def look(*a, **kw):
+        seen.append([row["working"] for row in engine.saved_sessions()])
+
+    monkeypatch.setattr(gitnet, "set_enabled", look)
+    list(engine.stream_answer("one", "w1", []))
+    engine.git_action("w1", None, "auto_on")
+    assert seen == [[False]]

@@ -7,6 +7,21 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.54.0
+
+- [ ] * `@` in the message box of the app and in the terminal: a list of files of the project appears while you
+      type. Try a name in a deep folder, `@src\` and `@src/`, `@C:\Users\`, a name with spaces and one with é.
+      The file you pick is attached (its name shows under your message).
+- [ ] * Settings, Schedules: add a task for two minutes from now and leave the app open. It runs by itself, no
+      console window flashes, and its chat appears in the sidebar. Run now, Pause, Edit and Delete work. Close
+      the app during a run: the run ends or is saved, and nothing named `vesper-engine.exe` is left later.
+- [ ] `vesper-engine.exe --cli schedule list` in the app's `resources\engine` folder prints the list.
+- [ ] The arrow keys, Tab, Enter and a click choose; Escape closes the list and does not stop a running answer.
+- [ ] In a big folder with `node_modules`, typing stays smooth in both.
+- [ ] "Work in a separate copy" on an empty chat, then a first message: the chat takes the message as its
+      name and is listed under its project at once. "Delete copy…" asks in the panel, with no system dialog,
+      and the "Keep it" button has the focus.
+
 ## 0.53.0
 
 - [ ] * The panel beside a chat (desktop app): the folder row shows `~\...` for a folder in your user

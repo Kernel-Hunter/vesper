@@ -526,6 +526,7 @@ class Engine:
             yield "done", {}
             return
 
+        entry["answering"] = True
         events: queue.Queue = queue.Queue()
         closed = threading.Event()
         mine: list[str] = []
@@ -641,8 +642,10 @@ class Engine:
 
         from vesper import attachments as att
 
-        out = att.attach(workspace, [r for r in refs if isinstance(r, str)][:MAX_ATTACHMENTS])
-        att.mentions(workspace, question, out)  # @https://... pages and @Name definitions
+        refs = [r for r in refs if isinstance(r, str)][:MAX_ATTACHMENTS]
+        named = att.named_paths(workspace, question)[:MAX_ATTACHMENTS]
+        out = att.attach(workspace, att.merged(workspace, refs, named))
+        att.mentions(workspace, question, out, skip=set(named))  # @https://... pages and @Name definitions
         for img in images[:att.MAX_IMAGES]:
             name = str(img.get("name") or "pasted image")[:120] if isinstance(img, dict) else "image"
             mime = img.get("mime") if isinstance(img, dict) else None
@@ -752,6 +755,7 @@ class Engine:
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
             raise HTTPException(409, "This chat is still answering. Wait for it or stop it first.")
+        entry["answering"] = False  # the lock is held for a git action or an undo: the app must not show it as working
         return entry, entry["session"]
 
     def undo_chat(self, chat_id: str, session_id: str | None = None) -> tuple[list[str], str]:
@@ -899,7 +903,8 @@ class Engine:
         rows = db.list_sessions(limit, query=query) if db is not None else []
         with self._sessions_lock:
             # A stopped answer whose model call has not returned yet is over for the user: the next message waits for it.
-            working = {entry["session"].id for entry in self._sessions.values() if entry["lock"].locked() and not entry.get("stopping")}
+            working = {entry["session"].id for entry in self._sessions.values()
+                       if entry["lock"].locked() and entry.get("answering") and not entry.get("stopping")}
         copies = str(gitnet.worktrees_home())
         return [{**row, "working": row["id"] in working,
                  # A separate copy belongs to the project it was made from.
@@ -1222,6 +1227,14 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(400, "That folder does not exist.")
         return path
 
+    @app.get("/api/files", dependencies=[Depends(auth)])
+    def get_files(q: str = "", folder: str = ""):
+        """Files and folders that could complete an `@path` in a message."""
+        from vesper import attachments
+        from vesper.workspace import Workspace
+
+        return {"files": attachments.suggest(Workspace(check_folder(folder)), q[:300])}
+
     @app.get("/api/check", dependencies=[Depends(auth)])
     def get_check(folder: str = ""):
         from vesper import checks
@@ -1364,6 +1377,54 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         try:
             return fn(*args)
         except plugins.PluginError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    def schedule_rows(note: str | None = None) -> dict:
+        from vesper import schedules
+
+        now = time.time()
+        return {"schedules": [schedules.describe(r, now) for r in schedules.load()], "background": schedules.job_installed(), "note": note}
+
+    @app.get("/api/schedules", dependencies=[Depends(auth)])
+    def schedules_list():
+        return schedule_rows()
+
+    @app.post("/api/schedules", dependencies=[Depends(auth)])
+    async def schedules_change(request: Request):
+        """{"action": "add" | "change", "name", "prompt", "folder", "when", "mode", "model"?} |
+        {"action": "run" | "pause" | "resume" | "remove", "name"}"""
+        from vesper import schedules
+
+        body = await json_body(request)
+        body = body if isinstance(body, dict) else {}
+        action, name = body.get("action"), body.get("name")
+        fields = {k: body[k] for k in ("prompt", "folder", "when", "mode", "model") if body.get(k) is not None}
+        if not isinstance(name, str) or not all(isinstance(v, str) and len(v) <= 20_000 for v in fields.values()):
+            raise HTTPException(400, "A schedule needs a name, a prompt, a folder and a time.")
+
+        def act() -> dict:
+            note = None
+            if action == "add":
+                schedules.add(name, fields.get("prompt", ""), fields.get("folder", ""), fields.get("when", ""),
+                              fields.get("mode", "ask"), fields.get("model"))
+                note = None if schedules.job_installed() else schedules.install_job()
+            elif action == "change":
+                schedules.change(name, **fields)
+            elif action in ("pause", "resume"):
+                schedules.pause(name, action == "pause")
+            elif action == "run":
+                schedules.start(name)
+            elif action == "remove":
+                schedules.remove(name)
+                if not schedules.load():
+                    schedules.remove_job()
+            else:
+                raise HTTPException(400, "Unknown action.")
+            return schedule_rows(note)
+
+        try:
+            return await run_in_threadpool(act)
+        except (schedules.ScheduleError, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
 
     @app.get("/api/plugins", dependencies=[Depends(auth)])

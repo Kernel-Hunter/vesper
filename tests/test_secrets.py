@@ -164,7 +164,7 @@ def test_scheduled_runs_start_without_the_saved_keys(keyed, monkeypatch):
 
     seen = {}
     monkeypatch.setattr(schedules, "log_path", lambda: keyed / "s.log")
-    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: seen.update(kw) or type("P", (), {"pid": 1})())
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: seen.update(kw) or type("P", (), {"pid": 1, "wait": lambda self: 0})())
     schedules._spawn("x")
     assert "GROQ_API_KEY" not in seen["env"] and seen["env"]["PATH"]
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GitState, PullRequest } from '../connection/api'
-import { checkWords, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
+import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
 
 const git = (more: Partial<GitState> = {}): GitState => ({
   repo: '/r', branch: 'feat/a b', head: '', upstream: true, ahead: 0, behind: 0, remote: true, web: 'https://github.com/me/app', default_branch: 'main',
@@ -43,5 +43,9 @@ describe('the cards beside a chat', () => {
     expect(suggestMessage([], 'Fix the login\nplease')).toBe('Fix the login')
     expect(suggestMessage([], 'a'.repeat(90))).toHaveLength(68)
     expect([5, 65, 3700].map(since)).toEqual(['5s', '1m', '1h 1m'])
+  })
+  it('says what deleting a copy loses', () => {
+    expect(deleteQuestion({ branch: 'vesper/x', lost: [0, 0] })).toBe('Delete this copy and its branch vesper/x? This cannot be undone.')
+    expect(deleteQuestion({ branch: 'vesper/x', lost: [1, 2] })).toBe('Delete this copy and its branch vesper/x, with 1 changed file and 2 unmerged commits? This cannot be undone.')
   })
 })

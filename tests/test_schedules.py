@@ -3,6 +3,7 @@ import datetime as dt
 import json
 import os
 import sys
+import time
 
 import pytest
 
@@ -134,3 +135,129 @@ def test_the_slash_command_adds_in_the_current_folder(tmp_path, jobs, monkeypatc
     app.schedule("")
     assert "notes" in capsys.readouterr().out
     app.schedule("add --nonsense")  # argparse's error is printed, the prompt stays up
+
+
+def test_starting_one_by_hand_and_changing_it(tmp_path, jobs, monkeypatch):
+    started = []
+    monkeypatch.setattr(sc, "_spawn", lambda name: started.append(name) or os.getpid())
+    sc.add("nightly", "Check the build", tmp_path, "daily 03:00", now=at(0, 1))
+    sc.start("nightly")
+    assert started == ["nightly"] and sc.describe(sc.load()[0], time.time())["running"]
+    with pytest.raises(sc.ScheduleError, match="already running"):
+        sc.start("nightly")
+    sc.update("nightly", pid=None, last_run=at(0, 3))
+    # A new time that already passed today waits for tomorrow; it is not a run that was missed.
+    sc.change("nightly", when="daily 08:00", prompt=" New text ", mode="yolo", now=at(1, 9))
+    recipe = sc.load()[0]
+    assert (recipe["when"], recipe["prompt"], recipe["mode"]) == ("daily 08:00", "New text", "yolo")
+    assert not sc.is_due(recipe, at(1, 9, 1)) and sc.is_due(recipe, at(2, 8))
+    for bad in ({"when": "noon"}, {"prompt": " "}, {"mode": "root"}, {"folder": str(tmp_path / "gone")}, {"folder": " "}):
+        with pytest.raises(sc.ScheduleError):
+            sc.change("nightly", **bad)
+    # Nor does a pause count as missed runs when it ends.
+    sc.pause("nightly", True)
+    assert not sc.is_due(sc.load()[0], at(3, 8))
+    sc.pause("nightly", False, now=at(3, 9))
+    assert not sc.is_due(sc.load()[0], at(3, 10)) and sc.is_due(sc.load()[0], at(4, 8))
+
+
+def test_the_packaged_app_starts_runs_with_its_own_program(monkeypatch):
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "/Applications/Vesper.app/Contents/Resources/engine/vesper-engine")
+    monkeypatch.delenv("APPIMAGE", raising=False)
+    assert sc.vesper_command() == [sys.executable, "--cli"] and sc.job_command() == [sys.executable, "--cli"]
+    # An AppImage and an app opened from its disk image are gone from that path after they quit.
+    monkeypatch.setattr(sc.shutil, "which", lambda name: None)
+    monkeypatch.setenv("APPIMAGE", "/home/a/Vesper.AppImage")
+    assert sc.job_command() is None and "while Vesper is open" in sc.install_job()
+    monkeypatch.delenv("APPIMAGE")
+    monkeypatch.setattr(sys, "executable", "/private/var/folders/x/AppTranslocation/y/Vesper.app/vesper-engine")
+    assert sc.job_command() is None
+    monkeypatch.setattr(sc.shutil, "which", lambda name: "/home/a/.local/bin/vesper")
+    assert sc.job_command() == ["/home/a/.local/bin/vesper"]
+
+
+def test_the_engine_passes_terminal_commands_on():
+    import subprocess
+    from pathlib import Path
+
+    entry = Path(__file__).resolve().parent.parent / "packaging" / "engine_entry.py"
+    done = subprocess.run([sys.executable, str(entry), "--cli", "schedule", "list", "--json"], capture_output=True, text=True, timeout=60)
+    assert (done.returncode, done.stdout.strip()) == (0, "[]"), done.stderr
+
+
+def test_the_open_app_starts_what_is_due(tmp_path, jobs, monkeypatch):
+    ticks = []
+    monkeypatch.setattr(sc, "tick", lambda: ticks.append(1) if len(ticks) else ticks.append(1) or 1 / 0)
+    stop = sc.keep_ticking(every=0.02)
+    time.sleep(0.15)
+    assert not ticks  # no recipes: nothing to look at
+    sc.add("a", "x", tmp_path, "hourly")
+    deadline = time.time() + 5
+    while len(ticks) < 3 and time.time() < deadline:
+        time.sleep(0.02)
+    stop.set()
+    assert len(ticks) >= 3  # and one bad round does not end it
+
+
+def test_the_app_manages_schedules(tmp_path, jobs, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from vesper import server
+
+    monkeypatch.setattr(sc, "_spawn", lambda name: os.getpid())
+    client = TestClient(server.create_app("t", engine=server.Engine()), headers={"X-Token": "t", "Host": "127.0.0.1"})
+
+    def post(**body):
+        return client.post("/api/schedules", json=body)
+
+    assert client.get("/api/schedules").json()["schedules"] == []
+    new = {"name": "standup", "prompt": "Sum up", "folder": str(tmp_path), "when": "weekdays 09:00", "mode": "plan"}
+    got = post(action="add", **new).json()
+    assert jobs == ["install"] and got["background"] is True
+    [row] = got["schedules"]
+    assert {k: row[k] for k in new} == {**new, "folder": str(tmp_path.resolve())}
+    assert row["next_at"] > time.time() and not row["running"] and not row["paused"] and row["result"] is None
+    assert post(action="add", **new).status_code == 400
+    assert "Not a schedule" in post(action="add", **{**new, "name": "b", "when": "noon"}).json()["detail"]
+    assert post(action="change", name="standup", when="every 2h").json()["schedules"][0]["when"] == "every 2h"
+    assert post(action="pause", name="standup").json()["schedules"][0]["paused"]
+    assert not post(action="resume", name="standup").json()["schedules"][0]["paused"]
+    assert post(action="run", name="standup").json()["schedules"][0]["running"]
+    assert post(action="nope", name="standup").status_code == 400 and post(action="run", name="gone").status_code == 400
+    assert post(action="add", name=5).status_code == 400 and post(action="change", name="standup", when=3).status_code == 400
+    assert post(action="remove", name="standup").json()["schedules"] == [] and jobs[-1] == "remove"
+
+
+def test_a_run_that_fails_names_its_conversation(tmp_path, jobs, monkeypatch, capsys):
+    from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+
+    from vesper import tui
+
+    class Broken(GenericFakeChatModel):
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, *args, **kwargs):
+            raise RuntimeError("no such model")
+
+    monkeypatch.setenv("VESPER_FAKE_LLM", "1")
+    monkeypatch.setattr(tui, "read_piped", lambda has: "")
+    monkeypatch.setattr(tui, "make_llm", lambda cfg: Broken(messages=iter([]), disable_streaming=True))
+    assert tui.main(["-C", str(tmp_path), "--json", "Say hello"]) == 1
+    last = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert last["type"] == "result" and not last["ok"] and "no such model" in last["error"]
+    from vesper.store import Store
+
+    assert Store().get_session(last["session"])["title"]
+
+
+def test_a_run_that_dies_at_once_does_not_look_busy(tmp_path, jobs, monkeypatch):
+    monkeypatch.setattr(sc, "vesper_command", lambda: [sys.executable, "-c", "pass"])
+    sc.add("a", "x", tmp_path, "hourly")
+    sc.start("a")
+    deadline = time.time() + 10
+    while sc.describe(sc.load()[0], time.time())["running"] and time.time() < deadline:
+        time.sleep(0.05)
+    assert not sc.describe(sc.load()[0], time.time())["running"]
+    assert sc.tick(now=time.time() + 3601) == ["a"]

@@ -175,19 +175,8 @@ SHORTCUTS = [
 ]
 MAX_PIPED_CHARS = 200_000  # text piped into one-shot mode
 STDIN_WAIT_S = 2.0         # how long one-shot mode waits for piped text when it already has a question
-MENTION = re.compile(r"""(?<![\w/])@(?:"([^"]+)"|'([^']+)'|((?:[A-Za-z]:(?=[\\/]))?(?:\\ |[\w./~\-+]|\\(?! ))+))""")
 # Windows terminals paste C:\path or "C:\path with spaces"; macOS and Linux paste /path, '/path' or /path\ with\ spaces.
 DROPPED = re.compile(r"""'((?:/|[A-Za-z]:\\)[^']+)'|"((?:/|[A-Za-z]:\\)[^"]+)"|([A-Za-z]:\\[^\s"']+)|((?:~|/)(?:[^\s\\]|\\ )+)""")
-
-
-def mention_refs(text: str) -> list[str]:
-    """Paths named with @: @src/app.py, @"a folder/with spaces", @my\\ file.txt."""
-    refs = []
-    for m in MENTION.finditer(text):
-        ref = (m.group(1) or m.group(2) or m.group(3).replace("\\ ", " ").rstrip(".,;:"))
-        if ref and ref not in refs:
-            refs.append(ref)
-    return refs
 
 
 def dropped_paths(text: str) -> list[str]:
@@ -547,7 +536,16 @@ class App:
         error_panel(friendly(exc, self.cfg), "/model switches provider or model · /key sets the API key")
 
     # ----- input -----
-    def _complete_path(self, frag: str, only_dirs: bool = False, quote: bool = False):
+    def _complete_mention(self, frag: str):
+        """Files of the project that fit what follows the `@`, wherever they are."""
+        from prompt_toolkit.completion import Completion
+
+        from vesper.attachments import suggest
+
+        for hit in suggest(self.workspace, frag):
+            yield Completion(hit["mention"][1:], start_position=-len(frag), display=hit["path"], display_meta=hit.get("at"))
+
+    def _complete_path(self, frag: str, only_dirs: bool = False):
         """Entries that complete a path typed so far (relative to the working directory, absolute or ~)."""
         from prompt_toolkit.completion import Completion
 
@@ -568,7 +566,7 @@ class App:
             if only_dirs and not p.is_dir():
                 continue
             done = head + p.name + ("/" if p.is_dir() else "")
-            yield Completion(f'"{done}"' if quote and " " in done else done, start_position=-start)
+            yield Completion(done, start_position=-start)
             shown += 1
             if shown >= 200:
                 return
@@ -607,9 +605,9 @@ class App:
                 if moving:
                     yield from app._complete_path(moving.group(2), only_dirs=True)
                     return
-                m = re.search(r"@((?:[A-Za-z]:)?[\w./~\-\\]*)$", text)
+                m = re.search(r"(?<![\w/])@((?:[A-Za-z]:)?[\w./~\-+\\]*)$", text)
                 if m:
-                    yield from app._complete_path(m.group(1), quote=True)
+                    yield from app._complete_mention(m.group(1))
 
         from vesper import keybindings
 
@@ -726,7 +724,7 @@ class App:
 
         return PromptSession(
             message=message, editing_mode=EditingMode.VI if app.vi_mode else EditingMode.EMACS,
-            history=history, completer=Complete(), complete_while_typing=True, key_bindings=kb, tempfile_suffix=".md",
+            history=history, completer=Complete(), complete_while_typing=True, complete_in_thread=True, key_bindings=kb, tempfile_suffix=".md",
             bottom_toolbar=toolbar, enable_history_search=False, erase_when_done=True,
             style=DynamicStyle(style), color_depth=color_depth(),
         )
@@ -2054,11 +2052,10 @@ def attach_mentions(workspace, text: str, out_console) -> tuple[str, list[dict]]
     Returns (message text, image blocks) and prints what was attached to `out_console`."""
     from vesper import attachments as att
 
-    refs = mention_refs(text)
+    refs = att.named_paths(workspace, text)
     for path in dropped_paths(text):  # dragging a picture onto the terminal pastes its path
         if Path(path).suffix.lower() in att.IMAGE_TYPES and path not in refs:
             refs.append(path)
-    refs = [r for r in refs if r.startswith(("/", "~")) or workspace.resolve(r).exists()]
     out = att.attach(workspace, refs) if refs else att.Attached()
     att.mentions(workspace, text, out, skip=set(refs))
     if not out.names and not out.problems:
@@ -2102,7 +2099,11 @@ def print_mode(root: Path, question: str, cfg: dict, mode: str, store=None, resu
     {"type": "token" | "tool_start" | "tool_end" | ..., ...} and a last {"type": "result", ...}.
     Returns the exit code: 0 done, 1 an error, 2 wrong use, 3 a limit was reached, 130 stopped.
     """
+    session = None
+
     def emit(kind: str, data: dict) -> None:
+        if kind == "result" and session is not None and session._saved:
+            data = {"session": session.id, **data}  # a run that failed is saved too
         print(json.dumps({"type": kind, **data}, ensure_ascii=False, default=str), flush=True)
 
     from vesper import providers as prov

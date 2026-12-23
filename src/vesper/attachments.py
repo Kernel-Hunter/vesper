@@ -7,12 +7,17 @@ are replaced in the history by a short note, so they do not cost tokens on every
 Two more kinds of mention (`mentions`): `@https://...` attaches the page as text, and
 `@Name` (or `@Class.method`) attaches the definition of that function, class or type, found
 by searching the project's source files.
+
+`named_paths` finds the `@path` mentions of a message and `suggest` lists what could complete one.
 """
 
 from __future__ import annotations
 
 import base64
+import os
 import re
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,6 +32,12 @@ MAX_PAGE_CHARS = 30_000             # per attached web page
 MAX_SYMBOL_LINES = 150              # of one definition
 MAX_SYMBOLS = 3                     # definitions shown for one name (same name in several files)
 
+MAX_SUGGESTIONS = 30                # files offered while an @path is typed
+INDEX_FILES = 50_000                # files a search for one looks at
+INDEX_S = 5.0                       # how long that list of files is used again while the user types
+
+# @src/app.py, @"a folder/with spaces", @my\\ file.txt
+PATH_MENTION = re.compile(r"""(?<![\w/])@(?:"([^"]+)"|'([^']+)'|((?:[A-Za-z]:(?=[\\/]))?(?:\\ |[\w./~\-+]|\\(?! ))+))""")
 URL_MENTION = re.compile(r"(?<![\w/])@(https?://[^\s<>\"']+)")
 SYMBOL_MENTION = re.compile(r"(?<![\w/@])@([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)(?![\w/.\-])")
 SOURCE_SUFFIXES = {".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".kts",
@@ -48,6 +59,20 @@ class Attached:
 def image_block(data: bytes, mime: str, name: str) -> dict:
     return {"type": "image", "base64": base64.b64encode(data).decode("ascii"), "mime_type": mime,
             "id": f"attachment:{name}"[:200]}
+
+
+def merged(workspace, picked: list[str], named: list[str]) -> list[str]:
+    """`picked` and the `named` paths that are not among them, however they are written."""
+    from vesper.workspace import ToolError
+
+    def place(ref: str):
+        try:
+            return workspace.resolve(ref)
+        except (OSError, ValueError, ToolError):
+            return ref
+
+    there = {place(r) for r in picked}
+    return picked + [r for r in named if place(r) not in there]
 
 
 def attach(workspace, refs: list[str], out: Attached | None = None) -> Attached:
@@ -112,6 +137,111 @@ def without_images(content):
         else:
             parts.append(b)
     return parts
+
+
+# ---------------------------------------------------------------- paths
+def named_paths(workspace, text: str) -> list[str]:
+    """The paths a message names with `@`. A name that is no file here is left alone, unless it is a full path
+    into a folder that exists: then the user meant a file, and `attach` says it was not found. So are the home
+    folder and the folders around the project: `@/` and `HEAD @~` in a sentence do not ask for them."""
+    from vesper.workspace import ToolError
+
+    refs = []
+    for m in PATH_MENTION.finditer(text):
+        ref = m.group(1) or m.group(2) or m.group(3).replace("\\ ", " ").rstrip(".,;:")
+        if not ref or ref in refs:
+            continue
+        try:
+            path = workspace.resolve(ref)
+            if path in (Path.home().resolve(), *workspace.root.parents, Path(path.anchor)):
+                continue
+            if path.exists() or (ref.startswith(("/", "~")) and path.parent.is_dir() and path.parent != path.parent.parent):
+                refs.append(ref)
+        except (OSError, ValueError, ToolError):
+            continue
+    return refs
+
+
+def mention(path: str) -> str:
+    """`@path` as `named_paths` reads it back: in quotes when it holds more than plain characters."""
+    if re.fullmatch(r"[\w./~\-+]+", path) and not path.endswith("."):
+        return "@" + path
+    return f"@'{path}'" if '"' in path else f'@"{path}"'
+
+
+_index: tuple[Path, float, list[str]] | None = None
+_index_lock = threading.Lock()  # every key pressed asks: one of them reads the folders
+
+
+def _paths(workspace) -> list[str]:
+    """Files of the project and the folders they are in (these end in "/"), relative to it."""
+    global _index
+    root = workspace.root
+    with _index_lock:
+        if _index is None or _index[0] != root or time.monotonic() - _index[1] > INDEX_S:
+            files = [p.relative_to(root).as_posix() for p in workspace._walk(root, [INDEX_FILES])]
+            folders = {f[:i + 1] for f in files for i, c in enumerate(f) if c == "/"}
+            _index = (root, time.monotonic(), files + sorted(folders))
+        return _index[2]
+
+
+def _entries(workspace, query: str) -> list[str]:
+    """What is in the folder a typed path is in, folders first."""
+    from vesper.workspace import IGNORED_DIRS, ToolError
+
+    head, slash, start = query.rpartition("/")
+    head += slash
+    found = []
+    try:
+        for p in workspace.resolve(head or ".").iterdir():
+            hidden = p.name.startswith(".") or p.name in IGNORED_DIRS
+            if p.name.lower().startswith(start.lower()) and (start or not hidden) and (start.startswith(".") or not p.name.startswith(".")):
+                found.append(head + p.name + ("/" if p.is_dir() else ""))
+    except (OSError, ValueError, ToolError):
+        return []
+    return sorted(found, key=lambda f: (not f.endswith("/"), f.lower()))
+
+
+def _rank(query: str, path: str) -> int | None:
+    """How well a path fits what was typed: 0 is best, None is not at all."""
+    path = path.lower().rstrip("/")
+    name = path.rpartition("/")[2]
+    if query in (name, name.partition(".")[0]):
+        return 0
+    if name.startswith(query):
+        return 1
+    if query in name:
+        return 2
+    if query in path:
+        return 3
+    letters = iter(path)
+    return 4 if all(c in letters for c in query) else None
+
+
+def suggest(workspace, query: str, limit: int = MAX_SUGGESTIONS) -> list[dict]:
+    """Files and folders that could complete `@query`: [{"path", "folder", "mention"}]. When it is the whole name
+    of a definition, that comes first, with the place it is "at".
+
+    A name is looked for in the whole project. Nothing typed yet, a path that ends in "/" and one that starts
+    outside the project (or with a dot) show what that folder holds. So does everything when the working
+    directory is the home folder: searching all of it would take too long.
+    """
+    if os.name == "nt":
+        query = query.replace("\\", "/")
+    home = Path.home()
+    if (not query or query.endswith("/") or query.startswith(("/", "~", ".")) or re.match(r"[A-Za-z]:", query)
+            or workspace.root in (home, *home.parents)):
+        found = _entries(workspace, "~/" if query == "~" else query)
+    else:
+        ranked = [(rank, path) for path in _paths(workspace) if (rank := _rank(query.lower(), path)) is not None]
+        if any(rank < 4 for rank, _ in ranked):  # letters in order are a last resort
+            ranked = [r for r in ranked if r[0] < 4]
+        found = [path for _, path in sorted(ranked, key=lambda r: (r[0], r[1].count("/"), len(r[1]), r[1]))]
+    files = [{"path": p, "folder": p.endswith("/"), "mention": mention(p)} for p in found[:limit]]
+    if len(query) > 2 and SYMBOL_MENTION.fullmatch("@" + query) and workspace.root not in (home, *home.parents):
+        for path, line, _ in find_symbol(workspace, query)[:1]:
+            files.insert(0, {"path": query, "folder": False, "mention": "@" + query, "at": f"{path}:{line}"})
+    return files
 
 
 # ---------------------------------------------------------------- mentions

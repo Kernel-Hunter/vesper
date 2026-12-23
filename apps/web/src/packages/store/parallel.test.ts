@@ -135,4 +135,31 @@ describe('parallel conversations', () => {
     expect(store.currentRemoteBusy(store.getState())).toBe(false)
     expect(store.currentDraft(store.getState())).toBe('keep this draft')
   })
+
+  it('names a chat that a git switch made before its first message', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn(), dispatchEvent: vi.fn() })
+    vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 0))
+    vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id))
+    const { api } = await import('../connection/api')
+    const store = await import('./store')
+    vi.spyOn(api, 'state').mockResolvedValue({
+      settings: { provider: 'fake', model: 'fake', workspace: '/first', agent_mode: 'ask', thinking: 'off' },
+      providers: [{ id: 'fake', has_key: true }], home: '/home',
+    } as ServerState)
+    vi.spyOn(api, 'sessions').mockResolvedValue([])
+    vi.spyOn(api, 'gitAction').mockResolvedValue({ message: 'on', cwd: '/copies/first' } as Awaited<ReturnType<typeof api.gitAction>>)
+    vi.spyOn(api, 'chat').mockResolvedValue(undefined)
+    await store.refresh()
+    await store.gitAction('worktree')
+    expect(store.currentChat(store.getState())).toMatchObject({ cwd: '/copies/first', project: '/first' })
+    const title = (): string | undefined => store.currentChat(store.getState())?.title
+    expect(title()).toBe('New chat')
+    await store.send('fix the bug')
+    expect(store.getState().chats).toHaveLength(1)
+    expect(title()).toBe('fix the bug')
+    await store.send('and another')
+    expect(title()).toBe('fix the bug')
+  })
 })

@@ -134,7 +134,7 @@ command line and all tool output, where the normal view prints one summary line 
 
 | In a session | |
 |---|---|
-| `@path` | attach a file, folder or image to your message (Tab completes paths; quote paths with spaces: `@"my notes.pdf"`) |
+| `@path` | attach a file, folder or image to your message. A few letters of its name are enough: a list shows what fits, from the whole project. Paths with spaces go in quotes: `@"my notes.pdf"` |
 | `@https://...` | attach a web page as text |
 | `@Name` | attach the definition of a function, class or type found in the project (`@Parser.run` for a method) |
 | `!command` | run a shell command yourself; `!cd folder` moves Vesper too |
@@ -652,8 +652,12 @@ edits and commands are refused unless an allow rule matches them. Give a recipe
 stopped after 30 minutes. If the computer was asleep at a run's time, the recipe runs once
 when it wakes, without catching up on every missed run. On macOS and Linux one login job
 (launchd, or a systemd user timer) checks every minute; it is added with the first recipe
-and removed with the last. Elsewhere, run `vesper schedule tick` every minute from the
-system's task scheduler.
+and removed with the last. On Windows and with the AppImage, recipes run while the desktop app
+is open; to run them always, start `vesper schedule tick` every minute from the system's task
+scheduler.
+
+In the desktop app, Settings → Schedules does all of this with a form, and opens the chat of the
+last run.
 
 ## Reviews on GitHub
 
@@ -680,7 +684,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.53.0
+      - uses: Kernel-Hunter/vesper@v0.54.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}

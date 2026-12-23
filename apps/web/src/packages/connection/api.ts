@@ -323,6 +323,14 @@ export interface PluginInfo {
   name: string; version: string; enabled: boolean; origin: string; description: string
   commands: string[]; skills: string[]; runs: string[]
 }
+/** `at`: the hit is a definition of that name, found there, and not a file. */
+export interface FileHit { path: string; folder: boolean; mention: string; at?: string }
+export interface ScheduleFields { prompt: string; folder: string; when: string; mode: string }
+export interface Schedule extends ScheduleFields {
+  name: string; next: string; next_at: number | null; paused: boolean; running: boolean; model: string | null
+  result: { ok: boolean; at: number; seconds?: number; session?: string | null; error?: string | null; text?: string } | null
+}
+export interface ScheduleState { schedules: Schedule[]; background: boolean; note: string | null }
 export interface PluginOffer { id: string; name: string; description: string; installed: boolean }
 export interface PluginInstall { installed: boolean; name: string; version: string; runs: string[]; skipped: string[]; digest: string }
 
@@ -462,6 +470,12 @@ export const api = {
   /** Replaces the older turns of a chat with a summary. */
   compact: async (chatId: string, sessionId?: string): Promise<{ compacted: boolean; before: number; context: number; context_report?: ContextReport }> =>
     (await request(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: 'POST', json: { session_id: sessionId } })).json(),
+  schedules: async (): Promise<ScheduleState> => (await request('/api/schedules')).json(),
+  changeSchedule: async (action: string, name: string, fields: Partial<ScheduleFields> = {}): Promise<ScheduleState> =>
+    (await request('/api/schedules', { method: 'POST', json: { action, name, ...fields } })).json(),
+  /** Files and folders that could complete an `@path` typed in a message. */
+  files: async (query: string, folder: string): Promise<FileHit[]> =>
+    ((await (await request(`/api/files?q=${encodeURIComponent(query)}&folder=${encodeURIComponent(folder)}`)).json()) as { files: FileHit[] }).files,
   /** The project's and the user's own slash commands, and the skills the agent can use. */
   commands: async (): Promise<{ commands: { name: string; description: string; hint: string; scope: string }[]; skills: { name: string; description: string; scope: string }[] }> =>
     (await request('/api/commands')).json(),

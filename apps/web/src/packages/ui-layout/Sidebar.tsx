@@ -175,14 +175,14 @@ export function Sidebar() {
     const rows: Row[] = [...saved.values()].map(h => {
       const chat = openBySession.get(h.id)
       return { id: h.id, title: chat?.title ?? h.title, updated: chat?.updated ?? h.updated_at * 1000,
-        cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
+        cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.project ?? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
         needsApproval: !!chat && chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
         pinned: !!h.pinned, archived: !!h.archived, unread: !!h.unread, completed: !!h.completed,
         section: h.section || '', position: h.position || 0 }
     })
     const listed = new Set(saved.keys())
     for (const c of chats) if (c.messages.length && !(c.sessionId && listed.has(c.sessionId))) {
-      rows.unshift({ id: c.sessionId ?? c.id, title: c.title, updated: c.updated, cwd: c.cwd, project: c.cwd, source: 'desktop', saved: !!c.sessionId,
+      rows.unshift({ id: c.sessionId ?? c.id, title: c.title, updated: c.updated, cwd: c.cwd, project: c.project ?? c.cwd, source: 'desktop', saved: !!c.sessionId,
         working: streamingIds.includes(c.id), needsApproval: c.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
         pinned: false, archived: false, unread: false, completed: false, section: '', position: 0 })
     }
