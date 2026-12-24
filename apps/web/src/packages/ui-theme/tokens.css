@@ -135,7 +135,7 @@
 }
 [data-theme="sand"] {
   --bg: #faf5eb; --bg-side: #f0e6d6; --layer-1: #f1e7d8; --layer-2: #e8dac8; --layer-3: #ddcab3;
-  --text: #30251d; --text-2: #655345; --text-3: #7e6a59;
+  --text: #30251d; --text-2: #655345; --text-3: #756250;
   --accent: #9b481d; --accent-2: #996515; --accent-ink: #ffffff;
 }
 [data-theme="lavender"] {
@@ -156,7 +156,7 @@
 
 /* Retro interfaces: independent palettes, not variants of the terminal. */
 [data-theme="workbench"] {
-  --ok: #11622f;
+  --ok: #11622f; --err: #b01919;
   --bg: #e8e5d8; --bg-side: #d5d1c2; --layer-1: #e2dfd2; --layer-2: #d4d0c1; --layer-3: #c5c0af;
   --text: #1c201f; --text-2: #42483e; --text-3: #525849;
   --line: rgba(48, 51, 40, .18); --line-2: rgba(48, 51, 40, .32);
@@ -216,7 +216,7 @@
   --brand: var(--phos); --brand-2: var(--phos);
   --accent-ink: #020403;
   --accent-soft: rgba(var(--phos-rgb), .14);
-  --ok: var(--phos); --warn: #ffd23f; --err: #ff4d4d;
+  --ok: var(--phos); --warn: #ffd23f; --err: #ff6b6b;
   --bubble: transparent;
   --send-bg: var(--phos); --send-fg: #020403;
   --shadow: 0 0 0 1px rgba(var(--phos-rgb), .25), 0 0 40px rgba(var(--phos-rgb), .08);

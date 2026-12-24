@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolStep } from '../store/store'
-import { changedFiles, diffStats } from './diffStats'
+import { changedFiles, diffStats, withoutChanged } from './diffStats'
 
 const step = (over: Partial<ToolStep>): ToolStep => ({ id: '1', name: 'edit_file', args: {}, at: 0, n: 0, ok: true, output: 'ok', ...over })
 
@@ -27,5 +27,14 @@ describe('changedFiles', () => {
     expect(run('exit code 0\nsaid\nx [changed: a.py]')).toBe(false)
     expect(changedFiles(step({ ok: false }))).toBe(false)
     expect(changedFiles(step({}))).toBe(true)
+  })
+})
+
+describe('withoutChanged', () => {
+  it('drops the line that lists the files and nothing else', () => {
+    expect(withoutChanged('[changed: a.py +1 -0]\n\nDone.')).toBe('Done.')
+    expect(withoutChanged('Error: the model failed. [changed: a.py +1 -0]\n\nmore')).toBe('Error: the model failed.\n\nmore')
+    expect(withoutChanged('Interrupted by the user [changed: a.py +1 -0]')).toBe('Interrupted by the user')
+    expect(withoutChanged('I wrote\n[changed: a.py +1 -0]')).toBe('I wrote\n[changed: a.py +1 -0]')
   })
 })

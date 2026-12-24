@@ -3,7 +3,7 @@ import type { ApprovalAnswer } from '../connection/api'
 import { respond, type ToolStep } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
-import { argsDiff, diffStats, helperFiles } from './diffStats'
+import { argsDiff, diffStats, helperFiles, withoutChanged } from './diffStats'
 
 export { diffStats }
 
@@ -194,6 +194,7 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
   const arg = info.arg ? String(step.args[info.arg] ?? '') : ''
   const own = step.name === 'subagent' && typeof step.args.agent === 'string' ? step.args.agent : ''
   const running = step.output === undefined
+  const shown = step.name === 'subagent' ? withoutChanged(step.output ?? '') : step.output
   const waiting = !!step.approval && !step.approval.answer
   const state = running ? (waiting ? 'wait' : 'run') : step.ok ? 'ok' : 'bad'
   const stats = diffStats(step)
@@ -220,13 +221,13 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
           {step.approval.answer === 'no' ? 'Denied' : step.approval.answer === 'always' ? 'Always allowed' : 'Allowed'}
         </div>
       )}
-      {step.output && <pre className="tool-out">{short(step.output, 4000)}</pre>}
+      {shown && <pre className="tool-out">{short(shown, 4000)}</pre>}
       </Presence>
     </div>
   )
 }
 
-type Kind = 'read' | 'search' | 'edit' | 'run' | 'check' | 'web' | 'other'
+type Kind = 'read' | 'search' | 'edit' | 'run' | 'check' | 'web' | 'ask' | 'other'
 const KIND: Record<string, Kind> = {
   read_file: 'read', list_files: 'search', glob: 'search', grep: 'search',
   edit_file: 'edit', write_file: 'edit', run_command: 'run', command_output: 'run', run_check: 'check',
@@ -245,7 +246,7 @@ export function groupSummary(steps: ToolStep[]): string {
       for (const f of changed) if (!seen.has(`edit ${f.path}`)) { seen.add(`edit ${f.path}`); counts.set('edit', (counts.get('edit') ?? 0) + 1) }
       continue
     }
-    const k = s.output?.endsWith('nothing changed.') ? 'read' : KIND[s.name] ?? 'other'
+    const k = s.output?.endsWith('nothing changed.') ? 'read' : s.name === 'subagent' && s.args.agent ? 'ask' : KIND[s.name] ?? 'other'
     const file = (k === 'edit' || k === 'read') && typeof s.args.path === 'string' ? `${k} ${s.args.path}` : ''
     if (file && seen.has(file)) continue // three edits of one file are one file
     seen.add(file)
@@ -258,6 +259,7 @@ export function groupSummary(steps: ToolStep[]): string {
     run: n => `ran ${plural(n, 'a command', 'commands')}`,
     check: n => `ran checks${n > 1 ? ` ${n} times` : ''}`,
     web: n => `used the web ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`,
+    ask: n => `asked ${plural(n, 'an agent', 'agents')}`,
     other: n => `used ${plural(n, 'a tool', 'tools')}`,
   }
   const text = [...counts].map(([k, n]) => words[k](n)).join(', ')

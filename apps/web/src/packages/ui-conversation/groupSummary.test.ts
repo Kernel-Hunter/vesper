@@ -16,6 +16,9 @@ describe('groupSummary', () => {
     const helper = (output: string): ToolStep => ({ ...step('subagent', ''), output })
     expect(groupSummary([helper('[changed: a.py +1 -0, b.py +2 -2]\n\nDone.\n\n(helper 1: 3 steps.)'), step('edit_file', 'a.py')])).toBe('Edited 2 files')
     expect(groupSummary([helper('Found it.\n\n(helper 1: 3 steps.)')])).toBe('Searched once')
+    const own = { ...helper('Fine.'), args: { task: 't', agent: 'writer' } }
+    expect(groupSummary([own, step('read_file', 'a.py')])).toBe('Asked an agent, read a file')
+    expect(groupSummary([own, own])).toBe('Asked 2 agents')
     expect(groupSummary([step('run_command', ''), step('run_command', '')])).toBe('Ran 2 commands')
   })
 })

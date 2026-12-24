@@ -192,8 +192,8 @@
   max-height: 280px; overflow: auto; white-space: pre; color: var(--text-2);
 }
 .diff .ln { display: block; min-width: max-content; padding: 0 4px; margin: 0 -4px; }
-.diff .add { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
-.diff .del { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
+.diff .add { color: color-mix(in srgb, var(--ok) 80%, var(--text)); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.diff .del { color: color-mix(in srgb, var(--err) 72%, var(--text)); background: color-mix(in srgb, var(--err) 10%, transparent); }
 .diff .hunk { color: var(--accent); }
 .diff .meta { color: var(--text-3); }
 .diff.cmd { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }

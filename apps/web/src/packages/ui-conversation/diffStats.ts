@@ -29,6 +29,10 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
 
 export interface EditedFile { path: string; add: number; del: number }
 
+/** A helper's result without the line that lists its files: the row and the card under the answer show them. */
+export const withoutChanged = (output: string): string =>
+  output.replace(/^((?:(?:Error: |Interrupted )[^\n]* )?)\[changed: [^\n]+\](?:\n+|$)/, (_, before: string) => before && `${before.trim()}\n\n`).trim()
+
 /** The files a helper changed. The first line of its result lists them; only Vesper writes there (subagents.py). */
 export function helperFiles(step: ToolStep): EditedFile[] {
   const line = step.name === 'subagent' ? /^(?:(?:Error: |Interrupted )[^\n]* )?\[changed: ([^\n]+)\](?:\n|$)/.exec(step.output ?? '')?.[1] : undefined

@@ -105,7 +105,8 @@ OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the wo
 **2. Review and undo.** Review of a branch or pull request on request; commit, push and open a pull request from the app.
 
 **3. The desktop app.** The `@` picker, a live preview where you click an element and say what to
-change, a terminal, notifications that open the right conversation, schedules, setup scripts for
+change, a terminal, notifications that open the right conversation, a reopened window that shows the
+running answer and its open questions again, schedules, setup scripts for
 worktrees, the same request on several models with the best one kept.
 
 **4. Reach.** Signing in to hosted MCP servers, a model and MCP tools of their own for agents, definitions and references from the language server, registries the sandbox may reach,
