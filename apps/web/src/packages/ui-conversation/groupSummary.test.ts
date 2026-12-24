@@ -10,7 +10,7 @@ describe('groupSummary', () => {
     vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
     vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
     vi.stubGlobal('window', { addEventListener: vi.fn() })
-    const { groupSummary } = await import('./ToolRow')
+    const { groupSummary, summary } = await import('./ToolRow')
     expect(groupSummary([step('edit_file', 'a.py'), step('edit_file', 'a.py'), step('read_file', 'a.py')])).toBe('Edited a file, read a file')
     expect(groupSummary([step('edit_file', 'a.py'), step('write_file', 'b.py')])).toBe('Edited 2 files')
     const helper = (output: string): ToolStep => ({ ...step('subagent', ''), output })
@@ -19,6 +19,9 @@ describe('groupSummary', () => {
     const own = { ...helper('Fine.'), args: { task: 't', agent: 'writer' } }
     expect(groupSummary([own, step('read_file', 'a.py')])).toBe('Asked an agent, read a file')
     expect(groupSummary([own, own])).toBe('Asked 2 agents')
+    const text = 'Interrupted by the user before this finished. [changed: a.py +1 -0]'
+    expect(summary({ ...helper(text), ok: false })).toBe('Stopped')
+    expect(summary({ ...helper('Error: the model failed. [changed: a.py +1 -0]'), ok: false })).toBe('the model failed.')
     expect(groupSummary([step('run_command', ''), step('run_command', '')])).toBe('Ran 2 commands')
   })
 })

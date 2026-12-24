@@ -36,10 +36,11 @@ const short = (text: string, max: number): string => (text.length > max ? `${tex
 const ANSWERED = 'The user answered: '
 
 /** One line under the tool name: what came back, in a few words. */
-function summary(step: ToolStep): string {
-  const out = step.output ?? ''
+export function summary(step: ToolStep): string {
+  const out = step.name === 'subagent' ? withoutChanged(step.output ?? '') : step.output ?? ''
   if (step.name === 'ask_user') return short(out.startsWith(ANSWERED) ? out.slice(ANSWERED.length) : 'No answer', 140)
   if (step.name !== 'subagent' && step.approval?.answer === 'no' && /declined/i.test(out)) return 'Declined'
+  if (!step.ok && /^(Interrupted by the user|\(stopped\)$)/.test(out)) return 'Stopped'
   if (!step.ok) return short(out.replace(/^Error:\s*/, ''), 140)
   const lines = out.split('\n').filter(Boolean)
   switch (step.name) {
