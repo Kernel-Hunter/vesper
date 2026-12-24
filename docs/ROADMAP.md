@@ -85,6 +85,8 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Cost of each answer** (0.10.1) at list prices, and the chat's total.
 - **Custom commands and skills** (0.10.1), in the `.claude/commands` and `SKILL.md` formats.
 - **Notifications** (0.10.1) when an answer ends or waits for approval in the background.
+- **Notifications that find you** (0.61.0): also with every window closed, not for the chat you are looking at, gone once
+  you answered, and a click opens the right conversation. The app's icon shows how many chats wait.
 - **JSON mode** (0.11.0): `vesper --json "task"` streams events for scripts and CI.
 - **Quiet conversation view** (0.11.0): tool calls in a row fold into one line ("Read 3 files,
   edited a file +12 −3") that opens to show each step, a slimmer message box, and lines
@@ -106,8 +108,7 @@ OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the wo
 **2. Review and undo.** Review of a branch or pull request on request; commit, push and open a pull request from the app.
 
 **3. The desktop app.** The `@` picker, a live preview where you click an element and say what to
-change, a terminal, notifications that open the right conversation, schedules, setup scripts for
-worktrees, the same request on several models with the best one kept.
+change, a terminal, setup scripts for worktrees, the same request on several models with the best one kept.
 
 **4. Reach.** Signing in to hosted MCP servers, a model and MCP tools of their own for agents, definitions and references from the language server, registries the sandbox may reach,
 helpers that edit in their own worktree, a status line of your own, typing while it works in the

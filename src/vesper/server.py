@@ -52,6 +52,7 @@ MAX_KEY_LEN = 500
 AGENT_MODES = ("ask", "auto-edit", "yolo", "plan")
 MAX_SESSIONS = 30
 APPROVAL_TIMEOUT_S = 24 * 3600  # a question waits until the user is back
+NOTICE_WAIT_S = 1.0     # an answer is news when nothing follows it in its chat for this long (a queued message goes first)
 PING_S = 10             # a silent stream says something this often: only then does the server notice that a window is gone
 MAX_KEPT_OUTPUT = 1000  # lines of command output kept for a window that opens during the answer
 MAX_HISTORY_TURNS = 40
@@ -305,7 +306,7 @@ class Turn:
     def __init__(self, question: str):
         self.question, self.id = question, ""
         self.attachments: list[str] = []
-        self.asking: set[str] = set()  # questions the user has not answered yet
+        self.asking: dict[str, str] = {}  # what the user has not answered yet: id, and what it is about
         self.done = False
         self._events: list[tuple[str, dict] | None] = []
         self._output: deque[int] = deque()
@@ -328,6 +329,13 @@ class Turn:
         with self._news:
             self.done = True
             self._news.notify_all()
+
+    def last_words(self) -> tuple[bool, str]:
+        """(True, the end of the answer), or (False, what went wrong)."""
+        with self._news:
+            events = list(self._joined(self._events))
+        error = next((d["message"] for e, d in events if e == "error"), None)
+        return error is None, error or next((d["text"] for e, d in reversed(events) if e == "token"), "")
 
     def read(self, live: bool = False):
         """Every event until the answer ends. `live` marks where the past ends and the present begins."""
@@ -365,6 +373,22 @@ class Turn:
             yield name, {"text": "".join(text)}
 
 
+def notice_line(text: str) -> str:
+    """`text` as one short line without Markdown marks, for a system notification."""
+    text = " ".join(re.sub(r"(?m)^#+ |\*\*|`", "", str(text)[:2000]).split())
+    return text if len(text) <= 160 else text[:159] + "…"
+
+
+def notice_text(action: dict) -> str:
+    """What a chat waits for, in words."""
+    kind = action["kind"]
+    if kind == "question":
+        return notice_line(f"Asks: {action.get('question', '')}")
+    what = {"run": f"run {action.get('command')}", "edit": f"change {action.get('path')}", "web": f"open {action.get('url')}",
+            "mcp": f"use {action.get('mcp_tool')} of {action.get('server')}"}.get(kind, "go on")
+    return notice_line(f"Needs your OK to {what}")
+
+
 class Engine:
     """Holds the settings, the model and the open chats."""
 
@@ -387,6 +411,11 @@ class Engine:
         self._starting: dict[str, threading.Event] = {}  # chats whose model is not ready yet; set by Stop
         self._history_db = None
         self._history_lock = threading.Lock()
+        self._news = threading.Condition()  # guards what follows
+        self._news_count = 0
+        self._finished: deque[dict] = deque(maxlen=20)
+        self._finished_count = 0
+        self._closing = False
 
     def history_db(self):
         """The SQLite session store shared with the terminal app; None if it cannot be opened."""
@@ -517,6 +546,46 @@ class Engine:
             yield from turn.read(live=True)
         yield "done", {}
 
+    # ----- notices: what the desktop app tells the user about -----
+    def _tell(self, finished: dict | None = None) -> None:
+        with self._news:
+            self._news_count += 1
+            if finished is not None:
+                self._finished_count += 1
+                self._finished.append({"n": self._finished_count, **finished})
+            self._news.notify_all()
+
+    def waiting(self) -> list[dict]:
+        """The chats that wait for the user, each once however many windows show it."""
+        with self._sessions_lock:
+            entries = {id(e): e for e in self._sessions.values() if not e.get("stopping")}.values()
+            asking = [(e["session"], turn, dict(turn.asking)) for e in entries if (turn := e.get("turn")) and turn.asking]
+        return [{"ids": list(asks), "session": session.id, "title": session.title or notice_line(turn.question),
+                 "text": next(iter(asks.values()))} for session, turn, asks in asking if asks]
+
+    def notices(self):
+        """The chats that wait, now and after every change, and each answer that ends from now on. One the user stopped
+        is no news. The desktop app listens to this for as long as it runs, also while no window is open."""
+        shown = None
+        with self._news:
+            count, told = self._news_count, self._finished_count
+        while not self._closing:
+            now = self.waiting()
+            if now != shown:
+                shown = now
+                yield "waiting", {"chats": now}
+            with self._news:
+                fresh = [f for f in self._finished if f["n"] > told]
+            for item in fresh:
+                told = item["n"]
+                yield "finished", item
+            with self._news:
+                if self._news_count == count and not self._closing:
+                    self._news.wait(PING_S)
+                quiet, count = self._news_count == count, self._news_count
+            if quiet:
+                yield "ping", {}
+
     # ----- folder agent -----
     def _folder_session(self, chat_id: str, history: list, session_id: str | None = None,
                         workspace: str | None = None):
@@ -610,7 +679,10 @@ class Engine:
                 acquired = entry["lock"].acquire(blocking=False)
         except Exception as exc:
             begun()
-            yield "error", {"message": friendly_error(exc, s["provider"])}
+            message = friendly_error(exc, s["provider"])
+            if not early.is_set():
+                self._tell({"session": session_id or "", "title": notice_line(question), "ok": False, "text": notice_line(message)})
+            yield "error", {"message": message}
             yield "done", {}
             return
         if not acquired and entry.get("stopping"):
@@ -628,7 +700,7 @@ class Engine:
         closed = threading.Event()
         mine: list[str] = []
         session = entry["session"]
-        turn = entry["turn"] = Turn(question)
+        turn = entry["turn"] = entry["latest"] = Turn(question)
 
         def end():  # for the windows; the lock is free when the work has really ended
             if entry.get("stop") is stop:
@@ -640,6 +712,7 @@ class Engine:
                 entry["stopping"] = True
             closed.set()
             session.workspace.cancel()
+            self._tell()
             turn.put(("stopped", {}))
             # Give the turn a moment to save and finish; then end the answer in the app anyway,
             # even if a model call is still waiting on the provider.
@@ -668,13 +741,15 @@ class Engine:
                     "lock": threading.Lock()}
             self._approvals[aid] = slot
             mine.append(aid)
-            turn.asking.add(aid)
+            turn.asking[aid] = notice_text(action)
             turn.put(("approval", {"id": aid, **action}))
+            self._tell()
             if closed.is_set():  # stop may have raced with creating the approval slot
                 slot["event"].set()
             answered = slot["event"].wait(APPROVAL_TIMEOUT_S)
             self._approvals.pop(aid, None)
-            turn.asking.discard(aid)
+            turn.asking.pop(aid, None)
+            self._tell()
             turn.put(("approval_done", {"id": aid, "answer": slot["answer"]} if answered else  # any window may have answered
                       {"id": aid, "answer": "no", "timeout": True}))
             return slot["answer"] if answered and not closed.is_set() else none
@@ -723,6 +798,9 @@ class Engine:
                 turn.put(("error", {"message": friendly_error(exc, s["provider"])}))
             finally:
                 # Capture this turn's revision before another window can start a turn.
+                ok, words = turn.last_words()
+                finished = None if closed.is_set() else {
+                    "session": session.id, "title": session.title or notice_line(question), "ok": ok, "text": notice_line(words)}
                 try:
                     if closed.is_set():
                         for left in session.left_by_helpers():
@@ -746,6 +824,11 @@ class Engine:
                         entry.pop("stop", None)
                     entry["lock"].release()
                     end()
+                    self._tell()
+                    if finished is not None:
+                        later = threading.Timer(NOTICE_WAIT_S, lambda: self._tell(finished) if entry["latest"] is turn else None)
+                        later.daemon = True
+                        later.start()
 
         threading.Thread(target=work, daemon=True).start()
         yield from turn.read()
@@ -802,6 +885,8 @@ class Engine:
 
     def shutdown(self, timeout: float = 2.0) -> None:
         """The app is quitting: stop every running answer and give each a moment to save."""
+        self._closing = True
+        self._tell()
         with self._sessions_lock:
             entries = list({id(e): e for e in self._sessions.values()}.values())
         for entry in entries:
@@ -1756,6 +1841,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
     @app.get("/api/busy", dependencies=[Depends(auth)])
     def busy():
         return {"working": engine.busy_count()}
+
+    @app.get("/api/notices", dependencies=[Depends(auth)])
+    def notices():
+        return answer_stream(engine.notices())
 
     @app.get("/api/sessions", dependencies=[Depends(auth)])
     def sessions(limit: int = 100, q: str = ""):

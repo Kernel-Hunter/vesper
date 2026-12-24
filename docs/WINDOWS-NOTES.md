@@ -7,6 +7,19 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.61.0
+
+Notifications come from the desktop app now (`apps/desktop/src/notices.ts` and `main.ts`), not from the page.
+None of it could be tried on Windows.
+
+- [ ] * Install with the setup file (the Start menu shortcut matters). Ask for an edit in "Ask first", switch to another program: a notification names the chat and what it waits for. Click it: Vesper comes to the front with that chat.
+- [ ] The same click after the notification has moved to the notification center. If nothing happens, Electron's `Notification.handleActivation` is the way to add it.
+- [ ] Answer the question in Vesper: its notification leaves the notification center too.
+- [ ] Look at the chat when it asks: no notification. Look at another chat in Vesper: there is one.
+- [ ] An answer that ends while you are in another program: "Done:" and its first words. After Stop: nothing.
+- [ ] The taskbar button flashes while a chat waits and stops when you go to Vesper.
+- [ ] Turn notifications for Vesper off in Windows Settings: no error window, the taskbar still flashes.
+
 ## 0.60.0
 
 - [ ] * The top: one line runs under the sidebar's bar, the chat's bar and above the side panel, all at one height. The panel now starts below that line. The three window buttons sit in the bar with the panel open and closed, at 100%, 125% and 150% scaling, and cover no Vesper button.

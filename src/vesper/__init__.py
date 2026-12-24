@@ -1,3 +1,3 @@
 """Vesper: an AI coding agent for your terminal and desktop, built on LangChain and LangGraph."""
 
-__version__ = "0.60.0"
+__version__ = "0.61.0"
