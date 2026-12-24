@@ -370,10 +370,10 @@ def test_stop_waits_for_what_an_agent_is_changing(project):
     write = s.workspace.on_change
 
     def slow(path, before):
-        time.sleep(0.02)
         write(path, before)
-        if path.name == "f5.txt":
+        if path.name == "f5.txt":  # Stop while this file is about to be written
             threading.Thread(target=s.workspace.cancel, daemon=True).start()
+            time.sleep(0.7)
 
     s.workspace.on_change = slow
     steps = s.ask("go")
