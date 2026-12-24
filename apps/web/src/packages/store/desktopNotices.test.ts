@@ -54,6 +54,16 @@ describe('the desktop app sends the notifications', () => {
     expect(store.currentChat(store.getState())?.sessionId).toBe(row.id)
   })
 
+  it('opens the chat a new window was made for, also with an unsent message in the box', async () => {
+    const { store } = await setup(true)
+    store.setDraft('half a thought')
+    await store.openFirst(row.id)
+    expect(store.currentChat(store.getState())?.sessionId).toBe(row.id)
+    store.newChat()
+    await store.openFirst('../bad')
+    expect(store.getState().currentId).toBe(null)
+  })
+
   it.each([[true, []], [false, ['Vesper is waiting for you', 'Vesper is done']]])('desktop %s: the page itself sends %j', async (desktop, expected) => {
     const { store, sent, made, chats, tick } = await setup(desktop)
     void store.send('hello'); await tick()

@@ -340,6 +340,13 @@ export async function resumeLast(): Promise<void> {
   await openSession(id)
 }
 
+/** What a new window starts with: the chat it was made for, else the one that was open when Vesper closed.
+    An unsent message of a new chat stays in that box. */
+export async function openFirst(sessionId: string | null): Promise<void> {
+  if (!sessionId) return resumeLast()
+  if (/^[0-9a-f]{4,32}$/.test(sessionId) && !state.currentId) await openSession(sessionId)
+}
+
 /** Opens a conversation from the session database (or the copy already open). */
 export async function openSession(id: string): Promise<void> {
   const request = ++selection

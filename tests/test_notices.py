@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 
 import pytest
 from langchain_core.messages import AIMessage
@@ -39,7 +40,8 @@ class Listener:
         return [d for e, d in self.seen if e == "finished"]
 
 
-def test_a_chat_that_waits_is_told_and_taken_back(engine):  # noqa: F811
+def test_a_chat_that_waits_is_told_and_taken_back(engine, server, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(server, "PING_S", 60)  # each change must wake the listener by itself
     engine.script(writes("n.txt"), AIMessage("**Written** as `n.txt`.\nMore."))
     listener = Listener(engine)
     assert listener.until(lambda e, d: e == "waiting")["chats"] == []  # the state now, at once
@@ -79,6 +81,8 @@ def test_a_stopped_answer_is_no_news(engine):  # noqa: F811
     engine.stop_chat("c1")
     list(stream)
     assert idle(engine)
+    time.sleep(0.5)  # longer than an answer needs to become news
+    assert listener.finished() == []
     list(engine.stream_answer("again", "c1"))
     listener.until(lambda e, d: e == "finished")
     assert [d["text"] for d in listener.finished()] == ["Second."]

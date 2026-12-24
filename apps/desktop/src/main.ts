@@ -143,6 +143,12 @@ function attachContextMenu(window: BrowserWindow): void {
   })
 }
 
+function pageUrl(info: EngineInfo, sessionId?: string): string {
+  const url = new URL(info.url)
+  if (sessionId) url.searchParams.set('session', sessionId)
+  return url.toString()
+}
+
 /** The saved chat each window shows. */
 const showing = new Map<number, string>()
 
@@ -166,7 +172,10 @@ function goToChat(session: string): void {
   if (!fresh) window.show() // a new one shows itself when it is painted
   app.focus({ steal: true })
   window.focus()
-  if (session && !there && !fresh) window.webContents.send('vesper:open-session', session)
+  if (!session || there || fresh) return
+  // A page that is still loading hears nothing yet: load it with the chat.
+  if (window.webContents.isLoading() && engine.info) void window.loadURL(pageUrl(engine.info, session))
+  else window.webContents.send('vesper:open-session', session)
 }
 
 // Kept so that a click still arrives and an answered question can be taken back.
@@ -260,12 +269,11 @@ function createWindow(info: EngineInfo, show = true, sessionId?: string, front?:
   })
   window.on('focus', () => {
     if (process.platform !== 'darwin') window.flashFrame(false)
+    notices.looked('') // an answer that failed before its chat was saved
     const session = showing.get(id)
     if (session) notices.looked(session)
   })
-  const url = new URL(info.url)
-  if (sessionId) url.searchParams.set('session', sessionId)
-  void window.loadURL(url.toString())
+  void window.loadURL(pageUrl(info, sessionId))
   return window
 }
 
@@ -643,8 +651,9 @@ engine.on('failed', (err: EngineError) => {
     void finishSmoke(1, err.message)
     return
   }
-  showStartupError(err)
   quitting = true
+  notices.clear()
+  showStartupError(err)
   app.exit(1)
 })
 

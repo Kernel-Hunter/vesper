@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
-  attachFiles, closeSettings, currentBusy, currentDraft, resumeLast, getState, linkDesktop, newChat, openSession, openSettings, refresh, stop, toggleSidebar, toggleTranscript, useStore,
+  attachFiles, closeSettings, currentBusy, getState, linkDesktop, newChat, openFirst, openSettings, refresh, stop, toggleSidebar, toggleTranscript, useStore,
 } from './packages/store/store'
 import { Effects } from './packages/ui-effects/Effects'
 import { Composer } from './packages/ui-input/Composer'
@@ -58,10 +58,7 @@ export function App() {
     url.searchParams.delete('session')
     linkDesktop()
     if (sessionId) window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
-    void refresh().then(() => {
-      if (sessionId && /^[0-9a-f]{4,32}$/.test(sessionId) && !getState().currentId && !currentDraft(getState())) void openSession(sessionId)
-      else if (!sessionId) void resumeLast() // the conversation that was open when Vesper closed
-    })
+    void refresh().then(() => openFirst(sessionId))
     if (window.innerWidth < 820 && getState().sidebar) toggleSidebar()
   }, [])
 
