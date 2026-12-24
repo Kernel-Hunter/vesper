@@ -12,6 +12,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  screen,
   session,
   shell,
   type MenuItemConstructorOptions,
@@ -142,11 +143,15 @@ function attachContextMenu(window: BrowserWindow): void {
 function createWindow(info: EngineInfo, show = true, sessionId?: string, front?: BrowserWindow | null): BrowserWindow {
   // A second window right on top of the first looks like nothing happened: step it down and to the right.
   const from = front && !front.isMaximized() && !front.isFullScreen() ? front.getBounds() : undefined
+  const area = from && screen.getDisplayMatching(from).workArea // but never past the edge of its screen
   const window = new BrowserWindow({
     title: 'Vesper',
     width: 1280,
     height: 820,
-    ...(from ? { x: from.x + 28, y: from.y + 28 } : {}),
+    ...(from && area ? {
+      x: Math.max(area.x, Math.min(from.x + 28, area.x + area.width - 1280)),
+      y: Math.max(area.y, Math.min(from.y + 28, area.y + area.height - 820)),
+    } : {}),
     minWidth: 860,
     minHeight: 560,
     show: false,

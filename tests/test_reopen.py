@@ -307,3 +307,50 @@ def test_many_open_windows_leave_room_for_stop(server, engine):
     for conn, _ in [*windows, (c, None)]:
         conn.close()
     web.should_exit = True
+
+
+def test_looking_at_the_changes_of_a_new_chat_does_not_choose_its_folder(engine, tmp_path):
+    """Review opened right after Send: the model still starts, so the chat has no session yet."""
+    other = tmp_path / "other"
+    other.mkdir()
+    ready, model, asked = threading.Event(), Scripted(messages=iter([writes("n.txt"), AIMessage("ok")]), disable_streaming=True), threading.Event()
+    engine.settings["agent_mode"] = "auto-edit"
+
+    def slow():
+        asked.set()
+        assert ready.wait(5)
+        return model
+
+    engine.llm = slow
+    seen = []
+    worker = threading.Thread(target=lambda: seen.extend(engine.stream_answer(
+        "write it", "c1", [{"role": "user", "text": "before"}], workspace=str(other))), daemon=True)
+    worker.start()
+    assert asked.wait(5)
+    looked = []
+    reader = threading.Thread(target=lambda: looked.extend([engine.chat_changes("c1"), engine.chat_checkpoints("c1")]), daemon=True)
+    reader.start()
+    reader.join(2)
+    assert looked == [[], []]  # at once: it must not wait for the model, nor start one
+    ready.set()
+    worker.join(10)
+    assert next(d["cwd"] for e, d in seen if e == "session") == str(other)
+    assert (other / "n.txt").exists() and not (engine.proj / "n.txt").exists()
+    assert "before" in [m.content for m in engine._sessions["c1"]["session"].history]
+
+
+def test_the_changes_of_a_saved_chat_are_read_without_a_model(engine, server, tmp_path):
+    engine.settings["agent_mode"] = "auto-edit"
+    engine.script(writes("n.txt"), AIMessage("ok"))
+    session = next(d["id"] for e, d in list(engine.stream_answer("write it", "c1")) if e == "session")
+    again = server.Engine()  # Vesper was started again, with another folder and a model that cannot start
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    again.settings["workspace"] = str(elsewhere)
+    again.llm = lambda: pytest.fail("reading must not start a model")
+    try:
+        assert [f["path"].endswith("n.txt") for f in again.chat_changes("w2", session)] == [True]
+        assert len(again.chat_checkpoints("w2", session)) == 1
+        assert not again._sessions
+    finally:
+        again.shutdown()

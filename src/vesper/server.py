@@ -993,12 +993,27 @@ class Engine:
         finally:
             entry["lock"].release()
 
+    def _reader(self, chat_id: str, session_id: str | None = None):
+        """The session to read a chat from: the open one, or a saved one opened just for this. None for a chat
+        that has not started. It never keeps a session, because the first message chooses the chat's folder,
+        and it never needs the model, which may take minutes to start."""
+        from vesper.coder import Session
+        from vesper.workspace import Workspace
+
+        with self._sessions_lock:
+            entry = self._sessions.get(chat_id) or next(
+                (e for e in self._sessions.values() if session_id and e["session"].id == session_id), None)
+        if entry is not None:
+            return entry["session"]
+        db = self.history_db()
+        row = db.get_session(session_id) if db is not None and session_id else None
+        return Session(None, Workspace(Path(row["cwd"])), db, session_id=row["id"], source="desktop") if row else None
+
     def chat_changes(self, chat_id: str, session_id: str | None = None) -> list[dict]:
         """Files a chat changed, with diffs. Read-only, so it also works while the chat answers."""
-        with self._sessions_lock:
-            entry = self._folder_session(chat_id, [], session_id)
         try:
-            return entry["session"].changes()
+            session = self._reader(chat_id, session_id)
+            return session.changes() if session else []
         except (OSError, ValueError):  # the folder was deleted or moved: nothing to compare
             return []
 
@@ -1020,9 +1035,11 @@ class Engine:
 
     def chat_checkpoints(self, chat_id: str, session_id: str | None = None) -> list[dict]:
         """The turns that changed files (the checkpoint timeline). Read-only."""
-        with self._sessions_lock:
-            entry = self._folder_session(chat_id, [], session_id)
-        return entry["session"].checkpoints()
+        try:
+            session = self._reader(chat_id, session_id)
+            return session.checkpoints() if session else []
+        except (OSError, ValueError):  # the folder was deleted or moved
+            return []
 
     def restore_chat_checkpoint(self, chat_id: str, turn: str, session_id: str | None = None) -> dict:
         entry, session = self._idle_session(chat_id, session_id)
