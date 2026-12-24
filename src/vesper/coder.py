@@ -345,7 +345,7 @@ def _size(m: BaseMessage) -> int:
     return len(text_of(m.content)) + sum(len(str(c.get("args", ""))) + 40 for c in (getattr(m, "tool_calls", None) or []))
 
 
-FIXED_PARTS = ("system", "instructions", "memory", "skills", "repo_map", "tools", "mcp_tools")  # sent with every call
+FIXED_PARTS = ("system", "instructions", "memory", "skills", "agents", "repo_map", "tools", "mcp_tools")  # sent with every call
 HISTORY_PARTS = ("conversation", "tool_results", "summary")
 
 
@@ -371,7 +371,7 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
     """What the fixed parts are made of: names and lengths in characters, never the text."""
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
-    from vesper import commands, instructions, memory
+    from vesper import agents, commands, instructions, memory
     from vesper.subagents import make_tool
 
     root = workspace.root
@@ -379,6 +379,8 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
              "memory": [{"name": text, "chars": len(text)} for _scope, text in memory.listing(root)],
              "skills": [] if workspace.confined else [{"name": s["name"], "chars": len(s["name"]) + len(s["description"]) + len(str(s["path"]))}
                                                       for s in commands.find_skills(root)],
+             "agents": [] if workspace.confined else [{"name": a["name"], "chars": len(agents.line(a))}
+                                                      for a in agents.find(root) if a["on"]],
              "mcp_tools": [], "tools": []}
     for t in [*workspace.tools(), make_tool(None)]:
         items["mcp_tools" if t.name.startswith("mcp__") else "tools"].append(
@@ -876,10 +878,10 @@ class Session:
 
         self.workspace.mcp_servers = self._mcp_servers()
         ready = tuple((s.name, len(s.tools)) for s in self.workspace.mcp_servers if s.status == "ready")
-        from vesper import memory
+        from vesper import agents, memory
 
         key = (self.workspace.root, self.workspace.mode == "plan", ready, mcp.manager().version if ready else 0,
-               memory.version(self.workspace.root))
+               memory.version(self.workspace.root), "" if self.workspace.confined else agents.prompt(self.workspace.root))
         if self._agent is None or self._agent_key != key:
             if self._helper_tool is None:
                 from vesper import subagents
@@ -1736,7 +1738,7 @@ class Session:
             if isinstance(m, HumanMessage) and str(m.id or "").startswith(TURN_ID_PREFIX) and number.isdigit():
                 edits[int(number)] = False
             elif edits and isinstance(m, ToolMessage) and m.status != "error" and (m.name in ("edit_file", "write_file") or (
-                    m.name == "run_command" and "[changed: " in text_of(m.content).partition("\n")[0])):
+                    m.name in ("run_command", "subagent") and "[changed: " in text_of(m.content).partition("\n")[0])):
                 edits[max(edits)] = True
         starts = sorted(edits)
 

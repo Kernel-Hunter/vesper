@@ -124,6 +124,9 @@ def test_a_model_that_takes_over_gets_the_picture_back(tmp_path, monkeypatch, ro
 
 
 @pytest.mark.parametrize("message", ["image exceeds 5 MB maximum: 6291456 bytes", "Could not process image", "Invalid image format: not a PNG",
+                                     "Image format not supported", "image type image/webp is not supported", "Unsupported image media type",
+                                     "Images larger than 2048 pixels are not supported", "Animated images are not supported",
+                                     "Only 1 image per request is supported; more images are not supported",
                                      "This model's maximum context length is 8192 tokens", "Provider returned error"])
 def test_other_refusals_are_not_mistaken_for_it(tmp_path, message):
     assert not fallback.no_pictures(ApiError(400, message))

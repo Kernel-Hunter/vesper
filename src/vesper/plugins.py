@@ -166,6 +166,13 @@ def skill_files(plugin: dict) -> list[Path]:
     return list(dict.fromkeys(out))
 
 
+def agent_files(plugin: dict) -> list[Path]:
+    out = []
+    for base in _paths(Path(plugin["root"]), plugin["manifest"], "agents", "agents"):
+        out += [base] if base.is_file() else sorted(base.rglob("*.md"))
+    return list(dict.fromkeys(out))
+
+
 def _tables(plugin: dict, key: str, default: str, strict: bool = False) -> list[dict]:
     """JSON objects for `key`: from the default file, and from files or objects in the manifest."""
     root, named = Path(plugin["root"]), plugin["manifest"].get(key)
@@ -258,7 +265,7 @@ def _skipped(plugin: dict) -> list[str]:
     from vesper.hooks import EVENTS
 
     root, manifest = Path(plugin["root"]), plugin["manifest"]
-    out = [label for label, key, default in (("agents", "agents", "agents"), ("language servers", "lspServers", ".lsp.json"),
+    out = [label for label, key, default in (("language servers", "lspServers", ".lsp.json"),
                                              ("output styles", "outputStyles", "output-styles"))
            if manifest.get(key) or (root / default).exists()]
     events = {e for table in hook_tables(plugin) for e in table} - set(EVENTS)
@@ -565,10 +572,17 @@ def _find(spec: str) -> tuple[dict, Path, str]:
 # ------------------------------------------------------------ the desktop app
 def overview() -> list[dict]:
     """What Settings, Plugins shows."""
+    from vesper.commands import front_matter
+
+    def named(plugin: dict, path: Path) -> str:
+        meta, _ = front_matter(path.read_text(encoding="utf-8-sig", errors="replace"))
+        return f"{plugin['name']}:{'-'.join((meta.get('name') or path.stem).split())}"
+
     return [{"name": p["name"], "version": _clean(p["version"])[:40], "enabled": p["enabled"], "origin": p["origin"],
              "description": _about(p["manifest"].get("description"))[:300],
              "commands": ["/" + n for n, _ in command_files(p)],
-             "skills": [f"/{p['name']}:{f.parent.name}" for f in skill_files(p)], "runs": _runs(p)} for p in installed()]
+             "skills": [f"/{p['name']}:{f.parent.name}" for f in skill_files(p)],
+             "agents": [_clean(named(p, f)) for f in agent_files(p)], "runs": _runs(p)} for p in installed()]
 
 
 def offers(query: str) -> dict:

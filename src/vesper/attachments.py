@@ -39,6 +39,7 @@ INDEX_S = 5.0                       # how long that list of files is used again 
 # @src/app.py, @"a folder/with spaces", @my\\ file.txt
 PATH_MENTION = re.compile(r"""(?<![\w/])@(?:"([^"]+)"|'([^']+)'|((?:[A-Za-z]:(?=[\\/]))?(?:\\ |[\w./~\-+]|\\(?! ))+))""")
 URL_MENTION = re.compile(r"(?<![\w/])@(https?://[^\s<>\"']+)")
+MAX_AGENTS = 6           # offered while a name is typed
 SYMBOL_MENTION = re.compile(r"(?<![\w/@])@([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)(?![\w/.\-])")
 SOURCE_SUFFIXES = {".py", ".pyi", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".rs", ".java", ".kt", ".kts",
                    ".swift", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php", ".scala", ".dart", ".lua",
@@ -239,10 +240,16 @@ def suggest(workspace, query: str, limit: int = MAX_SUGGESTIONS) -> list[dict]:
     A name is looked for in the whole project. Nothing typed yet, a path that ends in "/" and one that starts
     outside the project (or with a dot) show what that folder holds. So does everything when the working
     directory is the home folder: searching all of it would take too long.
+
+    The user's own agents come before all that, with "agent" set and what they are for in "at".
     """
+    from vesper import agents
+
     if os.name == "nt":
         query = query.replace("\\", "/")
     home = Path.home()
+    own = [] if workspace.confined else [a for a in agents.find(workspace.root) if a["on"] and query.lower() in a["name"].lower()]
+    own = [{"path": a["name"], "folder": False, "mention": "@" + a["name"], "at": a["description"][:120], "agent": True} for a in own[:MAX_AGENTS]]
     if (not query or query.endswith("/") or query.startswith(("/", "~", ".")) or re.match(r"[A-Za-z]:", query)
             or workspace.root in (home, *home.parents)):
         found = _entries(workspace, "~/" if query == "~" else query)
@@ -255,7 +262,7 @@ def suggest(workspace, query: str, limit: int = MAX_SUGGESTIONS) -> list[dict]:
     if len(query) > 2 and SYMBOL_MENTION.fullmatch("@" + query) and workspace.root not in (home, *home.parents):
         for path, line, _ in find_symbol(workspace, query)[:1]:
             files.insert(0, {"path": query, "folder": False, "mention": "@" + query, "at": f"{path}:{line}"})
-    return files
+    return own + files
 
 
 # ---------------------------------------------------------------- mentions
@@ -326,8 +333,11 @@ def mentions(workspace, text: str, out: Attached | None = None, skip: set[str] |
     A name that is a path (`skip`) or has no definition in the project is left alone: `@` is
     also how people mention each other.
     """
+    from vesper import agents
     from vesper import webtools as web
 
+    if not workspace.confined:
+        skip = {*skip, *(a["name"] for a in agents.find(workspace.root) if a["on"])}  # `@fixer` hands it the task
     out = out or Attached()
     used = sum(len(b) for b in out.blocks)
     for url in dict.fromkeys(m.group(1).rstrip(".,;:!?)]}") for m in URL_MENTION.finditer(text)):

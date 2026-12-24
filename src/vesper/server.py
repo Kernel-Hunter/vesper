@@ -590,6 +590,7 @@ class Engine:
         session.workspace.approve = session.workspace.ask = approve
         # Shown live by the app: output of a running command, and edits that needed no approval.
         session.workspace.on_output = lambda line: events.put(("output", {"line": line[:2000]}))
+        session.workspace.on_helper = lambda line, call: events.put(("output", {"line": line[:2000], "call": call}))
         session.workspace.on_auto = lambda action: events.put(("auto", action))
         session.emit = lambda kind, data: events.put((kind, data))  # checks show while they run
         session.small_llm = self.small_llm()
@@ -1270,6 +1271,38 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         root = engine.settings["workspace"] or str(Path.home())
         return {"commands": [{k: c[k] for k in ("name", "description", "hint", "scope")} for c in menu(root).values()],
                 "skills": [{k: s[k] for k in ("name", "description", "scope")} for s in find_skills(root)]}
+
+    def agents_of(root: Path) -> dict:
+        from vesper import agents
+
+        keys = ("name", "description", "scope", "path", "tools", "commands", "changes", "ignored", "on")
+        return {"folder": str(root), "agents": [{**{k: a[k] for k in keys}, "text": agents.text_of(a)} for a in agents.find(root)]}
+
+    @app.get("/api/agents", dependencies=[Depends(auth)])
+    def get_agents(folder: str = ""):
+        return agents_of(check_folder(folder))
+
+    @app.post("/api/agents", dependencies=[Depends(auth)])
+    async def change_agents(request: Request):
+        """{"folder", "name", "action": "switch" with "on" | "save" with "text" | "create" with "description", "body", "can", "scope"}"""
+        from vesper import agents
+
+        body = await json_body(request)
+        if not isinstance(body, dict) or any(not isinstance(v, bool if k == "on" else str) for k, v in body.items()):
+            raise HTTPException(400, "Send an action and the agent's name.")
+        root, action, name = check_folder(body.get("folder")), body.get("action"), body.get("name", "")
+        try:
+            if action == "create":
+                agents.create(root, name, *(body.get(k, "") for k in ("description", "body", "can", "scope")))
+            elif action == "save":
+                agents.save(root, name, body.get("text", ""))
+            elif action == "switch" and any(a["name"] == name for a in agents.find(root)):
+                agents.switch(name, body.get("on", True))
+            else:
+                raise ValueError("There is no such agent." if action == "switch" else "Unknown action.")
+        except (OSError, ValueError) as exc:
+            raise HTTPException(400, getattr(exc, "strerror", None) or str(exc)) from None
+        return agents_of(root)
 
     def check_folder(folder) -> Path:
         path = Path(folder if isinstance(folder, str) and folder else engine.settings["workspace"] or Path.home()).expanduser()
