@@ -1074,10 +1074,12 @@ class Engine:
         messages = db.load_messages(row["id"])
         report = self.context("", row["id"])
         with self._sessions_lock:
-            running = any(e["session"].id == row["id"] and e["lock"].locked() for e in self._sessions.values())
+            mine = [e for e in self._sessions.values() if e["session"].id == row["id"]]
+            running = any(e["lock"].locked() for e in mine)
+            working = any(bool((turn := e.get("turn")) and not turn.done) for e in mine)
         done, held = db.undone_turns(row["id"])
         turns = mark_undone(transcript(messages), {f"vesper-turn-{t}": t not in {h[0] for h in held} for t in done})
-        return {**row, "turns": turns, "context_report": report, "last_usage": db.last_usage(row["id"]),
+        return {**row, "turns": turns, "working": working, "context_report": report, "last_usage": db.last_usage(row["id"]),
                 "cut_off": not running and bool(messages) and db.cut_off(row["id"])}
 
     def _set_switcher(self, session) -> None:

@@ -28,7 +28,8 @@ def engine(server, tmp_path, monkeypatch):
         e, "llm", lambda llm=Scripted(messages=iter(messages), disable_streaming=True): llm)
     e.script(AIMessage("Hello."))
     monkeypatch.setattr(server, "PING_S", 0.05)
-    return e
+    yield e
+    e.shutdown()  # a test that failed halfway may leave a question open
 
 
 def until(stream, name: str, seen: list) -> dict:
@@ -63,8 +64,9 @@ def test_a_new_window_shows_the_running_answer_and_its_question(engine):
     again, shown = engine.follow_answer("window-2", session), []
     running = until(again, "running", shown)
     assert running["question"] == "write it" and running["turn"]
-    # The saved conversation already holds this message: the window must know it is the same one.
-    assert running["turn"] in [t.get("turn") for t in engine.saved_session(session)["turns"]]
+    # The saved conversation already holds this message: the window must know it is the same one, and still running.
+    saved = engine.saved_session(session)
+    assert running["turn"] in [t.get("turn") for t in saved["turns"]] and saved["working"] is True
     assert until(again, "approval", shown)["id"] == asked["id"]
     until(again, "live", shown)
     assert engine.answer_approval(asked["id"], "yes")
@@ -72,6 +74,7 @@ def test_a_new_window_shows_the_running_answer_and_its_question(engine):
     assert shown[-1] == ("done", {}) and "tool_end" in names(shown)
     assert "".join(d["text"] for e, d in shown if e == "token") == "Written."
     assert (engine.proj / "n.txt").exists() and idle(engine)
+    assert engine.saved_session(session)["working"] is False
     assert next(r for r in engine.saved_sessions() if r["id"] == session)["asks"] is False
 
 

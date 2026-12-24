@@ -8,6 +8,7 @@ Amp, Warp, GitHub Copilot and Continue.
 
 ## Done
 
+- **Answers belong to the engine** (0.60.0): close or reload the window while Vesper works, and the reopened one shows the answer from its beginning, with the question it waits on. Two windows can follow the same answer, and either can allow, deny, stop or add to it. A question waits up to a day.
 - **Your own agents** (0.59.0): Markdown files with a name, a description, tools and instructions, in Vesper's folders, in `.claude/agents` or in a plugin. The agent hands them work, or you name one with `@`. They edit and run commands under the chat's mode and questions, several at once, with one undo for the whole answer. Settings, Your agents makes, edits and switches them.
 - **Pictures and text-only models** (0.59.0): a model that refuses pictures gets the rest of the message, and a notice says so, where the answer used to end in an error.
 - **Cache-friendly context** (0.44.0): when a conversation nears the model's window, older tool output is cleared in one batch, down to half the window, instead of trimming a little more on every call or summarizing. What the model gets then starts the same way for many turns, so prompt caches keep hitting, and the saved conversation keeps every output. On a local model this is most of the wait: Ollama re-read a 6,200-token conversation in 0.2 s with the same start and 12 s after one early message changed.
@@ -105,8 +106,7 @@ OpenHands, Jules, Replit, Manus and others. Ranked by what users gain for the wo
 **2. Review and undo.** Review of a branch or pull request on request; commit, push and open a pull request from the app.
 
 **3. The desktop app.** The `@` picker, a live preview where you click an element and say what to
-change, a terminal, notifications that open the right conversation, a reopened window that shows the
-running answer and its open questions again, schedules, setup scripts for
+change, a terminal, notifications that open the right conversation, schedules, setup scripts for
 worktrees, the same request on several models with the best one kept.
 
 **4. Reach.** Signing in to hosted MCP servers, a model and MCP tools of their own for agents, definitions and references from the language server, registries the sandbox may reach,

@@ -52,6 +52,12 @@ export function Composer() {
   const ref = useRef<HTMLTextAreaElement>(null)
   const streaming = useStore(currentBusy)
   const remoteBusy = useStore(currentRemoteBusy)
+  const [apart, setApart] = useState(false) // still not joined after a moment: say why nothing can be sent
+  useEffect(() => {
+    if (!remoteBusy) return setApart(false)
+    const timer = setTimeout(() => setApart(true), 1500)
+    return () => clearTimeout(timer)
+  }, [remoteBusy])
   const settings = useStore(s => s.server?.settings)
   const attachments = useStore(currentAttachments)
   const queue = useStore(currentQueue)
@@ -263,7 +269,7 @@ export function Composer() {
             </div>
           ) : <div className="dictation-status" role="status">Loading speech model…</div>
         )}
-        {remoteBusy && <div className="dictation-status" role="status">This conversation is working in another window. You can send when it finishes.</div>}
+        {remoteBusy && apart && <div className="dictation-status" role="status">This conversation is still working on its answer. You can send when it finishes.</div>}
         {dictation.phase !== 'idle' && dictation.progress?.phase !== 'loading' && <span className="dictation-status" role="status">
               {dictation.phase === 'recording' ? 'Recording · click mic to finish' : dictation.phase === 'requesting' ? 'Opening microphone…' : dictation.progress?.phase === 'transcribing' ? 'Transcribing locally…' : 'Preparing dictation…'}
             </span>}
@@ -297,7 +303,7 @@ export function Composer() {
             </button>
             {tooLong && <span className="count err">{text.length}/{MAX_LEN}</span>}
             {streaming ? (
-              <button type="button" className="send stop" onClick={stop} disabled={remoteBusy} aria-label={remoteBusy ? 'Working in another window' : 'Stop'} title={remoteBusy ? 'Stop the response in its window' : 'Stop (Esc)'}>
+              <button type="button" className="send stop" onClick={stop} disabled={remoteBusy} aria-label={remoteBusy ? 'Working' : 'Stop'} title={remoteBusy ? 'Still working' : 'Stop (Esc)'}>
                 <span className="stop-square" />
               </button>
             ) : (

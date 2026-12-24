@@ -351,7 +351,7 @@ export async function openSession(id: string): Promise<void> {
     if (request !== selection) return
     const chat: Chat = {
       id: saved.id, title: saved.title || 'Untitled', updated: saved.updated_at * 1000,
-      messages: turnsToMessages(saved.turns), sessionId: saved.id, cwd: saved.cwd, syncedAt: saved.updated_at,
+      messages: turnsToMessages(saved.turns, saved.working), sessionId: saved.id, cwd: saved.cwd, syncedAt: saved.updated_at,
       contextReport: saved.context_report, lastUsage: saved.last_usage ?? undefined, cutOff: !!saved.cut_off,
     }
     const draft = resume.drafts?.[saved.id]
@@ -488,11 +488,15 @@ export function notify(title: string, body: string): void {
   } catch { /* notifications are a nicety */ }
 }
 
+/** A browser opens six connections to the engine at most and each answer holds one: the last is for Allow and Stop. */
+const crowded = (s: State): boolean => !isDesktop() && s.streamingIds.length >= 5
+
 /** True when a message can be sent now; otherwise explains why with a toast. */
 function readyToSend(chatId?: string): boolean {
   const s = state
   if (chatId ? s.streamingIds.includes(chatId) : currentBusy(s)) return false
   if (!s.server) { toast('Still connecting to the engine…', 'error'); return false }
+  if (crowded(s)) { toast('A browser can show five answers at once. Wait for one of them, or use the desktop app.', 'error'); return false }
   const p = s.server.providers.find(x => x.id === s.server?.settings.provider)
   if (p && p.needs_key && !p.has_key) {
     openSettings('models', p.id)
@@ -509,7 +513,10 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   const question = text.trim()
   const attached = opts.retry || opts.chatId ? [] : currentAttachments(state)
   if (!question && !attached.length) return
-  if (!readyToSend(opts.chatId)) return
+  if (!readyToSend(opts.chatId)) { // not sent: the text goes back into the message box
+    if (!opts.retry) setDraft(old => old || text, opts.chatId)
+    return
+  }
 
   const attachmentKey = opts.chatId ?? draftKey(state)
   let chatId = opts.chatId ?? state.currentId
@@ -560,7 +567,7 @@ const following = new Set<string>()
  *  asked): show that answer from its beginning, with the question it may be waiting on. */
 export async function followRunning(): Promise<void> {
   const chat = currentChat(state)
-  if (!chat?.sessionId || !currentRemoteBusy(state) || following.has(chat.id)) return
+  if (!chat?.sessionId || !currentRemoteBusy(state) || following.has(chat.id) || crowded(state)) return
   const cid = chat.id
   following.add(cid)
   const controller = new AbortController()
@@ -851,11 +858,11 @@ async function syncConversation(id: string): Promise<void> {
     set(s => ({ chats: s.chats.map(chat => {
       if (chat.sessionId !== id || s.streamingIds.includes(chat.id) ||
           chat.syncedAt === undefined || saved.updated_at <= chat.syncedAt) return chat
-      const incoming = turnsToMessages(saved.turns)
+      const incoming = turnsToMessages(saved.turns, saved.working)
       // Keep live-only details (such as usage and undo controls) for unchanged messages.
       const messages = incoming.map((m, i) => {
         const previous = chat.messages[i]
-        return previous && previous.role === m.role && previous.text === m.text ? previous : m
+        return previous && previous.role === m.role && previous.text === m.text && previous.tools.every(t => t.output !== undefined) ? previous : m
       })
       return { ...chat, title: saved.title || 'Untitled', cwd: saved.cwd, updated: saved.updated_at * 1000,
         syncedAt: saved.updated_at, messages, contextReport: saved.context_report, lastUsage: saved.last_usage ?? undefined }

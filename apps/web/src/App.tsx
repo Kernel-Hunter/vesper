@@ -115,13 +115,17 @@ export function App() {
     <>
       <div className={`app${sidebar ? '' : ' no-side'}`} id="app">
         <Sidebar />
-        <main className="main" onClick={e => { if (window.innerWidth < 820 && sidebar && e.target === e.currentTarget) toggleSidebar() }}>
+        <div className="main" onClick={e => { if (window.innerWidth < 820 && sidebar && e.target === e.currentTarget) toggleSidebar() }}>
           <Effects />
           <Topbar environment={environment} onToggleEnvironment={toggleEnvironment} />
-          <Thread />
-          <Composer />
-        </main>
-        <Presence open={environment}><Environment onClose={toggleEnvironment} /></Presence>
+          <div className="desk">
+            <main className="talk">
+              <Thread />
+              <Composer />
+            </main>
+            <Presence open={environment}><Environment /></Presence>
+          </div>
+        </div>
       </div>
       <Presence open={review}><Review onClose={() => setReview(false)} /></Presence>
       <Presence open={settingsOpen}><Settings /></Presence>

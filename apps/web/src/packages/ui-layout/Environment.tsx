@@ -189,7 +189,7 @@ function Background({ chatId, running, reload }: { chatId: string; running: Surr
 }
 
 /** What this chat works on and with: its folder, its changes and its tasks. */
-export function Environment({ onClose }: { onClose: () => void }) {
+export function Environment() {
   const chat = useStore(currentChat)
   const busy = useStore(currentBusy)
   const home = useStore(s => s.server?.home ?? '')
@@ -204,7 +204,6 @@ export function Environment({ onClose }: { onClose: () => void }) {
   const tasks = useMemo(() => [...(chat?.messages ?? [])].reverse().find(m => m.tasks?.length)?.tasks ?? [], [chat?.messages])
   const git = info?.git.repo ? info.git as GitState : null
   return <aside className="environment" aria-label="Chat details">
-    <div className="env-header drag"><button type="button" className="icon-btn sm" onClick={onClose} aria-label="Hide chat details"><Icon name="close" size={16} /></button></div>
     <Place workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
     {info && <ServersLine servers={info.servers} />}
     <Changes key={`${chatId} ${workspace}`} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />

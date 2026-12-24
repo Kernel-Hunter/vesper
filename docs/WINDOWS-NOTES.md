@@ -7,6 +7,15 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.60.0
+
+- [ ] * The top: one line runs under the sidebar's bar, the chat's bar and above the side panel, all at one height. The panel now starts below that line. The three window buttons sit in the bar with the panel open and closed, at 100%, 125% and 150% scaling, and cover no Vesper button.
+- [ ] * In a window narrower than 1100 pixels the panel lies over the chat, below the bar. The button that opened it closes it.
+- [ ] * Ask for an edit in "Ask first" and leave the question open. Reload the window (View, Reload) or open the chat in a second window: the question is there again. Allow it there, and both windows go on.
+- [ ] Do the same with Stop from the second window.
+- [ ] Start seven chats that all wait for an answer. Allow and Stop still react at once.
+- [ ] Quit Vesper with a question open: it asks first, then quits, and no `vesper` process is left in Task Manager.
+
 ## 0.59.0
 
 - [ ] * Settings, Your agents: make one that may "Edit and run". It lands in `%USERPROFILE%\.vesper\agents`. Open its row, change a line, Save, and open the file in Notepad.

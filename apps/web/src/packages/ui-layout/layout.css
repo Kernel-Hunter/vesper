@@ -3,11 +3,13 @@
 /* sidebar */
 .sidebar {
   width: var(--sidebar-w); flex: none; display: flex; flex-direction: column; gap: 1px;
-  padding: 12px 10px 10px; background: var(--bg-side); border-right: 1px solid var(--line);
+  padding: 0 10px 10px; background: var(--bg-side); border-right: 1px solid var(--line);
   transition: margin-left var(--t-slow) var(--ease), opacity var(--t-slow) var(--ease);
 }
 .app.no-side .sidebar { margin-left: calc(-1 * var(--sidebar-w)); opacity: 0; pointer-events: none; }
-.side-top { display: flex; align-items: center; min-height: 44px; padding: 0 6px; }
+/* One line under the whole top: the sidebar's bar and the chat's are the same height, and the panel starts below it. */
+.side-top, .topbar { height: var(--topbar-h); flex: none; display: flex; align-items: center; border-bottom: var(--bar-line, 1px solid var(--line)); }
+.side-top { margin: 0 -10px 8px; padding: 0 16px; }
 .brand { display: flex; align-items: center; gap: 10px; user-select: none; }
 .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
 .brand-text strong { font-size: 16px; font-weight: 700; letter-spacing: -.01em; }
@@ -29,7 +31,7 @@
 .chat-row.editing { padding: 2px 0; }
 .chat-row.editing .input { height: 32px; }
 .danger-on { color: var(--err); }
-.side-bottom { border-top: 1px solid var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+.side-bottom { margin: 0 -10px; border-top: 1px solid var(--line); padding: 8px 10px 0; display: flex; flex-direction: column; gap: 2px; }
 .side-link { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-sm); font-size: 13.5px; color: var(--text); }
 .side-link:hover { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text); }
 .count-pill { margin-left: auto; font-size: 11px; padding: 0 7px; border-radius: 99px; background: var(--layer-2); color: var(--text-3); line-height: 18px; }
@@ -46,7 +48,9 @@
 
 /* main */
 .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); position: relative; overflow: hidden; }
-.topbar { height: 52px; flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px; }
+.topbar { gap: 8px; padding: 0 14px 0 10px; transition: padding-left var(--t-slow) var(--ease); }
+.desk { flex: 1; min-height: 0; display: flex; }
+.talk { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 .is-desktop.is-mac .app.no-side .topbar { padding-left: 84px; }
 .top-title { flex: 1; min-width: 0; margin: 0 0 0 -8px; padding: 3px; font-size: 14px; font-weight: 560; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top-right { display: flex; align-items: center; gap: 4px; }
@@ -70,6 +74,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .drop-overlay div { display: flex; flex-direction: column; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; color: var(--accent); }
 
 /* terminal theme chrome */
+[data-theme="terminal"] { --bar-line: 1px dashed var(--line-2); }
 [data-theme="terminal"] .sidebar { border-right: 1px dashed var(--line-2); }
 [data-theme="terminal"] .new-chat { border-style: dashed; background: transparent; }
 [data-theme="terminal"] .new-chat:hover { background: var(--layer-1); }
@@ -94,7 +99,6 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .saved-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .env-toggle svg { transform: scaleX(-1); }
 .env-toggle.on { color: var(--accent); }
-@media (max-width: 1100px) { .env-header { display: flex; } .environment { padding-left: 12px; position: absolute; z-index: 30; right: 0; top: 0; bottom: 0; box-shadow: var(--shadow); } }
 
 
 
@@ -189,7 +193,6 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 
 /* ---------- chat details: what the chat works on, beside the conversation ---------- */
 .environment { display: flex; flex-direction: column; width: 304px; flex: none; overflow-y: auto; scrollbar-gutter: stable; padding: 8px 4px 16px 12px; border-left: 1px solid var(--line); background: var(--bg); }
-.env-header { flex: none; display: none; justify-content: flex-end; margin: -2px 4px -6px 0; }
 .rail-section { flex: none; padding: 10px 0; }
 .rail-section + .rail-section { border-top: 1px solid var(--line); }
 .rail-section > header, .rail-head { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 28px; padding: 0 8px; }
@@ -302,7 +305,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .context-pill > span > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left; transition: transform var(--t-slow) var(--ease); }
 .context-pill.low > span > span { background: var(--err); }
 @media (prefers-reduced-motion: reduce) { .chat-state.working::before, .rail-tasks .active .rail-mark { animation: none; } .context-bar > span, .context-pill > span > span { transition: none; } }
-@media (max-width: 1100px) { .env-header { display: flex; } .environment { padding-left: 12px; position: absolute; z-index: 30; right: 0; top: 0; bottom: 0; border-left: 1px solid var(--line); box-shadow: var(--shadow); } }
+@media (max-width: 1100px) { .environment { position: absolute; z-index: 30; right: 0; top: 0; bottom: 0; border-left: 1px solid var(--line); box-shadow: var(--shadow); } }
 @media (max-width: 420px) { .environment { width: 100%; } }
 .top-title button { max-width: 100%; padding: 4px 8px; border-radius: var(--r-sm); font: inherit; color: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
 .top-title button:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }

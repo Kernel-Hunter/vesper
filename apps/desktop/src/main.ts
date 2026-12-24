@@ -44,6 +44,10 @@ if (SMOKE) {
 // unsigned build has a new signature, macOS asks for Keychain access after every update.
 if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
 
+// Every answer keeps one connection to the engine open. Chromium allows six per host for all windows together:
+// with six chats at work, nothing else got through, not even Allow or Stop.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1')
+
 const engine = new Engine(engineEnv)
 let mainWindow: BrowserWindow | undefined
 let quitting = false

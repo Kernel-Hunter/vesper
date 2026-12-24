@@ -126,6 +126,7 @@ describe('parallel conversations', () => {
       { role: 'user', text: 'first', turn: 'vesper-turn-1' }, { role: 'assistant', parts: [{ type: 'text', text: 'done one' }] },
       { role: 'user', text: 'second', turn: 'vesper-turn-2' }, { role: 'assistant', parts: [{ type: 'tool', id: 's0', name: 'write_file', args: {}, output: null, ok: null }] },
     ] } as Awaited<ReturnType<typeof api.session>>)
+    vi.mocked(api.session).mockResolvedValueOnce({ ...await api.session(row.id), working: true })
     let emit: (e: StreamEvent) => void = () => undefined
     let finish: () => void = () => undefined
     const follow = vi.spyOn(api, 'follow').mockImplementation((_chat, _session, event) => new Promise<void>(resolve => { emit = event; finish = resolve }))
@@ -135,6 +136,7 @@ describe('parallel conversations', () => {
     await store.loadHistory() // the next look at the list does not follow it twice
     expect(follow).toHaveBeenCalledTimes(1)
     const chat = () => store.currentChat(store.getState())!
+    expect(chat().messages[3]!.tools[0]!.output).toBeUndefined() // still running: not drawn as a step that failed
     expect(store.currentBusy(store.getState())).toBe(true)
 
     emit({ event: 'running', data: { question: 'second', attachments: ['a.png'], turn: 'vesper-turn-2', plan: false } })
@@ -164,13 +166,14 @@ describe('parallel conversations', () => {
     const store = await import('./store')
     const row = { id: 'abcdef123456', title: 'chat', cwd: '/project', updated_at: 1, source: 'desktop' } as SavedSession
     vi.spyOn(api, 'sessions').mockResolvedValueOnce([{ ...row, working: true }]).mockResolvedValue([{ ...row, working: false, updated_at: 2 }])
-    const session = vi.spyOn(api, 'session').mockResolvedValue({ ...row, turns: [{ role: 'user', text: 'first' }] })
+    const step = (output: string | null) => ({ type: 'tool' as const, id: 's0', name: 'read_file', args: {}, output, ok: output ? true : null })
+    const session = vi.spyOn(api, 'session').mockResolvedValue({ ...row, working: true, turns: [{ role: 'user', text: 'first' }, { role: 'assistant', parts: [step(null)] }] } as Awaited<ReturnType<typeof api.session>>)
     vi.spyOn(api, 'follow').mockImplementation(async () => {
-      session.mockResolvedValue({ ...row, updated_at: 2, turns: [{ role: 'user', text: 'first' }, { role: 'assistant', parts: [{ type: 'text', text: 'the end' }] }] })
+      session.mockResolvedValue({ ...row, updated_at: 2, turns: [{ role: 'user', text: 'first' }, { role: 'assistant', parts: [step('read')] }] } as Awaited<ReturnType<typeof api.session>>)
     })
     await store.loadHistory()
     await store.openSession(row.id)
-    await vi.waitFor(() => expect(store.currentChat(store.getState())?.messages.map(m => m.text)).toEqual(['first', 'the end']))
+    await vi.waitFor(() => expect(store.currentChat(store.getState())?.messages[1]?.tools[0]?.output).toBe('read'))
     expect(store.currentBusy(store.getState())).toBe(false)
   })
 
@@ -198,6 +201,29 @@ describe('parallel conversations', () => {
     await vi.waitFor(() => expect(store.currentChat(store.getState())?.messages.at(-1)?.text).toBe('new answer'))
     expect(store.currentRemoteBusy(store.getState())).toBe(false)
     expect(store.currentDraft(store.getState())).toBe('keep this draft')
+  })
+
+  it('keeps a connection free in a browser, so Allow and Stop still get through', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn(), dispatchEvent: vi.fn() })
+    const { api } = await import('../connection/api')
+    const store = await import('./store')
+    vi.spyOn(api, 'state').mockResolvedValue({
+      settings: { provider: 'fake', model: 'fake', workspace: '/first', agent_mode: 'ask', thinking: 'off' },
+      providers: [{ id: 'fake', has_key: true }], home: '/home',
+    } as ServerState)
+    vi.spyOn(api, 'sessions').mockResolvedValue([])
+    const chat = vi.spyOn(api, 'chat').mockImplementation(() => new Promise<void>(() => undefined))
+    await store.refresh()
+    const ask = (): void => { store.newChat(); void store.send('hi') }
+    for (let i = 0; i < 6; i++) ask()
+    expect(chat).toHaveBeenCalledTimes(5)
+    expect(store.getState().toasts.at(-1)?.text).toMatch(/desktop app/)
+    expect(store.currentDraft(store.getState())).toBe('hi') // refused: back in the message box, not lost
+    vi.stubGlobal('window', { ...window, vesperDesktop: { pickFolder: vi.fn() } }) // the desktop app has no such limit
+    ask()
+    expect(chat).toHaveBeenCalledTimes(6)
   })
 
   it('names a chat that a git switch made before its first message', async () => {
