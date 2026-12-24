@@ -12,6 +12,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  screen,
   session,
   shell,
   type MenuItemConstructorOptions,
@@ -43,6 +44,10 @@ if (SMOKE) {
 // Without this, Chromium creates a "Vesper Safe Storage" Keychain item, and since each
 // unsigned build has a new signature, macOS asks for Keychain access after every update.
 if (process.platform === 'darwin') app.commandLine.appendSwitch('use-mock-keychain')
+
+// Every answer keeps one connection to the engine open. Chromium allows six per host for all windows together:
+// with six chats at work, nothing else got through, not even Allow or Stop.
+app.commandLine.appendSwitch('ignore-connections-limit', '127.0.0.1')
 
 const engine = new Engine(engineEnv)
 let mainWindow: BrowserWindow | undefined
@@ -135,11 +140,18 @@ function attachContextMenu(window: BrowserWindow): void {
   })
 }
 
-function createWindow(info: EngineInfo, show = true, sessionId?: string): BrowserWindow {
+function createWindow(info: EngineInfo, show = true, sessionId?: string, front?: BrowserWindow | null): BrowserWindow {
+  // A second window right on top of the first looks like nothing happened: step it down and to the right.
+  const from = front && !front.isMaximized() && !front.isFullScreen() ? front.getBounds() : undefined
+  const area = from && screen.getDisplayMatching(from).workArea // but never past the edge of its screen
   const window = new BrowserWindow({
     title: 'Vesper',
     width: 1280,
     height: 820,
+    ...(from && area ? {
+      x: Math.max(area.x, Math.min(from.x + 28, area.x + area.width - 1280)),
+      y: Math.max(area.y, Math.min(from.y + 28, area.y + area.height - 820)),
+    } : {}),
     minWidth: 860,
     minHeight: 560,
     show: false,
@@ -209,7 +221,7 @@ ipcMain.handle('vesper:pick-files', async (event) => {
 // Explicit user actions only. Never expose a general command runner to the page.
 ipcMain.handle('vesper:open-session-window', (event, id: unknown) => {
   if (!sameOrigin(event.senderFrame?.url ?? '') || typeof id !== 'string' || !/^[0-9a-f]{4,32}$/.test(id) || !engine.info) return false
-  createWindow(engine.info, !SMOKE, id)
+  createWindow(engine.info, !SMOKE, id, BrowserWindow.fromWebContents(event.sender))
   return true
 })
 
@@ -247,6 +259,7 @@ function installMenu(): void {
   }
   const template: MenuItemConstructorOptions[] = [
     { role: 'appMenu' },
+    { role: 'fileMenu' }, // Close Window: without it Cmd+W does nothing
     { role: 'editMenu' },
     {
       label: 'View',
@@ -437,6 +450,9 @@ async function runSmoke(): Promise<void> {
           opened: await window.vesperDesktop.openSessionWindow('abcdef123456')
         }))()`)
         if (bridge.invalidId !== false || bridge.invalidPath !== false || bridge.opened !== true) throw new Error('native bridge failed')
+        if (process.platform === 'darwin' && !Menu.getApplicationMenu()?.items.some(m => m.submenu?.items.some(i => i.role?.toLowerCase() === 'close'))) {
+          throw new Error('the menu has no Close Window')
+        }
         const extra = BrowserWindow.getAllWindows().find(w => w !== mainWindow)
         if (!extra) throw new Error('new conversation window was not created')
         if (extra.webContents.isLoading()) await new Promise<void>((resolveLoad, rejectLoad) => {
@@ -524,8 +540,15 @@ engine.on('failed', (err: EngineError) => {
 if (!SMOKE && !app.requestSingleInstanceLock()) {
   app.exit(0)
 } else {
+  /** The window in use, or a new one when all are closed (the engine may still be at work). */
+  const anyWindow = (): BrowserWindow | undefined => {
+    const open = mainWindow ?? BrowserWindow.getAllWindows()[0]
+    if (open || quitting || engine.info === undefined) return open
+    return mainWindow = createWindow(engine.info)
+  }
+
   app.on('second-instance', () => {
-    const window = mainWindow ?? BrowserWindow.getAllWindows()[0]
+    const window = anyWindow()
     if (!window) return
     if (window.isMinimized()) window.restore()
     window.show()
@@ -551,8 +574,7 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
   })
 
   app.on('activate', () => {
-    if (SMOKE || quitting) return
-    if (BrowserWindow.getAllWindows().length === 0 && engine.info !== undefined) mainWindow = createWindow(engine.info)
+    if (!SMOKE) anyWindow()
   })
 
   /** How many answers are running; 0 when the engine does not answer quickly. */
@@ -582,7 +604,13 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
           detail: 'If you quit now, everything done so far is saved, and the conversation offers a Continue button when you open Vesper again.',
         }
         const { response } = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options)
-        if (response !== 1) { askingToQuit = false; restartForUpdate = false; return }
+        if (response !== 1) {
+          askingToQuit = false
+          restartForUpdate = false
+          // On Windows and Linux closing the last window asks this: the work needs a window again. A Mac keeps running without one.
+          if (process.platform !== 'darwin') anyWindow()
+          return
+        }
       }
       quitting = true
       void engine.stop().finally(() => {

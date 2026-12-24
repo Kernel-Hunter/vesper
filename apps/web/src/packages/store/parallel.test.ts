@@ -111,6 +111,73 @@ describe('parallel conversations', () => {
     expect(store.currentChat(store.getState())?.contextReport?.used).toBe(100)
   })
 
+  it('shows a running answer again in a window that opens during it', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn(), dispatchEvent: vi.fn() })
+    vi.stubGlobal('requestAnimationFrame', (fn: () => void) => setTimeout(fn, 0))
+    vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id))
+    const { api } = await import('../connection/api')
+    const store = await import('./store')
+    const row = { id: 'abcdef123456', title: 'chat', cwd: '/project', updated_at: 1, source: 'desktop' } as SavedSession
+    let current = { ...row, working: true }
+    vi.spyOn(api, 'sessions').mockImplementation(async () => [current])
+    vi.spyOn(api, 'session').mockResolvedValue({ ...row, turns: [
+      { role: 'user', text: 'first', turn: 'vesper-turn-1' }, { role: 'assistant', parts: [{ type: 'text', text: 'done one' }] },
+      { role: 'user', text: 'second', turn: 'vesper-turn-2' }, { role: 'assistant', parts: [{ type: 'tool', id: 's0', name: 'write_file', args: {}, output: null, ok: null }] },
+    ] } as Awaited<ReturnType<typeof api.session>>)
+    const working = { ...await api.session(row.id), working: true }
+    vi.mocked(api.session).mockResolvedValue(working)
+    let emit: (e: StreamEvent) => void = () => undefined
+    let finish: () => void = () => undefined
+    const follow = vi.spyOn(api, 'follow').mockImplementation((_chat, _session, event) => new Promise<void>(resolve => { emit = event; finish = resolve }))
+    await store.loadHistory()
+    await store.openSession(row.id)
+    await vi.waitFor(() => expect(follow).toHaveBeenCalledTimes(1))
+    await store.loadHistory() // the next look at the list does not follow it twice
+    expect(follow).toHaveBeenCalledTimes(1)
+    const chat = () => store.currentChat(store.getState())!
+    expect(chat().messages[3]!.tools[0]!.output).toBeUndefined() // still running: not drawn as a step that failed
+    expect(store.currentBusy(store.getState())).toBe(true)
+
+    emit({ event: 'running', data: { question: 'second', attachments: ['a.png'], turn: 'vesper-turn-2', plan: false } })
+    emit({ event: 'notice', data: { text: 'an old notice' } })
+    emit({ event: 'tool_start', data: { id: 's0', name: 'write_file', args: {} } })
+    emit({ event: 'approval', data: { id: 'q1', kind: 'edit', tool: 'write_file', path: 'n.txt' } as never })
+    emit({ event: 'live', data: {} })
+    expect(chat().messages.map(m => [m.role, m.text])).toEqual([['user', 'first'], ['bot', 'done one'], ['user', 'second'], ['bot', '']])
+    expect(chat().messages[2]!.attachments).toEqual(['a.png'])
+    expect(chat().messages[3]!.tools[0]!.approval?.id).toBe('q1')
+    expect(chat().messages[3]!.tools[0]!.output).toBeUndefined()
+    expect(store.getState().toasts).toEqual([]) // what was said before is not said again
+    emit({ event: 'approval_done', data: { id: 'q1', answer: 'yes' } }) // answered in another window
+    expect(chat().messages[3]!.tools[0]!.approval?.answer).toBe('yes')
+    emit({ event: 'token', data: { text: 'Written.' } })
+    current = { ...row, working: false }
+    finish()
+    await vi.waitFor(() => expect(store.currentBusy(store.getState())).toBe(false))
+    expect(chat().messages[3]!.text).toBe('Written.')
+  })
+
+  it('leaves a conversation alone when its answer ended before the window could follow it', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn() })
+    const { api } = await import('../connection/api')
+    const store = await import('./store')
+    const row = { id: 'abcdef123456', title: 'chat', cwd: '/project', updated_at: 1, source: 'desktop' } as SavedSession
+    vi.spyOn(api, 'sessions').mockResolvedValueOnce([{ ...row, working: true }]).mockResolvedValue([{ ...row, working: false, updated_at: 2 }])
+    const step = (output: string | null) => ({ type: 'tool' as const, id: 's0', name: 'read_file', args: {}, output, ok: output ? true : null })
+    const session = vi.spyOn(api, 'session').mockResolvedValue({ ...row, working: true, turns: [{ role: 'user', text: 'first' }, { role: 'assistant', parts: [step(null)] }] } as Awaited<ReturnType<typeof api.session>>)
+    vi.spyOn(api, 'follow').mockImplementation(async () => {
+      session.mockResolvedValue({ ...row, updated_at: 2, turns: [{ role: 'user', text: 'first' }, { role: 'assistant', parts: [step('read')] }] } as Awaited<ReturnType<typeof api.session>>)
+    })
+    await store.loadHistory()
+    await store.openSession(row.id)
+    await vi.waitFor(() => expect(store.currentChat(store.getState())?.messages[1]?.tools[0]?.output).toBe('read'))
+    expect(store.currentBusy(store.getState())).toBe(false)
+  })
+
   it('reflects another window’s work and reloads its finished conversation without losing the draft', async () => {
     vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
     vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
@@ -121,6 +188,7 @@ describe('parallel conversations', () => {
     let current = { ...row, working: false }
     vi.spyOn(api, 'sessions').mockImplementation(async () => [current])
     const session = vi.spyOn(api, 'session').mockResolvedValue({ ...row, turns: [{ role: 'user', text: 'first' }] })
+    vi.spyOn(api, 'follow').mockRejectedValue(new Error('offline'))
     await store.loadHistory()
     await store.openSession(row.id)
     store.setDraft('keep this draft')
@@ -134,6 +202,29 @@ describe('parallel conversations', () => {
     await vi.waitFor(() => expect(store.currentChat(store.getState())?.messages.at(-1)?.text).toBe('new answer'))
     expect(store.currentRemoteBusy(store.getState())).toBe(false)
     expect(store.currentDraft(store.getState())).toBe('keep this draft')
+  })
+
+  it('keeps a connection free in a browser, so Allow and Stop still get through', async () => {
+    vi.stubGlobal('location', { hash: '', pathname: '/', search: '' })
+    vi.stubGlobal('document', { hidden: true, addEventListener: vi.fn() })
+    vi.stubGlobal('window', { addEventListener: vi.fn(), dispatchEvent: vi.fn() })
+    const { api } = await import('../connection/api')
+    const store = await import('./store')
+    vi.spyOn(api, 'state').mockResolvedValue({
+      settings: { provider: 'fake', model: 'fake', workspace: '/first', agent_mode: 'ask', thinking: 'off' },
+      providers: [{ id: 'fake', has_key: true }], home: '/home',
+    } as ServerState)
+    vi.spyOn(api, 'sessions').mockResolvedValue([])
+    const chat = vi.spyOn(api, 'chat').mockImplementation(() => new Promise<void>(() => undefined))
+    await store.refresh()
+    const ask = (): void => { store.newChat(); void store.send('hi') }
+    for (let i = 0; i < 6; i++) ask()
+    expect(chat).toHaveBeenCalledTimes(5)
+    expect(store.getState().toasts.at(-1)?.text).toMatch(/desktop app/)
+    expect(store.currentDraft(store.getState())).toBe('hi') // refused: back in the message box, not lost
+    vi.stubGlobal('window', { ...window, vesperDesktop: { pickFolder: vi.fn() } }) // the desktop app has no such limit
+    ask()
+    expect(chat).toHaveBeenCalledTimes(6)
   })
 
   it('names a chat that a git switch made before its first message', async () => {

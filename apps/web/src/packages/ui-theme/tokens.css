@@ -11,7 +11,7 @@
   --t-fast: .12s; --t-mid: .2s; --t-slow: .32s;
   --col: min(calc(100% - 40px), 780px);
   --sidebar-w: 272px;
-  --titlebar-h: 0px;
+  --topbar-h: 52px;
   --glow: none;
 }
 
@@ -233,13 +233,10 @@
 [data-theme="terminal"][data-phosphor="blue"] { --phos: #7bb8ff; --phos-rgb: 123, 184, 255; }
 
 /* ---------- desktop window chrome (Electron) ---------- */
-.is-desktop.is-mac { --titlebar-h: 38px; }
-.is-desktop.is-mac .sidebar { padding-top: calc(var(--titlebar-h) + 6px); }
+/* The window's three buttons sit in the sidebar's bar, left of the name. */
+.is-desktop.is-mac .side-top { padding-left: 84px; }
 .is-desktop.is-mac:not([data-theme="terminal"]) .sidebar { background: color-mix(in srgb, var(--bg-side) 72%, transparent); }
+/* Windows draws its three window buttons over the top right corner. */
 .is-desktop.is-win .topbar { padding-right: 150px; }
-/* Windows draws its three window buttons over the top right corner. With the panel open that corner is the panel's
-   header, so its title row makes room for them, and the top bar no longer needs to. */
-.is-desktop.is-win .env-header { padding-right: 126px; }
-@media (min-width: 1101px) { .is-desktop.is-win .app:has(.environment) .topbar { padding-right: 12px; } }
 .is-desktop .drag { -webkit-app-region: drag; app-region: drag; }
 .is-desktop .drag button, .is-desktop .drag input, .is-desktop .drag a, .is-desktop .no-drag { -webkit-app-region: no-drag; app-region: no-drag; }

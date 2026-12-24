@@ -36,8 +36,9 @@ export function markUndone(messages: Msg[], undone: Undone): Msg[] {
 }
 
 /** Turns from the session database, as the messages this app draws. */
-export function turnsToMessages(turns: Turn[]): Msg[] {
-  return turns.map((turn): Msg => {
+export function turnsToMessages(turns: Turn[], working = false): Msg[] {
+  return turns.map((turn, i): Msg => {
+    const unfinished = working && i === turns.length - 1 ? undefined : 'Stopped before it finished.' // or still running
     if (turn.role === 'user') return { ...blankMsg('user'), text: turn.text, attachments: turn.attachments, turnId: turn.turn }
     const msg = blankMsg('bot')
     if (turn.undone) msg.undone = turn.undone
@@ -50,7 +51,7 @@ export function turnsToMessages(turns: Turn[]): Msg[] {
       else {
         msg.tools.push({
           id: part.id || uid(), name: part.name, args: part.args ?? {}, at: msg.text.length, n,
-          output: (part.output ?? 'Stopped before it finished.').slice(0, MAX_TOOL_OUTPUT), ok: part.ok ?? false,
+          output: (part.output ?? unfinished)?.slice(0, MAX_TOOL_OUTPUT), ok: part.ok ?? (unfinished ? false : undefined),
         })
       }
     }

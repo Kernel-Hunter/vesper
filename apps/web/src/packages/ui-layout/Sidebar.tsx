@@ -87,8 +87,7 @@ export function SessionMenu({ row, x, y, sections, siblings, onClose, topbar = f
   return createPortal(<div ref={ref} className="session-menu" role="menu" aria-label="Conversation options" style={{ left, top }}>
     {opening ? <>
       <button role="menuitem" onClick={() => setOpening(false)}>‹ Back</button>
-      <button role="menuitem" disabled={row.working} title={row.working ? 'Wait for the conversation to finish' : ''}
-        onClick={() => action(() => { void openSessionWindow(row.id) })}>New window</button>
+      <button role="menuitem" onClick={() => action(() => { void openSessionWindow(row.id) })}>New window</button>
       <button role="menuitem" disabled={!row.cwd} onClick={() => action(() => { void openFolderIn(row.cwd, 'vscode') })}>VS Code</button>
       <button role="menuitem" disabled={!row.cwd} onClick={() => action(() => { void openFolderIn(row.cwd, 'finder') })}>{/Mac/.test(navigator.userAgent) ? 'Finder' : 'File manager'}</button>
     </> : exporting ? <>
@@ -179,7 +178,8 @@ export function Sidebar() {
       const chat = openBySession.get(h.id)
       return { id: h.id, title: chat?.title ?? h.title, updated: chat?.updated ?? h.updated_at * 1000,
         cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.project ?? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
-        needsApproval: !!chat && chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
+        // The engine knows about answers this window does not follow.
+        needsApproval: chat && streamingIds.includes(chat.id) ? chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)) : !!h.asks,
         pinned: !!h.pinned, archived: !!h.archived, unread: !!h.unread, completed: !!h.completed,
         section: h.section || '', position: h.position || 0 }
     })
@@ -257,7 +257,7 @@ export function Sidebar() {
               onClick={() => { if (g.folder === serverFolder) start(); else void openFolder(g.folder).then(ok => { if (ok) start() }) }}><Icon name="plus" size={13} /></button>}</div>}
           <Presence fold open={!closed}>
           {rows.map(r => <ChatRow key={r.id} row={r} active={r.id === activeId} menu={menu?.id === r.id} onMenu={(row, x, y) => setMenu(row && { id: row.id, x, y })} />)}
-          {cut && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
+          {rows.length < g.rows.length && <button type="button" className="chat-more" onClick={() => setOpened([...opened, g.key])}>Show {g.rows.length - rows.length} more</button>}
           </Presence>
         </div>
       })}

@@ -18,7 +18,7 @@ function Timeline({ chatId, sessionId, busy, onRestored }: {
     api.checkpoints(chatId, sessionId).then(list => { setItems(list); setError('') },
       e => { setItems([]); setError(e instanceof Error ? e.message : 'Could not load the checkpoints.') })
   }, [chatId, sessionId])
-  useEffect(() => { if (!busy) load() }, [busy, load])
+  useEffect(load, [busy, load]) // on opening, also during an answer, and again when it ends
   const restore = async (turn: string): Promise<void> => {
     setConfirm('')
     try {
@@ -81,7 +81,7 @@ export function Review({ onClose }: { onClose: () => void }) {
       e => { setFiles([]); setError(e instanceof Error ? e.message : 'Could not load the changes.') })
   }, [chatId, sessionId])
 
-  useEffect(() => { if (!busy) load() }, [busy, load])
+  useEffect(load, [busy, load]) // on opening, also during an answer, and again when it ends
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
     window.addEventListener('keydown', onKey, true)

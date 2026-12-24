@@ -141,6 +141,8 @@ export interface SavedSession {
   section: string
   position: number
   working?: boolean
+  /** Its running answer waits for the user. */
+  asks?: boolean
 }
 
 export type SidebarChanges = Partial<{ pinned: boolean; archived: boolean; unread: boolean; completed: boolean; section: string; position: number }>
@@ -253,6 +255,9 @@ export type StreamEvent =
   | { event: 'error'; data: { message: string } }
   | { event: 'attached'; data: { names: string[]; problems: string[] } }
   | { event: 'session'; data: { id: string; cwd: string } }
+  /** First event for a window that joins a running answer: what was asked. Everything said so far follows, then 'live'. */
+  | { event: 'running'; data: { question: string; attachments: string[]; turn: string; plan: boolean } }
+  | { event: 'live'; data: Record<string, never> }
   | { event: 'turn'; data: { id: string } }
   | { event: 'saved'; data: { id: string; updated_at: number } }
   | { event: 'reasoning'; data: { text: string } }
@@ -540,23 +545,30 @@ export const api = {
     onEvent: (e: StreamEvent) => void,
     signal: AbortSignal,
   ): Promise<void> {
-    const res = await request('/api/chat', { method: 'POST', json: body, signal })
-    if (!res.body) throw new ApiError('No response stream', 0)
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    const parser = new SSEParser()
-    let finished = false
-    const emit = (e: unknown): void => {
-      const ev = e as StreamEvent
-      if (ev.event === 'done') finished = true
-      onEvent(ev)
-    }
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      for (const e of parser.push(decoder.decode(value, { stream: true }))) emit(e)
-    }
-    for (const e of parser.push(decoder.decode() + '\n\n')) emit(e)
-    if (!finished) throw new ApiError('The answer was cut off because the engine stopped. Try again.', 0)
+    await readAnswer(await request('/api/chat', { method: 'POST', json: body, signal }), onEvent)
   },
+  /** The running answer of a conversation, from its beginning. No events when none is running. */
+  async follow(chatId: string, sessionId: string, onEvent: (e: StreamEvent) => void, signal: AbortSignal): Promise<void> {
+    await readAnswer(await request(`/api/chats/${encodeURIComponent(chatId)}/follow`, { method: 'POST', json: { session_id: sessionId }, signal }), onEvent)
+  },
+}
+
+async function readAnswer(res: Response, onEvent: (e: StreamEvent) => void): Promise<void> {
+  if (!res.body) throw new ApiError('No response stream', 0)
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  const parser = new SSEParser()
+  let finished = false
+  const emit = (e: unknown): void => {
+    const ev = e as StreamEvent
+    if (ev.event === 'done') finished = true
+    onEvent(ev)
+  }
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    for (const e of parser.push(decoder.decode(value, { stream: true }))) emit(e)
+  }
+  for (const e of parser.push(decoder.decode() + '\n\n')) emit(e)
+  if (!finished) throw new ApiError('The answer was cut off because the engine stopped. Try again.', 0)
 }
