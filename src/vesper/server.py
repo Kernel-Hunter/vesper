@@ -608,6 +608,9 @@ class Engine:
             finally:
                 # Capture this turn's revision before another window can start a turn.
                 try:
+                    if closed.is_set():
+                        for left in session.left_by_helpers():
+                            events.put(("tool_end", left))
                     db = self.history_db()
                     row = db.get_session(session.id) if db is not None else None
                     if row is not None:

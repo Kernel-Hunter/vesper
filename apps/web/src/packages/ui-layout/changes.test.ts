@@ -29,6 +29,8 @@ describe('files a helper changed', () => {
     const msg = blankMsg('bot')
     msg.tools = [helper('Error: the user stopped this request. [changed: a.py +1 -1]', false)]
     expect(editedFiles(msg, '/work')).toEqual([{ path: 'a.py', add: 1, del: 1 }])
+    msg.tools = [helper('Interrupted by the user before this finished. [changed: a.py +1 -1]', false)]
+    expect(editedFiles(msg, '/work')).toEqual([{ path: 'a.py', add: 1, del: 1 }])
   })
 })
 

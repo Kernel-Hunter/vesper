@@ -627,7 +627,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
           { // "helper 2: grep foo" is a helper's step; anything else is a running command's output
             const helper = e.data.line.startsWith('helper ')
             patchTool(t => (e.data.call ? t.id === e.data.call : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
-              t => ({ live: ((t.live ?? '') + e.data.line + '\n').slice(-MAX_TOOL_OUTPUT) }))
+              t => ({ live: ((t.live ?? '') + (e.data.call ? e.data.line.replace(/^helper \d+: /, '') : e.data.line) + '\n').slice(-MAX_TOOL_OUTPUT) }))
           }
           break
         case 'auto':

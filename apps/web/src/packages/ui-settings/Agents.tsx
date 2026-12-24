@@ -78,7 +78,7 @@ export function AgentsTab() {
 
   return (
     <>
-      <Section title="Your agents" desc="Helpers with their own instructions and tools. Vesper hands them a task when it fits, or when you name one with @ in a message. They ask before the same steps Vesper asks for.">
+      <Section title="Ready to use" desc="Helpers with their own instructions and tools. Vesper hands them a task when it fits, or when you name one with @ in a message. They ask before the same steps Vesper asks for.">
         {list?.length === 0 && <p className="set-desc">None yet. Make one below, or use the ones you have: agents made for Claude Code (.claude/agents) and those of your plugins show up here.</p>}
         <div className="mcp-list">
           {list?.map(a => (

@@ -189,9 +189,16 @@ def test_stop_ends_a_command_it_runs(project):
         s.workspace.cancel()
 
     threading.Thread(target=stop, daemon=True).start()
-    for e in s.ask("go"):
+    steps = s.ask("go")
+    for e in steps:
         events.append(e)
+        if s.workspace.stopped:  # the app stops listening at once
+            break
+    steps.close()
     assert time.monotonic() - began < 15
+    step = next(m for m in s.history if isinstance(m, ToolMessage))
+    assert step.content == "Interrupted by the user before this finished. [changed: n.txt +1 -0]"
+    assert [e["output"] for e in s.left_by_helpers()] == [step.content] and s.left_by_helpers()[0]["id"] == "s0"
     s.undo()
     assert not (project / "n.txt").exists()
 

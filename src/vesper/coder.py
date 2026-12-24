@@ -782,6 +782,7 @@ class Session:
         self._helper_tool = None                    # the subagent tool (subagents.py), made once
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
+        self._helper_changes: dict = {}             # this turn: {tool call: what the user's agent changed} (subagents.py)
         self._by_command: dict[tuple[int, str], tuple[str, int]] = {}  # copies kept for a command: what it left, old mode
         self._gone: tuple[set, set] = set(), set()  # what `store.note_undo` collects, for a chat that is not saved
         self._held: set[str] = set()                # files the last undo left as they are
@@ -1035,6 +1036,17 @@ class Session:
                     or session._run_goal(state["messages"]) or session._run_stop_hooks(last))
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
+
+    def _interrupted(self, call: str) -> str:
+        """The result of an agent that was stopped half way: undo and the app look there for what it changed."""
+        from vesper.subagents import with_changes
+
+        return with_changes(INTERRUPTED, self._helper_changes[call].listed())
+
+    def left_by_helpers(self) -> list[dict]:
+        """`tool_end` events for the agents the last turn stopped after they had changed files."""
+        return [{"id": m.tool_call_id, "name": m.name, "output": m.content, "ok": False, "ms": None} for m in self.history
+                if isinstance(m, ToolMessage) and m.tool_call_id in self._helper_changes and str(m.content).startswith(INTERRUPTED)]
 
     def _add_helper_usage(self, messages: list) -> None:
         """Tokens a helper (subagents.py) spent, added to this turn's usage."""
@@ -2193,6 +2205,7 @@ class Session:
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
         self._pictures, self._sent, self._told_blind = bool(images), None, False
+        self._helper_changes = {}
 
         def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])
@@ -2204,6 +2217,9 @@ class Session:
             self.history = [HumanMessage(without_images(m.content), id=m.id, additional_kwargs=m.additional_kwargs)
                             if isinstance(m, HumanMessage) else m
                             for m in repair_history(before + turn)]
+            for m in self.history[len(before):] if ended and self._helper_changes else []:
+                if isinstance(m, ToolMessage) and m.content == INTERRUPTED and m.tool_call_id in self._helper_changes:
+                    m.content = self._interrupted(m.tool_call_id)
             self._save()
 
         keep(messages)  # the question is on disk before the model answers
@@ -2341,6 +2357,8 @@ class Session:
         if reached:
             self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
             self._log("interrupt", detail={"reason": reached})
+            for left in self.left_by_helpers():
+                yield "tool_end", left
             yield "notice", {"text": reached, "limit": True}
         if repo is not None and not self.workspace.stopped:
             event = self._commit_turn(repo, turn_start, pre_dirty, shown or text)

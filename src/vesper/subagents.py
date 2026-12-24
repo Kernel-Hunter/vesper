@@ -130,7 +130,7 @@ def with_changes(reply: str, changed: list[str]) -> str:
         return "\n" + reply if "[changed: " in reply.partition("\n")[0] else reply
     more = f" and {len(changed) - MAX_CHANGED} more" if len(changed) > MAX_CHANGED else ""
     line = f"[changed: {', '.join(changed[:MAX_CHANGED])}{more}]"
-    if reply.startswith("Error:"):
+    if reply.startswith(("Error:", "Interrupted by the user")):
         first, _, rest = reply.partition("\n")
         return f"{first} {line}" + (f"\n{rest}" if rest else "")
     return f"{line}\n\n{reply}"
@@ -190,6 +190,8 @@ def build(session: Session, child: Workspace, agent: dict | None = None):
 def run(session: Session, task: str, number: int, agent: dict | None = None, call: str = "") -> str:
     """One task for a helper: a plain one, or `agent` from the user's files. `call` is the tool call it answers."""
     changes = _Changes(session.workspace)
+    if agent is not None and call:
+        session._helper_changes[call] = changes  # also known when the turn is stopped before this returns
     reply = _run(session, task, number, agent, call, changes)
     return with_changes(reply, changes.listed())
 

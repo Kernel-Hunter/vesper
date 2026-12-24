@@ -31,7 +31,7 @@ export interface EditedFile { path: string; add: number; del: number }
 
 /** The files a helper changed. The first line of its result lists them; only Vesper writes there (subagents.py). */
 export function helperFiles(step: ToolStep): EditedFile[] {
-  const line = step.name === 'subagent' ? /^(?:Error: [^\n]* )?\[changed: ([^\n]+)\](?:\n|$)/.exec(step.output ?? '')?.[1] : undefined
+  const line = step.name === 'subagent' ? /^(?:(?:Error: |Interrupted )[^\n]* )?\[changed: ([^\n]+)\](?:\n|$)/.exec(step.output ?? '')?.[1] : undefined
   return [...(line ?? '').matchAll(/(.+?) \+(\d+) -(\d+)(?:, |$| and \d+ more$)/g)].map(m => ({ path: m[1]!, add: Number(m[2]), del: Number(m[3]) }))
 }
 

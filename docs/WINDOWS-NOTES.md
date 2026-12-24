@@ -7,6 +7,16 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.59.0
+
+- [ ] * Settings, Your agents: make one that may "Edit and run". It lands in `%USERPROFILE%\.vesper\agents`. Open its row, change a line, Save, and open the file in Notepad.
+- [ ] * Type `@` and the first letters of its name: it is the first choice. Ask it for an edit and a command in "Ask first": both questions name the agent, and the answer's card lists the file. Undo takes it back.
+- [ ] Ask for two agents at once that edit different files. Only one question shows at a time, and both files are in the card.
+- [ ] * While an agent runs a long command (`ping -n 60 localhost`), press Stop. Task Manager shows no `ping` left, and Undo is offered for what it had edited.
+- [ ] An agent with `tools: Read, Bash(npm test:*)` runs `npm test` but not `del file.txt`. Files saved by Notepad with a BOM and CRLF are read too.
+- [ ] `/agents` in the terminal shows the paths with `~`; `/agents off NAME` and `/agents on NAME` work.
+- [ ] With a model that cannot see (most local ones), attach a screenshot: a notice says so, and the answer goes on without it.
+
 ## 0.58.1
 
 - [ ] In plan mode, ask for a plan, quit the app and open the chat again: "Run this plan" is still under the answer, and it works.
