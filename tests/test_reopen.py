@@ -207,3 +207,103 @@ def test_an_error_before_the_answer_does_not_block_the_chat(engine, monkeypatch,
     assert names(seen)[-2:] == ["error", "done"] and idle(engine, 0.5)
     assert list(engine.follow_answer("window-1", None)) == [("done", {})]
     assert ("token", {"text": "Hello."}) in list(engine.stream_answer("again", "window-1"))
+
+
+def held(engine, monkeypatch):
+    """Attachments that load until `go`: (begun, go)."""
+    begun, go, attach = threading.Event(), threading.Event(), engine._attach
+
+    def slow(*args):
+        begun.set()
+        go.wait(5)
+        return attach(*args)
+
+    monkeypatch.setattr(engine, "_attach", slow)
+    return begun, go
+
+
+@pytest.mark.parametrize("retry", [True, False])
+def test_stop_while_preparing_loses_no_message(engine, monkeypatch, retry):
+    session = next(d["id"] for e, d in list(engine.stream_answer("Q1", "w")) if e == "session")
+    with monkeypatch.context() as patch:
+        begun, go = held(engine, patch)
+        ask = threading.Thread(target=lambda: list(engine.stream_answer("Q1" if retry else "Q2", "w", retry=retry)), daemon=True)
+        ask.start()
+        assert begun.wait(5)
+        engine.stop_chat("w")
+        go.set()
+        ask.join(5)
+    assert idle(engine)
+    turns = engine.saved_session(session)["turns"]
+    text = [t.get("text") or t["parts"][0]["text"] for t in turns]
+    assert text == (["Q1", "Hello."] if retry else ["Q1", "Hello.", "Q2", "[stopped]"])
+
+
+def test_the_first_answer_to_a_question_counts(engine):
+    engine.script(writes("n.txt"), AIMessage("Written."))
+    stream, seen = engine.stream_answer("write it", "w"), []
+    aid = until(stream, "approval", seen)["id"]
+    assert engine.answer_approval(aid, "no") and not engine.answer_approval(aid, "yes")
+    seen += list(stream)
+    assert next(d for e, d in seen if e == "approval_done")["answer"] == "no" and not (engine.proj / "n.txt").exists()
+
+
+def test_stop_in_the_moment_the_answer_begins(engine, monkeypatch):
+    begun, go = threading.Event(), threading.Event()
+
+    class Slow(dict):  # the answer starts between the two places Stop looks at
+        def get(self, key, default=None):
+            if threading.current_thread().name == "stopper":
+                go.set()
+                time.sleep(0.3)
+            return super().get(key, default)
+
+    engine._starting = Slow()
+    engine.script(writes("n.txt"), AIMessage("never"))
+    llm = engine.llm()
+    monkeypatch.setattr(engine, "llm", lambda: (begun.set(), go.wait(5), llm)[-1])
+    seen: list = []
+    ask = threading.Thread(target=lambda: seen.extend(engine.stream_answer("hi", "w")), daemon=True)
+    ask.start()
+    assert begun.wait(5)
+    stopper = threading.Thread(target=lambda: engine.stop_chat("w"), name="stopper")
+    stopper.start()
+    stopper.join(5)
+    ask.join(5)
+    assert "stopped" in names(seen) and idle(engine)
+
+
+def test_a_finished_answer_is_unread_until_a_window_shows_it(engine):
+    session = next(d["id"] for e, d in list(engine.stream_answer("hi", "w")) if e == "session")
+    assert next(r for r in engine.saved_sessions() if r["id"] == session)["unread"]
+
+
+def test_many_open_windows_leave_room_for_stop(server, engine):
+    import http.client
+    import json as js
+    import socket
+
+    import uvicorn
+
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    web = uvicorn.Server(uvicorn.Config(server.create_app("t", engine), log_level="error"))
+    threading.Thread(target=lambda: web.run(sockets=[sock]), daemon=True).start()
+    engine.script(writes("n.txt"), AIMessage("Written."))
+    stream, seen = engine.stream_answer("write it", "w"), []
+    until(stream, "approval", seen)
+    session = next(d["id"] for e, d in seen if e == "session")
+    server.PING_S = 30
+
+    def request(path, body):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        c.request("POST", path, js.dumps(body), {"X-Token": "t", "Content-Type": "application/json"})
+        return c, c.getresponse()
+
+    windows = [request(f"/api/chats/f{i}/follow", {"session_id": session}) for i in range(45)]
+    c, answer = request("/api/chats/w/stop", {})
+    assert answer.status == 200 and js.loads(answer.read()) == {"stopped": True}
+    for conn, _ in [*windows, (c, None)]:
+        conn.close()
+    web.should_exit = True

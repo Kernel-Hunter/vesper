@@ -11,8 +11,9 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 
 - [ ] * The top: one line runs under the sidebar's bar, the chat's bar and above the side panel, all at one height. The panel now starts below that line. The three window buttons sit in the bar with the panel open and closed, at 100%, 125% and 150% scaling, and cover no Vesper button.
 - [ ] * In a window narrower than 1100 pixels the panel lies over the chat, below the bar. The button that opened it closes it.
-- [ ] * Ask for an edit in "Ask first" and leave the question open. Reload the window (View, Reload) or open the chat in a second window: the question is there again. Allow it there, and both windows go on.
+- [ ] * Ask for an edit in "Ask first" and leave the question open. Right-click the chat, open it in a new window: the question is there too. Allow it there, and both windows go on.
 - [ ] Do the same with Stop from the second window.
+- [ ] * With a question open, close the only window and choose "Keep working": a window opens again with the chat and its question. Starting Vesper a second time also shows it.
 - [ ] Start seven chats that all wait for an answer. Allow and Stop still react at once.
 - [ ] Quit Vesper with a question open: it asks first, then quits, and no `vesper` process is left in Task Manager.
 

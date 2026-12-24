@@ -514,7 +514,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   const attached = opts.retry || opts.chatId ? [] : currentAttachments(state)
   if (!question && !attached.length) return
   if (!readyToSend(opts.chatId)) { // not sent: the text goes back into the message box
-    if (!opts.retry) setDraft(old => old || text, opts.chatId)
+    if (!opts.retry) setDraft(old => [text, old].filter(Boolean).join('\n'), opts.chatId)
     return
   }
 
@@ -573,13 +573,16 @@ export async function followRunning(): Promise<void> {
   const controller = new AbortController()
   let answer: ReturnType<typeof listen> | undefined
   try {
+    await syncConversation(chat.sessionId) // turns other windows finished since this one looked
     await api.follow(cid, chat.sessionId, e => {
       if (e.event !== 'running') { answer?.on(e); return }
       const user: Msg = { ...blankMsg('user'), text: e.data.question, turnId: e.data.turn || undefined,
         attachments: e.data.attachments.length ? e.data.attachments : undefined }
       const bot: Msg = { ...blankMsg('bot'), streaming: true, plan: e.data.plan || undefined }
       aborts.set(cid, controller)
-      answer = listen(cid, user.id, bot.id, true)
+      // A turn that is not among the saved ones here: something was missed, so read it all again at the end.
+      const known = !!e.data.turn && !!state.chats.find(c => c.id === cid)?.messages.some(m => m.turnId === e.data.turn)
+      answer = listen(cid, user.id, bot.id, true, known)
       set(st => ({
         streamingIds: [...st.streamingIds.filter(id => id !== cid), cid],
         chats: st.chats.map(c => {
@@ -596,16 +599,31 @@ export async function followRunning(): Promise<void> {
     if (answer) answer.end()
     else await loadHistory() // it ended just before: read what was saved
     following.delete(cid)
+    if (!answer) sendWaiting()
   }
 }
 
-/** Draws one answer while it arrives. `past`: it began before this window joined, so nothing is announced until 'live'. */
-function listen(cid: string, userId: string, firstBot: string, past = false): { on: (e: StreamEvent) => void; fail: (e: unknown) => void; end: () => void } {
+/** Messages typed while a chat worked that this window did not follow to its end: they go out once it is idle. */
+function sendWaiting(): void {
+  for (const chat of state.chats) {
+    const row = state.history.find(h => h.id === chat.sessionId)
+    if (!row || row.working || state.streamingIds.includes(chat.id) || following.has(chat.id)) continue
+    const next = state.queued[chat.id]?.[0]
+    if (next === undefined) continue
+    unqueue(chat.id, 0)
+    void send(next, { chatId: chat.id })
+  }
+}
+
+/** Draws one answer while it arrives. `past`: it began before this window joined, so nothing is announced until 'live'.
+ *  `complete`: with this answer the window has the whole conversation. */
+function listen(cid: string, userId: string, firstBot: string, past = false, complete = true): { on: (e: StreamEvent) => void; fail: (e: unknown) => void; end: () => void } {
   let botId = firstBot // a message steered into the answer starts a new answer bubble
   // Tokens arrive fast; batch them into one render per animation frame.
   let pending = ''
   let frame = 0
   let stopped = false // the engine ended this answer because Stop was pressed
+  let leftOver: string[] = [] // added to the task too late, and not waiting in this window (it was reloaded since)
   const flush = (): void => {
     frame = 0
     if (!pending) return
@@ -636,7 +654,7 @@ function listen(cid: string, userId: string, firstBot: string, past = false): { 
         patchMessage(cid, userId, () => ({ turnId: e.data.id }))
         break
       case 'saved':
-        set(st => ({ chats: st.chats.map(c => c.id === cid && c.sessionId === e.data.id ? { ...c, syncedAt: e.data.updated_at } : c) }))
+        if (complete) set(st => ({ chats: st.chats.map(c => c.id === cid && c.sessionId === e.data.id ? { ...c, syncedAt: e.data.updated_at } : c) }))
         break
       case 'attached':
         if (e.data.problems.length && !past) toast(`Not attached: ${e.data.problems.join('; ')}`, 'error')
@@ -757,14 +775,16 @@ function listen(cid: string, userId: string, firstBot: string, past = false): { 
         })
         break
       }
+      case 'unsteered':
+        leftOver = e.data.texts.filter(text => !state.queued[cid]?.includes(text))
+        break
       default:
         break
     }
   }
   const fail = (e: unknown): void => {
-    if (!(e instanceof DOMException && e.name === 'AbortError')) {
-      patchMessage(cid, botId, () => ({ error: errorText(e) }))
-    }
+    if (e instanceof DOMException && e.name === 'AbortError') stopped = true // only Stop aborts
+    else patchMessage(cid, botId, () => ({ error: errorText(e) }))
   }
   const end = (): void => {
     if (frame) cancelAnimationFrame(frame)
@@ -777,8 +797,11 @@ function listen(cid: string, userId: string, firstBot: string, past = false): { 
     }))
     set(st => ({ streamingIds: st.streamingIds.filter(id => id !== cid) }))
     const finished = state.chats.find(c => c.id === cid)
-    if (finished?.sessionId && state.currentId !== cid) void updateSidebar(finished.sessionId, { unread: true })
-    void loadHistory()
+    void (async () => { // the engine marks it unread; a window that shows it says it is read
+      if (finished?.sessionId && state.currentId === cid) await updateSidebar(finished.sessionId, { unread: false })
+      await loadHistory()
+      if (leftOver.length && finished?.sessionId) giveBack(finished.sessionId, leftOver)
+    })()
     const waiting = state.queued[cid] ?? []
     if (stopped && waiting.length) { // nothing goes out by itself after Stop: back into the message box, ready to edit or send
       set(st => ({ queued: { ...st.queued, [cid]: [] } }))
@@ -795,13 +818,21 @@ function listen(cid: string, userId: string, firstBot: string, past = false): { 
   return { on, fail, end }
 }
 
+/** Texts no answer took go into the message box, unless another window has already sent them. */
+function giveBack(sessionId: string, texts: string[]): void {
+  const row = state.history.find(h => h.id === sessionId)
+  const chat = state.chats.find(c => c.sessionId === sessionId)
+  if (!chat || !row || row.working || (chat.syncedAt !== undefined && row.updated_at > chat.syncedAt)) return
+  setDraft(old => [...texts, old].filter(Boolean).join('\n'), chat.id)
+}
+
 /** Closes the steps a finished stream left open: without an output a row says "working" for good. */
 export function settleTools(tools: ToolStep[]): ToolStep[] {
   return tools.map(t => ({
     ...t,
     live: undefined,
     ...(t.output === undefined ? { output: t.live ? `${t.live}\n(stopped)` : '(stopped)', ok: false } : {}),
-    // Anything still waiting was refused by the engine when the stream closed.
+    // A question nobody answered is over with its answer. (After a broken connection the window joins the answer again.)
     approval: t.approval && !t.approval.answer ? { ...t.approval, answer: 'no' as const } : t.approval,
   }))
 }
@@ -897,6 +928,7 @@ export async function loadHistory(): Promise<void> {
       }
     }
     void followRunning()
+    sendWaiting()
   } catch { /* the engine is not up yet; refresh() retries */ }
 }
 
@@ -1205,7 +1237,8 @@ export async function respond(chatId: string, msgId: string, approvalId: string,
     await api.approve(approvalId, answer)
     setApproval({ answer: answer || 'no', sending: false })
   } catch (e) {
-    setApproval({ answer: 'no', sending: false })
+    // Too late (another window answered, or the answer ended): 'approval_done' tells which answer counted.
+    setApproval({ sending: false })
     toast(errorText(e), 'error')
   }
 }

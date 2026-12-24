@@ -528,8 +528,15 @@ engine.on('failed', (err: EngineError) => {
 if (!SMOKE && !app.requestSingleInstanceLock()) {
   app.exit(0)
 } else {
+  /** The window in use, or a new one when all are closed (the engine may still be at work). */
+  const anyWindow = (): BrowserWindow | undefined => {
+    const open = mainWindow ?? BrowserWindow.getAllWindows()[0]
+    if (open || quitting || engine.info === undefined) return open
+    return mainWindow = createWindow(engine.info)
+  }
+
   app.on('second-instance', () => {
-    const window = mainWindow ?? BrowserWindow.getAllWindows()[0]
+    const window = anyWindow()
     if (!window) return
     if (window.isMinimized()) window.restore()
     window.show()
@@ -555,8 +562,7 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
   })
 
   app.on('activate', () => {
-    if (SMOKE || quitting) return
-    if (BrowserWindow.getAllWindows().length === 0 && engine.info !== undefined) mainWindow = createWindow(engine.info)
+    if (!SMOKE) anyWindow()
   })
 
   /** How many answers are running; 0 when the engine does not answer quickly. */
@@ -586,7 +592,13 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
           detail: 'If you quit now, everything done so far is saved, and the conversation offers a Continue button when you open Vesper again.',
         }
         const { response } = owner ? await dialog.showMessageBox(owner, options) : await dialog.showMessageBox(options)
-        if (response !== 1) { askingToQuit = false; restartForUpdate = false; return }
+        if (response !== 1) {
+          askingToQuit = false
+          restartForUpdate = false
+          // On Windows and Linux closing the last window asks this: the work needs a window again. A Mac keeps running without one.
+          if (process.platform !== 'darwin') anyWindow()
+          return
+        }
       }
       quitting = true
       void engine.stop().finally(() => {

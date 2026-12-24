@@ -2111,6 +2111,17 @@ class Session:
         self._save()
         return text_of(last.content)
 
+    def note_stopped(self, shown: str) -> str:
+        """Keep a message that was stopped before `ask` could begin. Returns its id."""
+        shown = hide_keys(shown)
+        self._ensure_saved(shown)
+        self._log("prompt", detail={"text": shown})
+        self._turn_id = max(int(time.time() * 1000), self._turn_id + 1)
+        question = HumanMessage(shown, id=f"{TURN_ID_PREFIX}{self._turn_id}")
+        self.history = [*self.history, question, AIMessage("[stopped]")]
+        self._save()
+        return question.id
+
     # ---------------------------------------------------------------- one turn
     def ask(self, text: str, shown: str | None = None, images: list[dict] | None = None,
             more: bool = False) -> Iterator[tuple[str, dict]]:

@@ -126,13 +126,14 @@ describe('parallel conversations', () => {
       { role: 'user', text: 'first', turn: 'vesper-turn-1' }, { role: 'assistant', parts: [{ type: 'text', text: 'done one' }] },
       { role: 'user', text: 'second', turn: 'vesper-turn-2' }, { role: 'assistant', parts: [{ type: 'tool', id: 's0', name: 'write_file', args: {}, output: null, ok: null }] },
     ] } as Awaited<ReturnType<typeof api.session>>)
-    vi.mocked(api.session).mockResolvedValueOnce({ ...await api.session(row.id), working: true })
+    const working = { ...await api.session(row.id), working: true }
+    vi.mocked(api.session).mockResolvedValue(working)
     let emit: (e: StreamEvent) => void = () => undefined
     let finish: () => void = () => undefined
     const follow = vi.spyOn(api, 'follow').mockImplementation((_chat, _session, event) => new Promise<void>(resolve => { emit = event; finish = resolve }))
     await store.loadHistory()
     await store.openSession(row.id)
-    expect(follow).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(follow).toHaveBeenCalledTimes(1))
     await store.loadHistory() // the next look at the list does not follow it twice
     expect(follow).toHaveBeenCalledTimes(1)
     const chat = () => store.currentChat(store.getState())!

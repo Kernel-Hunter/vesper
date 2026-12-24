@@ -664,7 +664,8 @@ class Engine:
             if closed.is_set():
                 return none
             aid = secrets.token_hex(8)
-            slot = {"event": threading.Event(), "answer": none, "question": action["kind"] == "question"}
+            slot = {"event": threading.Event(), "answer": none, "question": action["kind"] == "question",
+                    "lock": threading.Lock()}
             self._approvals[aid] = slot
             mine.append(aid)
             turn.asking.add(aid)
@@ -689,8 +690,6 @@ class Engine:
             """What the model gets to read. Pages named in the message are fetched here, which takes a while."""
             from vesper.commands import expand
 
-            if retry:
-                session.drop_last_turn()
             command = expand(session.workspace.root, question) if question.startswith("/") else None
             text, image_blocks, shown = self._attach(session.workspace, command or question, attachments or [], images or [])
             session.small_llm = self.small_llm()
@@ -703,11 +702,15 @@ class Engine:
 
         def work():
             try:
+                text, image_blocks = ("", []) if closed.is_set() else prepare()
                 if closed.is_set():
+                    # What was to be asked again is still there. A new chat stopped before its model was ready
+                    # stays unsaved: its window has left and knows no id for it.
+                    if not retry and (session._saved or not early.is_set()):
+                        turn.put(("turn", {"id": session.note_stopped(question)}))
                     return
-                text, image_blocks = prepare()
-                if closed.is_set():
-                    return
+                if retry:
+                    session.drop_last_turn()
                 for item in session.ask(text, shown=question, images=image_blocks):  # the chat shows "/name args"
                     if closed.is_set():
                         break
@@ -727,6 +730,7 @@ class Engine:
                     db = self.history_db()
                     row = db.get_session(session.id) if db is not None else None
                     if row is not None:
+                        db.update_sidebar(session.id, {"unread": True})  # a window that shows this chat takes it back
                         turn.put(("saved", {"id": session.id, "updated_at": row["updated_at"]}))
                 finally:
                     closed.set()  # nothing that comes later may ask or run in the name of this answer
@@ -789,6 +793,9 @@ class Engine:
         if stop is None:
             if (early := self._starting.get(chat_id)) is not None:
                 early.set()
+            entry = self._sessions.get(chat_id)
+            stop = entry.get("stop") if entry else None  # it may have begun just now
+        if stop is None:
             return False
         stop()
         return True
@@ -852,8 +859,11 @@ class Engine:
         slot = self._approvals.get(aid)
         if slot is None:
             return False
-        slot["answer"] = answer
-        slot["event"].set()
+        with slot["lock"]:  # two windows may ask at the same time: the first answer counts
+            if slot["event"].is_set():
+                return False
+            slot["answer"] = answer
+            slot["event"].set()
         return True
 
     def _idle_session(self, chat_id: str, session_id: str | None):
@@ -1202,8 +1212,13 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         return {"text": text}
 
     def answer_stream(answer) -> StreamingResponse:
-        def events():
-            for event, data in answer:
+        import anyio
+
+        async def events():
+            # Every open answer waits in a thread of its own. The shared ones (40) must stay free for Stop and Allow.
+            own = anyio.CapacityLimiter(1)
+            while (item := await anyio.to_thread.run_sync(next, answer, None, limiter=own)) is not None:
+                event, data = item
                 yield ": ping\n\n" if event == "ping" else f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream",
