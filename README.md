@@ -729,7 +729,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.60.0
+      - uses: Kernel-Hunter/vesper@v0.61.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -843,6 +843,13 @@ second or two, even while the model is still thinking, and stops any command it 
 You can keep typing while it works. A message sent during an answer joins it before the
 agent's next step, so "also update the tests" or "use the other folder" changes the work in
 progress without stopping it. If the answer ends first, the message is sent as the next one.
+
+When a chat needs your answer or finishes while you are somewhere else, the desktop app sends a
+notification that names the chat and says what it needs. This also works on a Mac with every window
+closed. A click opens that chat, and the notification leaves by itself once the question is answered.
+The chat in front of you sends none. On a Mac the number on the icon is how many chats wait for you.
+macOS asks once whether Vesper may send notifications; you can change it later in System Settings,
+Notifications, Vesper. With them off, the Dock icon still jumps once when a chat needs you.
 
 Close the app whenever you like. It opens again on the conversation you had open, with any
 message you had started typing still in the box. If you quit while Vesper is answering, it

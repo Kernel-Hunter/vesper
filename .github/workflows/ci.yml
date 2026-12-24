@@ -78,6 +78,7 @@ jobs:
           node-version: 22
       - run: npm --prefix apps/desktop ci
       - run: npm --prefix apps/desktop run build
+      - run: npm --prefix apps/desktop test
 
   # Runs the one-line installers the way users do, desktop app included. They install the
   # latest release, so this checks the scripts themselves on each OS, not the code in this commit.

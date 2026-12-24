@@ -12,17 +12,20 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  Notification,
   screen,
   session,
   shell,
   type MenuItemConstructorOptions,
 } from 'electron'
 import { Engine, EngineError, type EngineInfo } from './engine.js'
+import { Notices, readEvents, type FinishedAnswer, type WaitingChat } from './notices.js'
 import { Updater } from './updater.js'
 
 const SMOKE = process.argv.includes('--smoke')
 const SMOKE_TIMEOUT_MS = 90_000
 const WINDOWS_TITLEBAR_HEIGHT = 44
+const SESSION_ID = /^[0-9a-f]{4,32}$/
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write'])
 
 let smokeHome: string | undefined
@@ -140,6 +143,90 @@ function attachContextMenu(window: BrowserWindow): void {
   })
 }
 
+function pageUrl(info: EngineInfo, sessionId?: string): string {
+  const url = new URL(info.url)
+  if (sessionId) url.searchParams.set('session', sessionId)
+  return url.toString()
+}
+
+/** The saved chat each window shows. */
+const showing = new Map<number, string>()
+
+const chatWindow = (session: string): BrowserWindow | undefined =>
+  BrowserWindow.getAllWindows().find(w => showing.get(w.webContents.id) === session)
+
+/** The window in use, or a new one when all are closed (the engine may still be at work). */
+function anyWindow(sessionId?: string): BrowserWindow | undefined {
+  const open = mainWindow ?? BrowserWindow.getAllWindows()[0]
+  if (open || quitting || engine.info === undefined) return open
+  return mainWindow = createWindow(engine.info, true, sessionId)
+}
+
+/** Brings a chat to the front: the window that shows it, else one that opens it. Without an id, just Vesper. */
+function goToChat(session: string): void {
+  const there = session ? chatWindow(session) : undefined
+  const fresh = !there && BrowserWindow.getAllWindows().length === 0
+  const window = there ?? anyWindow(session || undefined)
+  if (!window) return
+  if (window.isMinimized()) window.restore()
+  if (!fresh) window.show() // a new one shows itself when it is painted
+  app.focus({ steal: true })
+  window.focus()
+  if (!session || there || fresh) return
+  // A page that is still loading hears nothing yet: load it with the chat.
+  if (window.webContents.isLoading() && engine.info) void window.loadURL(pageUrl(engine.info, session))
+  else window.webContents.send('vesper:open-session', session)
+}
+
+// Kept so that a click still arrives and an answered question can be taken back.
+const shown = new Map<string, Notification>()
+
+const notices = new Notices({
+  show: ({ key, session, title, body }) => {
+    shown.get(key)?.close()
+    const note = new Notification({ title, body })
+    note.on('click', () => {
+      notices.looked(session)
+      goToChat(session)
+    })
+    note.on('failed', (_event, error) => console.error(`notification not shown: ${error}`))
+    shown.set(key, note)
+    note.show()
+    // Notifications may be turned off, and macOS does not say so. The icon still tells: one bounce, or a flashing button.
+    if (process.platform !== 'darwin') (chatWindow(session) ?? mainWindow)?.flashFrame(true)
+    else if (key.startsWith('waiting:')) app.dock?.bounce('informational')
+  },
+  close: (key) => {
+    shown.get(key)?.close()
+    shown.delete(key)
+  },
+  badge: count => { app.setBadgeCount(count) },
+  inUse: () => BrowserWindow.getFocusedWindow() !== null,
+  looksAt: (session) => {
+    const window = BrowserWindow.getFocusedWindow()
+    return window !== null && showing.get(window.webContents.id) === session
+  },
+})
+
+/** Follows the engine's news for as long as this engine runs, also while no window is open. */
+async function listen(info: EngineInfo, heard?: () => void): Promise<void> {
+  while (!quitting && engine.info === info) {
+    try {
+      const res = await fetch(`${info.origin}/api/notices`, { headers: { 'X-Token': info.token } })
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+      for await (const { event, data } of readEvents(res.body)) {
+        if (quitting || engine.info !== info) return
+        if (event === 'waiting') notices.waiting((data as { chats: WaitingChat[] }).chats)
+        else if (event === 'finished') notices.finished(data as FinishedAnswer)
+        heard?.()
+      }
+    } catch (err) {
+      if (!quitting && !app.isPackaged) console.error('notices:', err)
+    }
+    await new Promise(r => setTimeout(r, 2000))
+  }
+}
+
 function createWindow(info: EngineInfo, show = true, sessionId?: string, front?: BrowserWindow | null): BrowserWindow {
   // A second window right on top of the first looks like nothing happened: step it down and to the right.
   const from = front && !front.isMaximized() && !front.isFullScreen() ? front.getBounds() : undefined
@@ -170,12 +257,21 @@ function createWindow(info: EngineInfo, show = true, sessionId?: string, front?:
   guardNavigation(window.webContents)
   attachContextMenu(window)
   if (show) window.once('ready-to-show', () => window.show())
+  const { id } = window.webContents
   window.on('closed', () => {
+    showing.delete(id)
     if (mainWindow === window) mainWindow = undefined
   })
-  const url = new URL(info.url)
-  if (sessionId) url.searchParams.set('session', sessionId)
-  void window.loadURL(url.toString())
+  window.webContents.on('did-start-navigation', (details) => { // the page that loads says it again
+    if (details.isMainFrame && !details.isSameDocument) showing.delete(id)
+  })
+  window.on('focus', () => {
+    if (process.platform !== 'darwin') window.flashFrame(false)
+    notices.looked('') // an answer that failed before its chat was saved
+    const session = showing.get(id)
+    if (session) notices.looked(session)
+  })
+  void window.loadURL(pageUrl(info, sessionId))
   return window
 }
 
@@ -208,6 +304,16 @@ ipcMain.on('vesper:scheme', (event, scheme: unknown) => {
   if (nativeTheme.themeSource !== scheme) nativeTheme.themeSource = scheme
 })
 
+ipcMain.on('vesper:showing', (event, id: unknown) => {
+  if (!sameOrigin(event.senderFrame?.url ?? '')) return
+  if (typeof id !== 'string' || !SESSION_ID.test(id)) {
+    showing.delete(event.sender.id)
+    return
+  }
+  showing.set(event.sender.id, id)
+  if (BrowserWindow.fromWebContents(event.sender)?.isFocused()) notices.looked(id)
+})
+
 ipcMain.handle('vesper:pick-files', async (event) => {
   if (!sameOrigin(event.senderFrame?.url ?? '')) return []
   const owner = BrowserWindow.fromWebContents(event.sender)
@@ -220,7 +326,7 @@ ipcMain.handle('vesper:pick-files', async (event) => {
 
 // Explicit user actions only. Never expose a general command runner to the page.
 ipcMain.handle('vesper:open-session-window', (event, id: unknown) => {
-  if (!sameOrigin(event.senderFrame?.url ?? '') || typeof id !== 'string' || !/^[0-9a-f]{4,32}$/.test(id) || !engine.info) return false
+  if (!sameOrigin(event.senderFrame?.url ?? '') || typeof id !== 'string' || !SESSION_ID.test(id) || !engine.info) return false
   createWindow(engine.info, !SMOKE, id, BrowserWindow.fromWebContents(event.sender))
   return true
 })
@@ -453,6 +559,14 @@ async function runSmoke(): Promise<void> {
         if (process.platform === 'darwin' && !Menu.getApplicationMenu()?.items.some(m => m.submenu?.items.some(i => i.role?.toLowerCase() === 'close'))) {
           throw new Error('the menu has no Close Window')
         }
+        await contents.executeJavaScript("window.vesperDesktop.showing('abcdef123456')")
+        if (chatWindow('abcdef123456') !== mainWindow) throw new Error('the app does not know which chat a window shows')
+        await contents.executeJavaScript("window.vesperDesktop.showing('../bad')")
+        if (chatWindow('abcdef123456') || chatWindow('../bad')) throw new Error('a window without a chat still counts as showing one')
+        await new Promise<void>((heard, silent) => {
+          setTimeout(() => silent(new Error('no word from /api/notices')), 5000)
+          void listen(info, heard)
+        })
         const extra = BrowserWindow.getAllWindows().find(w => w !== mainWindow)
         if (!extra) throw new Error('new conversation window was not created')
         if (extra.webContents.isLoading()) await new Promise<void>((resolveLoad, rejectLoad) => {
@@ -520,10 +634,13 @@ async function launch(): Promise<void> {
     return
   }
   mainWindow = createWindow(info)
+  void listen(info)
   updater.start()
 }
 
 engine.on('restarted', (info: EngineInfo) => {
+  notices.clear() // the questions went with the old engine
+  void listen(info)
   for (const window of BrowserWindow.getAllWindows()) void window.loadURL(info.url)
 })
 engine.on('failed', (err: EngineError) => {
@@ -532,21 +649,15 @@ engine.on('failed', (err: EngineError) => {
     void finishSmoke(1, err.message)
     return
   }
-  showStartupError(err)
   quitting = true
+  notices.clear()
+  showStartupError(err)
   app.exit(1)
 })
 
 if (!SMOKE && !app.requestSingleInstanceLock()) {
   app.exit(0)
 } else {
-  /** The window in use, or a new one when all are closed (the engine may still be at work). */
-  const anyWindow = (): BrowserWindow | undefined => {
-    const open = mainWindow ?? BrowserWindow.getAllWindows()[0]
-    if (open || quitting || engine.info === undefined) return open
-    return mainWindow = createWindow(engine.info)
-  }
-
   app.on('second-instance', () => {
     const window = anyWindow()
     if (!window) return
@@ -613,12 +724,16 @@ if (!SMOKE && !app.requestSingleInstanceLock()) {
         }
       }
       quitting = true
+      notices.clear()
       void engine.stop().finally(() => {
         if (!SMOKE) updater.apply(restartForUpdate)  // a downloaded update goes in place now
         app.quit()
       })
     })()
   })
+
+  // Windows shows notifications only for the id its Start menu shortcut has (electron-builder's appId).
+  if (process.platform === 'win32') app.setAppUserModelId('io.github.kernel-hunter.vesper')
 
   void app.whenReady().then(() => {
     lockDownSession()

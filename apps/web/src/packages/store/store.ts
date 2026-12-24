@@ -340,6 +340,13 @@ export async function resumeLast(): Promise<void> {
   await openSession(id)
 }
 
+/** What a new window starts with: the chat it was made for, else the one that was open when Vesper closed.
+    An unsent message of a new chat stays in that box. */
+export async function openFirst(sessionId: string | null): Promise<void> {
+  if (!sessionId) return resumeLast()
+  if (/^[0-9a-f]{4,32}$/.test(sessionId) && !state.currentId) await openSession(sessionId)
+}
+
 /** Opens a conversation from the session database (or the copy already open). */
 export async function openSession(id: string): Promise<void> {
   const request = ++selection
@@ -475,13 +482,14 @@ export function unqueue(chatId: string, index: number): string | undefined {
   return item
 }
 
-/** A system notification when the window is in the background (answer ready, approval waiting). */
-export function notify(title: string, body: string): void {
+/** In a browser, a system notification while the page is in the background. The desktop app sends its own, also with no window open. */
+function notify(title: string, body: string, chatId: string): void {
+  if (isDesktop()) return
   try {
     if (typeof Notification === 'undefined' || (!document.hidden && document.hasFocus())) return
     if (Notification.permission === 'granted') {
       const n = new Notification(title, { body: body.slice(0, 160), silent: false })
-      n.onclick = () => { window.focus(); n.close() }
+      n.onclick = () => { window.focus(); n.close(); if (state.chats.some(c => c.id === chatId)) selectChat(chatId) }
     } else if (Notification.permission === 'default') {
       void Notification.requestPermission()
     }
@@ -723,7 +731,7 @@ function listen(cid: string, userId: string, firstBot: string, past = false, com
         break
       case 'context': noteContext(cid, e.data); break
       case 'approval':
-        if (!past) notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
+        if (!past) notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`, cid)
         patchStep(tools => stepOf(tools, e.data, true), t => ({
           approval: e.data, // a helper's next question takes the place of its last one, whose edit stays listed
           edits: e.data.call && t.approval?.diff && t.approval.answer !== 'no' ? [...(t.edits ?? []), { path: t.approval.path ?? '', diff: t.approval.diff }] : t.edits,
@@ -812,7 +820,7 @@ function listen(cid: string, userId: string, firstBot: string, past = false, com
       unqueue(cid, 0)
       void send(next, { chatId: cid })
     } else if (finished) {
-      notify(stopped ? 'Vesper stopped' : 'Vesper is done', finished.title || 'Your answer is ready.')
+      notify(stopped ? 'Vesper stopped' : 'Vesper is done', finished.title || 'Your answer is ready.', cid)
     }
   }
   return { on, fail, end }
@@ -939,6 +947,8 @@ interface DesktopBridge {
   openSessionWindow?: (id: string) => Promise<boolean>
   openFolder?: (path: string, target: 'finder' | 'vscode') => Promise<boolean>
   pathForFile?: (file: File) => string
+  showing?: (id: string | null) => void
+  onOpenSession?: (open: (id: string) => void) => void
   updateState?: (check?: boolean) => Promise<DesktopUpdate>
   installUpdate?: () => Promise<{ ok: boolean; error?: string }>
 }
@@ -958,6 +968,23 @@ export const isDesktop = (): boolean => typeof desktop()?.pickFolder === 'functi
 export const desktopUpdates = (): Pick<DesktopBridge, 'updateState' | 'installUpdate'> | undefined => {
   const d = desktop()
   return d?.updateState && d.installUpdate ? d : undefined
+}
+
+/** Tells the desktop app which chat is in sight, so that it sends no notification for it, and opens the one it asks for. */
+export function linkDesktop(): void {
+  const d = desktop()
+  let last: string | null | undefined
+  const tell = (): void => {
+    const now = state.settings.open || state.labsOpen ? null : currentChat(state)?.sessionId ?? null
+    if (now !== last) d?.showing?.(last = now)
+  }
+  tell()
+  subscribe(tell)
+  d?.onOpenSession?.((id) => {
+    if (!/^[0-9a-f]{4,32}$/.test(id)) return
+    set(s => ({ labsOpen: false, settings: { ...s.settings, open: false } }))
+    void openSession(id)
+  })
 }
 
 export async function openSessionWindow(id: string): Promise<void> {

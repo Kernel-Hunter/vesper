@@ -1,7 +1,7 @@
 {
   "name": "vesper-desktop",
   "productName": "Vesper",
-  "version": "0.60.0",
+  "version": "0.61.0",
   "private": true,
   "description": "Vesper desktop app: an AI agent for your folders and documents.",
   "author": "Karim Masmoudi",
@@ -9,6 +9,7 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
+    "test": "node --test tests/notices.test.mjs",
     "test:layout": "electron tests/message-layout.cjs",
     "test:themes": "electron tests/theme-layout.cjs",
     "start": "npm run build && electron .",
