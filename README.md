@@ -848,7 +848,8 @@ When a chat needs your answer or finishes while you are somewhere else, the desk
 notification that names the chat and says what it needs. This also works on a Mac with every window
 closed. A click opens that chat, and the notification leaves by itself once the question is answered.
 The chat in front of you sends none. On a Mac the number on the icon is how many chats wait for you.
-macOS asks once whether Vesper may send notifications.
+macOS asks once whether Vesper may send notifications; you can change it later in System Settings,
+Notifications, Vesper. With them off, the Dock icon still jumps once when a chat needs you.
 
 Close the app whenever you like. It opens again on the conversation you had open, with any
 message you had started typing still in the box. If you quit while Vesper is answering, it

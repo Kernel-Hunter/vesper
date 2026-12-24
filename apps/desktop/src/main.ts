@@ -189,14 +189,12 @@ const notices = new Notices({
       notices.looked(session)
       goToChat(session)
     })
-    // macOS refuses while the user has not allowed them, or has turned them off: the icon says it then.
-    note.on('failed', (_event, error) => {
-      console.error(`notification not shown: ${error}`)
-      if (process.platform === 'darwin') app.dock?.bounce('informational')
-    })
+    note.on('failed', (_event, error) => console.error(`notification not shown: ${error}`))
     shown.set(key, note)
     note.show()
+    // Notifications may be turned off, and macOS does not say so. The icon still tells: one bounce, or a flashing button.
     if (process.platform !== 'darwin') (chatWindow(session) ?? mainWindow)?.flashFrame(true)
+    else if (key.startsWith('waiting:')) app.dock?.bounce('informational')
   },
   close: (key) => {
     shown.get(key)?.close()
