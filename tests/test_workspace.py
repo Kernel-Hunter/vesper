@@ -266,7 +266,7 @@ def test_engine_folder_mode_approval_roundtrip(server, tmp_path, monkeypatch):
     assert engine.answer_approval("nope", "yes") is False
 
 
-def test_engine_folder_mode_refuses_when_client_leaves(server, tmp_path, monkeypatch):
+def test_engine_folder_mode_waits_when_the_client_leaves(server, tmp_path, monkeypatch):
     engine, proj = _folder_engine(server, tmp_path, monkeypatch, [
         AIMessage(content="", tool_calls=[{"name": "run_command", "id": "r1", "args": {"command": "echo hi > x.txt"}}]),
         AIMessage(content="ok"),
@@ -274,7 +274,8 @@ def test_engine_folder_mode_refuses_when_client_leaves(server, tmp_path, monkeyp
     gen = engine.stream_answer("run it", "chat2", [])
     for event, _ in gen:
         if event == "approval":
-            gen.close()  # the window closed while the approval card was showing
+            gen.close()  # the window closed while the approval card was showing: the question waits, Stop refuses it
+            assert engine.stop_chat("chat2")
             break
     import time
 

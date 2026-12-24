@@ -320,6 +320,7 @@ export function selectChat(id: string): void {
   rememberOpen()
   const sid = state.chats.find(c => c.id === id)?.sessionId
   if (sid && state.history.find(h => h.id === sid)?.unread) void updateSidebar(sid, { unread: false })
+  void followRunning()
 }
 
 export function newChat(): void {
@@ -344,7 +345,7 @@ export async function openSession(id: string): Promise<void> {
   const request = ++selection
   if (state.history.find(h => h.id === id)?.unread) void updateSidebar(id, { unread: false })
   const open = state.chats.find(c => c.sessionId === id)
-  if (open) { set({ currentId: open.id }); rememberOpen(); return }
+  if (open) { set({ currentId: open.id }); rememberOpen(); void followRunning(); return }
   try {
     const saved = await api.session(id)
     if (request !== selection) return
@@ -357,6 +358,7 @@ export async function openSession(id: string): Promise<void> {
     set(s => ({ chats: [chat, ...s.chats.filter(c => c.id !== chat.id)], currentId: chat.id,
       drafts: draft && !s.drafts[chat.id] ? { ...s.drafts, [chat.id]: draft } : s.drafts }))
     rememberOpen()
+    void followRunning()
   } catch (e) {
     toast(errorText(e), 'error')
     void loadHistory()
@@ -523,7 +525,6 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   const bot: Msg = { ...blankMsg('bot'), streaming: true, plan: settings?.agent_mode === 'plan' || undefined }
   const sessionId = state.chats.find(c => c.id === chatId)?.sessionId
   const cid = chatId
-  let botId = bot.id // a message steered into the answer starts a new answer bubble
   set(st => ({
     streamingIds: [...st.streamingIds, cid],
     attachments: opts.retry ? st.attachments : { ...st.attachments, [attachmentKey]: [] },
@@ -533,6 +534,67 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
       .sort((a, b) => b.updated - a.updated),
   }))
 
+  const controller = new AbortController()
+  aborts.set(cid, controller)
+  const answer = listen(cid, user.id, bot.id)
+  try {
+    await api.chat({
+      question: question || 'Look at what I attached.',
+      chat_id: cid,
+      session_id: sessionId,
+      workspace: state.chats.find(c => c.id === cid)?.cwd || undefined,
+      retry: opts.retry || undefined,
+      attachments: attached.flatMap(a => (a.path ? [a.path] : [])),
+      images: attached.flatMap(a => (a.image ? [a.image] : [])),
+    }, answer.on, controller.signal)
+  } catch (e) {
+    answer.fail(e)
+  } finally {
+    if (aborts.get(cid) === controller) aborts.delete(cid)
+    answer.end()
+  }
+}
+
+const following = new Set<string>()
+/** The open conversation is being answered, but not for this window (it was closed and opened again, or a second window
+ *  asked): show that answer from its beginning, with the question it may be waiting on. */
+export async function followRunning(): Promise<void> {
+  const chat = currentChat(state)
+  if (!chat?.sessionId || !currentRemoteBusy(state) || following.has(chat.id)) return
+  const cid = chat.id
+  following.add(cid)
+  const controller = new AbortController()
+  let answer: ReturnType<typeof listen> | undefined
+  try {
+    await api.follow(cid, chat.sessionId, e => {
+      if (e.event !== 'running') { answer?.on(e); return }
+      const user: Msg = { ...blankMsg('user'), text: e.data.question, turnId: e.data.turn || undefined,
+        attachments: e.data.attachments.length ? e.data.attachments : undefined }
+      const bot: Msg = { ...blankMsg('bot'), streaming: true, plan: e.data.plan || undefined }
+      aborts.set(cid, controller)
+      answer = listen(cid, user.id, bot.id, true)
+      set(st => ({
+        streamingIds: [...st.streamingIds.filter(id => id !== cid), cid],
+        chats: st.chats.map(c => {
+          if (c.id !== cid) return c
+          const saved = e.data.turn ? c.messages.findIndex(m => m.turnId === e.data.turn) : -1 // what is saved of it already
+          return { ...c, cutOff: false, messages: [...(saved < 0 ? c.messages : c.messages.slice(0, saved)), user, bot] }
+        }),
+      }))
+    }, controller.signal)
+  } catch (e) {
+    answer?.fail(e) // not joined yet: the next look at the list tries again
+  } finally {
+    if (aborts.get(cid) === controller) aborts.delete(cid)
+    if (answer) answer.end()
+    else await loadHistory() // it ended just before: read what was saved
+    following.delete(cid)
+  }
+}
+
+/** Draws one answer while it arrives. `past`: it began before this window joined, so nothing is announced until 'live'. */
+function listen(cid: string, userId: string, firstBot: string, past = false): { on: (e: StreamEvent) => void; fail: (e: unknown) => void; end: () => void } {
+  let botId = firstBot // a message steered into the answer starts a new answer bubble
   // Tokens arrive fast; batch them into one render per animation frame.
   let pending = ''
   let frame = 0
@@ -544,168 +606,160 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
     pending = ''
     patchMessage(cid, botId, m => ({ text: m.text + add }))
   }
-
-  const controller = new AbortController()
-  aborts.set(cid, controller)
-  try {
-    const patchStep = (find: (tools: ToolStep[]) => number, patch: (t: ToolStep) => Partial<ToolStep>): void =>
-      patchMessage(cid, botId, m => {
-        const i = find(m.tools)
-        if (i < 0) return {}
-        const tools = m.tools.slice()
-        tools[i] = { ...tools[i]!, ...patch(tools[i]!) }
-        return { tools }
-      })
-    // Newest match first: the same tool can run several times in one answer.
-    const patchTool = (match: (t: ToolStep) => boolean, patch: (t: ToolStep) => Partial<ToolStep>): void =>
-      patchStep(tools => tools.map(match).lastIndexOf(true), patch)
-    let thinking = false // the last thing that arrived was thinking: more of it joins the same block
-    await api.chat({
-      question: question || 'Look at what I attached.',
-      chat_id: cid,
-      session_id: sessionId,
-      workspace: state.chats.find(c => c.id === cid)?.cwd || undefined,
-      retry: opts.retry || undefined,
-      attachments: attached.flatMap(a => (a.path ? [a.path] : [])),
-      images: attached.flatMap(a => (a.image ? [a.image] : [])),
-    }, (e: StreamEvent) => {
-      if (e.event !== 'reasoning' && e.event !== 'output') thinking = false
-      switch (e.event) {
-        case 'session':
-          set(st => ({ chats: st.chats.map(c => (c.id === cid ? { ...c, sessionId: e.data.id, cwd: e.data.cwd, cutOff: false } : c)) }))
-          if (cid === state.currentId) rememberOpen()
-          break
-        case 'turn':
-          patchMessage(cid, user.id, () => ({ turnId: e.data.id }))
-          break
-        case 'saved':
-          set(st => ({ chats: st.chats.map(c => c.id === cid && c.sessionId === e.data.id ? { ...c, syncedAt: e.data.updated_at } : c) }))
-          break
-        case 'attached':
-          if (e.data.problems.length) toast(`Not attached: ${e.data.problems.join('; ')}`, 'error')
-          break
-        case 'reasoning': {
-          flush()
-          const more = thinking
-          thinking = true
-          patchMessage(cid, botId, m => {
-            const last = m.thoughts[m.thoughts.length - 1]
-            if (more && last) return { thoughts: [...m.thoughts.slice(0, -1), { ...last, text: last.text + e.data.text }] }
-            return { thoughts: [...m.thoughts, { at: m.text.length, n: m.tools.length + m.thoughts.length, text: e.data.text }] }
-          })
-          break
-        }
-        case 'tool_draft':
-          patchMessage(cid, botId, () => ({ draft: e.data }))
-          break
-        case 'tasks':
-          patchMessage(cid, botId, () => ({ tasks: e.data.items }))
-          break
-        case 'commit':
-          patchMessage(cid, botId, () => ({ commit: e.data }))
-          window.dispatchEvent(new Event('vesper:git-changed'))
-          break
-        case 'tool_start':
-          flush()
-          if (e.data.name === 'update_tasks') { // drawn as the task list, not as a tool row
-            patchMessage(cid, botId, () => ({ draft: undefined }))
-            break
-          }
-          patchMessage(cid, botId, m => ({
-            draft: undefined,
-            tools: [...m.tools, {
-              id: e.data.id ?? uid(), name: e.data.name, args: e.data.args ?? {}, at: m.text.length,
-              n: m.tools.length + m.thoughts.length,
-            }],
-          }))
-          break
-        case 'tool_end':
-          patchTool(t => (e.data.id ? t.id === e.data.id : t.name === e.data.name && t.output === undefined),
-            () => ({ output: e.data.output, ok: e.data.ok, ms: e.data.ms ?? undefined, live: undefined }))
-          break
-        case 'output':
-          { // "helper 2: grep foo" is a helper's step; anything else is a running command's output
-            const helper = e.data.line.startsWith('helper ')
-            patchTool(t => (e.data.call ? t.id === e.data.call : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
-              t => ({ live: ((t.live ?? '') + (e.data.call ? e.data.line.replace(/^helper \d+: /, '') : e.data.line) + '\n').slice(-MAX_TOOL_OUTPUT) }))
-          }
-          break
-        case 'auto':
-          if (e.data.diff) {
-            const { diff, call, path = '' } = e.data
-            patchStep(tools => stepOf(tools, e.data), t => (call ? { edits: [...(t.edits ?? []), { path, diff }] } : { diff }))
-          }
-          break
-        case 'title':
-          set(st => ({
-            chats: st.chats.map(c => (c.id === cid ? { ...c, title: e.data.title } : c)),
-            history: st.history.map(h => (h.id === st.chats.find(c => c.id === cid)?.sessionId ? { ...h, title: e.data.title } : h)),
-          }))
-          break
-        case 'usage':
-          patchMessage(cid, botId, () => ({ usage: e.data }))
-          set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, contextReport: e.data.context_report, lastUsage: e.data } : c) }))
-          break
-        case 'context': noteContext(cid, e.data); break
-        case 'approval':
-          notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
-          patchStep(tools => stepOf(tools, e.data, true), t => ({
-            approval: e.data, // a helper's next question takes the place of its last one, whose edit stays listed
-            edits: e.data.call && t.approval?.diff && t.approval.answer !== 'no' ? [...(t.edits ?? []), { path: t.approval.path ?? '', diff: t.approval.diff }] : t.edits,
-          }))
-          break
-        case 'approval_done':
-          patchTool(t => t.approval?.id === e.data.id, t => ({ approval: { ...t.approval!, answer: e.data.answer, sending: false } }))
-          if (e.data.timeout) toast('No answer for 10 minutes, so the action was skipped.', 'error')
-          break
-        case 'retract':
-          flush()
-          patchMessage(cid, botId, m => ({ text: m.text.endsWith(e.data.text) ? m.text.slice(0, m.text.length - e.data.text.length) : m.text }))
-          break
-        case 'token':
-          pending += e.data.text
-          if (!frame) frame = requestAnimationFrame(flush)
-          break
-        case 'error':
-          patchMessage(cid, botId, () => ({ error: e.data.message }))
-          break
-        case 'cwd': // update only the conversation that moved
-          set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, cwd: e.data.path } : c) }))
-          break
-        case 'notice':
-          toast(e.data.text, 'info', e.data.about)
-          break
-        case 'model': // automatic switching moved this chat to another model
-          set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, liveModel: { provider: e.data.provider, model: e.data.model, why: e.data.why } } : c) }))
-          break
-        case 'stopped':
-          stopped = true
-          break
-        case 'steer': { // a message typed during the answer joined it: show it, then continue in a new bubble
-          flush()
-          const asked: Msg = { ...blankMsg('user'), text: e.data.texts.join('\n\n'), turnId: e.data.id }
-          const next: Msg = { ...blankMsg('bot'), streaming: true }
-          const done = botId
-          botId = next.id
-          set(st => {
-            let queue = st.queued[cid] ?? []
-            for (const t of e.data.texts) { const i = queue.indexOf(t); if (i >= 0) queue = queue.filter((_, j) => j !== i) }
-            return {
-              queued: { ...st.queued, [cid]: queue },
-              chats: st.chats.map(c => (c.id === cid ? { ...c, messages: [...c.messages.map(m => (m.id === done ? { ...m, streaming: false, draft: undefined } : m)), asked, next] } : c)),
-            }
-          })
-          break
-        }
-        default:
-          break
+  const patchStep = (find: (tools: ToolStep[]) => number, patch: (t: ToolStep) => Partial<ToolStep>): void =>
+    patchMessage(cid, botId, m => {
+      const i = find(m.tools)
+      if (i < 0) return {}
+      const tools = m.tools.slice()
+      tools[i] = { ...tools[i]!, ...patch(tools[i]!) }
+      return { tools }
+    })
+  // Newest match first: the same tool can run several times in one answer.
+  const patchTool = (match: (t: ToolStep) => boolean, patch: (t: ToolStep) => Partial<ToolStep>): void =>
+    patchStep(tools => tools.map(match).lastIndexOf(true), patch)
+  let thinking = false // the last thing that arrived was thinking: more of it joins the same block
+  const on = (e: StreamEvent): void => {
+    if (e.event !== 'reasoning' && e.event !== 'output') thinking = false
+    switch (e.event) {
+      case 'session':
+        set(st => ({ chats: st.chats.map(c => (c.id === cid ? { ...c, sessionId: e.data.id, cwd: e.data.cwd, cutOff: false } : c)) }))
+        if (cid === state.currentId) rememberOpen()
+        break
+      case 'turn':
+        patchMessage(cid, userId, () => ({ turnId: e.data.id }))
+        break
+      case 'saved':
+        set(st => ({ chats: st.chats.map(c => c.id === cid && c.sessionId === e.data.id ? { ...c, syncedAt: e.data.updated_at } : c) }))
+        break
+      case 'attached':
+        if (e.data.problems.length && !past) toast(`Not attached: ${e.data.problems.join('; ')}`, 'error')
+        break
+      case 'reasoning': {
+        flush()
+        const more = thinking
+        thinking = true
+        patchMessage(cid, botId, m => {
+          const last = m.thoughts[m.thoughts.length - 1]
+          if (more && last) return { thoughts: [...m.thoughts.slice(0, -1), { ...last, text: last.text + e.data.text }] }
+          return { thoughts: [...m.thoughts, { at: m.text.length, n: m.tools.length + m.thoughts.length, text: e.data.text }] }
+        })
+        break
       }
-    }, controller.signal)
-  } catch (e) {
+      case 'tool_draft':
+        patchMessage(cid, botId, () => ({ draft: e.data }))
+        break
+      case 'tasks':
+        patchMessage(cid, botId, () => ({ tasks: e.data.items }))
+        break
+      case 'commit':
+        patchMessage(cid, botId, () => ({ commit: e.data }))
+        window.dispatchEvent(new Event('vesper:git-changed'))
+        break
+      case 'tool_start':
+        flush()
+        if (e.data.name === 'update_tasks') { // drawn as the task list, not as a tool row
+          patchMessage(cid, botId, () => ({ draft: undefined }))
+          break
+        }
+        patchMessage(cid, botId, m => ({
+          draft: undefined,
+          tools: [...m.tools, {
+            id: e.data.id ?? uid(), name: e.data.name, args: e.data.args ?? {}, at: m.text.length,
+            n: m.tools.length + m.thoughts.length,
+          }],
+        }))
+        break
+      case 'tool_end':
+        patchTool(t => (e.data.id ? t.id === e.data.id : t.name === e.data.name && t.output === undefined),
+          () => ({ output: e.data.output, ok: e.data.ok, ms: e.data.ms ?? undefined, live: undefined }))
+        break
+      case 'output':
+        { // "helper 2: grep foo" is a helper's step; anything else is a running command's output
+          const helper = e.data.line.startsWith('helper ')
+          patchTool(t => (e.data.call ? t.id === e.data.call : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
+            t => ({ live: ((t.live ?? '') + (e.data.call ? e.data.line.replace(/^helper \d+: /, '') : e.data.line) + '\n').slice(-MAX_TOOL_OUTPUT) }))
+        }
+        break
+      case 'auto':
+        if (e.data.diff) {
+          const { diff, call, path = '' } = e.data
+          patchStep(tools => stepOf(tools, e.data), t => (call ? { edits: [...(t.edits ?? []), { path, diff }] } : { diff }))
+        }
+        break
+      case 'title':
+        set(st => ({
+          chats: st.chats.map(c => (c.id === cid ? { ...c, title: e.data.title } : c)),
+          history: st.history.map(h => (h.id === st.chats.find(c => c.id === cid)?.sessionId ? { ...h, title: e.data.title } : h)),
+        }))
+        break
+      case 'usage':
+        patchMessage(cid, botId, () => ({ usage: e.data }))
+        set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, contextReport: e.data.context_report, lastUsage: e.data } : c) }))
+        break
+      case 'context': noteContext(cid, e.data); break
+      case 'approval':
+        if (!past) notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
+        patchStep(tools => stepOf(tools, e.data, true), t => ({
+          approval: e.data, // a helper's next question takes the place of its last one, whose edit stays listed
+          edits: e.data.call && t.approval?.diff && t.approval.answer !== 'no' ? [...(t.edits ?? []), { path: t.approval.path ?? '', diff: t.approval.diff }] : t.edits,
+        }))
+        break
+      case 'approval_done':
+        patchTool(t => t.approval?.id === e.data.id, t => ({ approval: { ...t.approval!, answer: e.data.answer, sending: false } }))
+        if (e.data.timeout && !past) toast('No answer for a day, so the action was skipped.', 'error')
+        break
+      case 'retract':
+        flush()
+        patchMessage(cid, botId, m => ({ text: m.text.endsWith(e.data.text) ? m.text.slice(0, m.text.length - e.data.text.length) : m.text }))
+        break
+      case 'token':
+        pending += e.data.text
+        if (!frame) frame = requestAnimationFrame(flush)
+        break
+      case 'error':
+        patchMessage(cid, botId, () => ({ error: e.data.message }))
+        break
+      case 'cwd': // update only the conversation that moved
+        set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, cwd: e.data.path } : c) }))
+        break
+      case 'notice':
+        if (!past) toast(e.data.text, 'info', e.data.about)
+        break
+      case 'model': // automatic switching moved this chat to another model
+        set(st => ({ chats: st.chats.map(c => c.id === cid ? { ...c, liveModel: { provider: e.data.provider, model: e.data.model, why: e.data.why } } : c) }))
+        break
+      case 'live':
+        past = false
+        break
+      case 'stopped':
+        stopped = true
+        break
+      case 'steer': { // a message typed during the answer joined it: show it, then continue in a new bubble
+        flush()
+        const asked: Msg = { ...blankMsg('user'), text: e.data.texts.join('\n\n'), turnId: e.data.id }
+        const next: Msg = { ...blankMsg('bot'), streaming: true }
+        const done = botId
+        botId = next.id
+        set(st => {
+          let queue = st.queued[cid] ?? []
+          for (const t of e.data.texts) { const i = queue.indexOf(t); if (i >= 0) queue = queue.filter((_, j) => j !== i) }
+          return {
+            queued: { ...st.queued, [cid]: queue },
+            chats: st.chats.map(c => (c.id === cid ? { ...c, messages: [...c.messages.map(m => (m.id === done ? { ...m, streaming: false, draft: undefined } : m)), asked, next] } : c)),
+          }
+        })
+        break
+      }
+      default:
+        break
+    }
+  }
+  const fail = (e: unknown): void => {
     if (!(e instanceof DOMException && e.name === 'AbortError')) {
       patchMessage(cid, botId, () => ({ error: errorText(e) }))
     }
-  } finally {
+  }
+  const end = (): void => {
     if (frame) cancelAnimationFrame(frame)
     flush()
     patchMessage(cid, botId, m => ({
@@ -714,7 +768,6 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
       text: stopped && m.text ? `${m.text}\n\n_Stopped._` : m.text || (m.error || m.tools.length ? '' : '_Stopped._'),
       tools: settleTools(m.tools),
     }))
-    if (aborts.get(cid) === controller) aborts.delete(cid)
     set(st => ({ streamingIds: st.streamingIds.filter(id => id !== cid) }))
     const finished = state.chats.find(c => c.id === cid)
     if (finished?.sessionId && state.currentId !== cid) void updateSidebar(finished.sessionId, { unread: true })
@@ -732,6 +785,7 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
       notify(stopped ? 'Vesper stopped' : 'Vesper is done', finished.title || 'Your answer is ready.')
     }
   }
+  return { on, fail, end }
 }
 
 /** Closes the steps a finished stream left open: without an output a row says "working" for good. */
@@ -835,6 +889,7 @@ export async function loadHistory(): Promise<void> {
         void syncConversation(row.id)
       }
     }
+    void followRunning()
   } catch { /* the engine is not up yet; refresh() retries */ }
 }
 

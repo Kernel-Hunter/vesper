@@ -12,7 +12,6 @@ from __future__ import annotations
 import hmac
 import json
 import os
-import queue
 import re
 import secrets
 import sqlite3
@@ -20,7 +19,7 @@ import sys
 import threading
 import time
 import traceback
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -52,7 +51,9 @@ MAX_MODEL_LEN = 200
 MAX_KEY_LEN = 500
 AGENT_MODES = ("ask", "auto-edit", "yolo", "plan")
 MAX_SESSIONS = 30
-APPROVAL_TIMEOUT_S = 600
+APPROVAL_TIMEOUT_S = 24 * 3600  # a question waits until the user is back
+PING_S = 10             # a silent stream says something this often: only then does the server notice that a window is gone
+MAX_KEPT_OUTPUT = 1000  # lines of command output kept for a window that opens during the answer
 MAX_HISTORY_TURNS = 40
 CHAT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 SESSION_ID = re.compile(r"^[0-9a-f]{4,32}$")  # an id from the session database, or its first characters
@@ -297,6 +298,72 @@ class GuardMiddleware:
         await self.app(scope, receive, send_secure)
 
 
+class Turn:
+    """One running answer and everything it said. It belongs to the engine, not to the window that asked: windows read it,
+    from the start, as often as they like, and one that goes away takes nothing with it."""
+
+    def __init__(self, question: str, attachments: list[str]):
+        self.question, self.attachments, self.id = question, attachments, ""
+        self.asking: set[str] = set()  # questions the user has not answered yet
+        self.done = False
+        self._events: list[tuple[str, dict] | None] = []
+        self._output: deque[int] = deque()
+        self._news = threading.Condition()
+
+    def put(self, item: tuple[str, dict]) -> None:
+        with self._news:
+            if self.done:
+                return
+            if item[0] == "turn" and not self.id:
+                self.id = item[1]["id"]
+            if item[0] == "output":
+                self._output.append(len(self._events))
+                if len(self._output) > MAX_KEPT_OUTPUT:
+                    self._events[self._output.popleft()] = None
+            self._events.append(item)
+            self._news.notify_all()
+
+    def finish(self) -> None:
+        with self._news:
+            self.done = True
+            self._news.notify_all()
+
+    def read(self, live: bool = False):
+        """Every event until the answer ends. `live` marks where the past ends and the present begins."""
+        at = 0
+        while True:
+            with self._news:
+                if at >= len(self._events) and not self.done:
+                    self._news.wait(PING_S)
+                fresh, at, done = self._events[at:], len(self._events), self.done
+            yield from self._joined(fresh)
+            if live:
+                live = False
+                yield "live", {}
+            elif not fresh and not done:
+                yield "ping", {}
+            if done:
+                return
+
+    @staticmethod
+    def _joined(items: list):
+        """Pieces of one text that follow each other become one piece."""
+        name, text = "", []
+        for item in items:
+            if item is None:
+                continue
+            if item[0] != name and text:
+                yield name, {"text": "".join(text)}
+                text = []
+            name = item[0]
+            if name in ("token", "reasoning"):
+                text.append(item[1]["text"])
+            else:
+                yield item
+        if text:
+            yield name, {"text": "".join(text)}
+
+
 class Engine:
     """Holds the settings, the model and the open chats."""
 
@@ -316,6 +383,7 @@ class Engine:
         self._sessions: OrderedDict[str, dict] = OrderedDict()
         self._sessions_lock = threading.RLock()
         self._approvals: dict[str, dict] = {}
+        self._starting: dict[str, threading.Event] = {}  # chats whose model is not ready yet; set by Stop
         self._history_db = None
         self._history_lock = threading.Lock()
 
@@ -432,6 +500,22 @@ class Engine:
         yield from self._stream_folder(question, chat_id or "default", history or [], session_id,
                                        attachments or [], images or [], retry, workspace)
 
+    def follow_answer(self, chat_id: str, session_id: str | None = None):
+        """The running answer of a conversation, from its beginning, for a window that did not ask for it (a reopened one,
+        or a second one). Its `chat_id` can then stop, steer and answer it too. Only "done" when nothing is running."""
+        with self._sessions_lock:
+            here = self._sessions.get(chat_id)
+            entry = here if here and here.get("turn") else next(
+                (e for e in self._sessions.values() if session_id and e["session"].id == session_id and e.get("turn")), None)
+            turn = entry.get("turn") if entry else None
+            if turn is not None and not turn.done:
+                self._sessions[chat_id] = entry
+        if turn is not None and not turn.done:
+            yield "running", {"question": turn.question, "attachments": turn.attachments, "turn": turn.id,
+                              "plan": entry["session"].workspace.mode == "plan"}
+            yield from turn.read(live=True)
+        yield "done", {}
+
     # ----- folder agent -----
     def _folder_session(self, chat_id: str, history: list, session_id: str | None = None,
                         workspace: str | None = None):
@@ -512,6 +596,7 @@ class Engine:
         s = self.settings
         if not s["workspace"]:  # no project opened yet: start in the home folder, like a terminal does
             s["workspace"] = str(Path.home())
+        early = self._starting[chat_id] = threading.Event()
         try:
             self.llm()  # may start a local server and take minutes: not while holding the lock
             with self._sessions_lock:
@@ -519,6 +604,15 @@ class Engine:
                 acquired = entry["lock"].acquire(blocking=False)
         except Exception as exc:
             yield "error", {"message": friendly_error(exc, s["provider"])}
+            yield "done", {}
+            return
+        finally:
+            if self._starting.get(chat_id) is early:
+                del self._starting[chat_id]
+        if early.is_set():  # stopped before it began
+            if acquired:
+                entry["lock"].release()
+            yield "stopped", {}
             yield "done", {}
             return
         if not acquired and entry.get("stopping"):
@@ -532,19 +626,23 @@ class Engine:
             return
 
         entry["answering"] = True
-        events: queue.Queue = queue.Queue()
         closed = threading.Event()
         mine: list[str] = []
         session = entry["session"]
+        def end():  # for the windows; the lock is free when the work has really ended
+            if entry.get("stop") is stop:
+                entry.pop("stop", None)
+            turn.finish()
+
         def stop():
             if entry["lock"].locked():  # only a turn still running is "stopping"
                 entry["stopping"] = True
             closed.set()
             session.workspace.cancel()
-            events.put(("stopped", {}))
+            turn.put(("stopped", {}))
             # Give the turn a moment to save and finish; then end the answer in the app anyway,
             # even if a model call is still waiting on the provider.
-            timer = threading.Timer(STOP_GRACE_S, events.put, args=(None,))
+            timer = threading.Timer(STOP_GRACE_S, end)
             timer.daemon = True
             timer.start()
             for aid in list(mine):
@@ -553,7 +651,6 @@ class Engine:
                     slot["answer"] = "no"
                     slot["event"].set()
 
-        entry["stop"] = stop
         if retry:
             session.drop_last_turn()
         try:
@@ -567,6 +664,8 @@ class Engine:
             yield "error", {"message": exc.detail}
             yield "done", {}
             return
+        turn = entry["turn"] = Turn(question, shown["names"])
+        entry["stop"] = stop
 
         def approve(action: dict) -> str:
             from vesper.workspace import no_answer
@@ -578,69 +677,66 @@ class Engine:
             slot = {"event": threading.Event(), "answer": none, "question": action["kind"] == "question"}
             self._approvals[aid] = slot
             mine.append(aid)
-            events.put(("approval", {"id": aid, **action}))
+            turn.asking.add(aid)
+            turn.put(("approval", {"id": aid, **action}))
             if closed.is_set():  # stop may have raced with creating the approval slot
                 slot["event"].set()
             answered = slot["event"].wait(APPROVAL_TIMEOUT_S)
             self._approvals.pop(aid, None)
-            if not answered:
-                events.put(("approval_done", {"id": aid, "answer": "no", "timeout": True}))
+            turn.asking.discard(aid)
+            turn.put(("approval_done", {"id": aid, "answer": slot["answer"]} if answered else  # any window may have answered
+                      {"id": aid, "answer": "no", "timeout": True}))
             return slot["answer"] if answered and not closed.is_set() else none
 
         session.workspace.approve = session.workspace.ask = approve
         # Shown live by the app: output of a running command, and edits that needed no approval.
-        session.workspace.on_output = lambda line: events.put(("output", {"line": line[:2000]}))
-        session.workspace.on_helper = lambda line, call: events.put(("output", {"line": line[:2000], "call": call}))
-        session.workspace.on_auto = lambda action: events.put(("auto", action))
-        session.emit = lambda kind, data: events.put((kind, data))  # checks show while they run
+        session.workspace.on_output = lambda line: turn.put(("output", {"line": line[:2000]}))
+        session.workspace.on_helper = lambda line, call: turn.put(("output", {"line": line[:2000], "call": call}))
+        session.workspace.on_auto = lambda action: turn.put(("auto", action))
+        session.emit = lambda kind, data: turn.put((kind, data))  # checks show while they run
         session.small_llm = self.small_llm()
         self._set_switcher(session)
+        turn.put(("session", {"id": session.id, "cwd": str(session.workspace.root)}))
+        if shown["names"] or shown["problems"]:
+            turn.put(("attached", {"names": shown["names"], "problems": shown["problems"]}))
+
         def work():
             try:
                 for item in session.ask(text, shown=shown["question"], images=image_blocks):
                     if closed.is_set():
                         break
                     if item[0] != "done":
-                        events.put(item)
+                        turn.put(item)
             except Exception as exc:
                 traceback.print_exc()
-                events.put(("error", {"message": friendly_error(exc, s["provider"])}))
+                turn.put(("error", {"message": friendly_error(exc, s["provider"])}))
             finally:
                 # Capture this turn's revision before another window can start a turn.
                 try:
                     if closed.is_set():
                         for left in session.left_by_helpers():
-                            events.put(("tool_end", left))
+                            turn.put(("tool_end", left))
                     db = self.history_db()
                     row = db.get_session(session.id) if db is not None else None
                     if row is not None:
-                        events.put(("saved", {"id": session.id, "updated_at": row["updated_at"]}))
+                        turn.put(("saved", {"id": session.id, "updated_at": row["updated_at"]}))
                 finally:
+                    closed.set()  # nothing that comes later may ask or run in the name of this answer
+                    session.workspace.cancel()
+                    for aid in mine:
+                        slot = self._approvals.pop(aid, None)
+                        if slot is not None:
+                            slot["event"].set()
+                    if entry.get("turn") is turn:
+                        entry["turn"] = None
                     entry["stopping"] = False
+                    if entry.get("stop") is stop:
+                        entry.pop("stop", None)
                     entry["lock"].release()
-                    events.put(None)
+                    end()
 
         threading.Thread(target=work, daemon=True).start()
-        try:
-            yield "session", {"id": session.id, "cwd": str(session.workspace.root)}
-            if shown["names"] or shown["problems"]:
-                yield "attached", {"names": shown["names"], "problems": shown["problems"]}
-            while True:
-                item = events.get()
-                if item is None:
-                    break
-                yield item
-        finally:
-            # The client went away or the answer ended: stop commands, refuse anything still waiting.
-            closed.set()
-            session.workspace.cancel()
-            if entry.get("stop") is stop:
-                entry.pop("stop", None)
-            for aid in mine:
-                slot = self._approvals.pop(aid, None)
-                if slot is not None:
-                    slot["answer"] = "no"
-                    slot["event"].set()
+        yield from turn.read()
         yield "done", {}
 
     @staticmethod
@@ -683,6 +779,8 @@ class Engine:
         entry = self._sessions.get(chat_id)
         stop = entry.get("stop") if entry else None
         if stop is None:
+            if (early := self._starting.get(chat_id)) is not None:
+                early.set()
             return False
         stop()
         return True
@@ -950,8 +1048,9 @@ class Engine:
             # A stopped answer whose model call has not returned yet is over for the user: the next message waits for it.
             working = {entry["session"].id for entry in self._sessions.values()
                        if entry["lock"].locked() and entry.get("answering") and not entry.get("stopping")}
+            asking = {entry["session"].id for entry in self._sessions.values() if (turn := entry.get("turn")) and turn.asking}
         copies = str(gitnet.worktrees_home())
-        return [{**row, "working": row["id"] in working,
+        return [{**row, "working": row["id"] in working, "asks": row["id"] in asking,
                  # A separate copy belongs to the project it was made from.
                  "project": str(gitnet.settings_folder(row["cwd"])) if row["cwd"].startswith(copies) else row["cwd"]}
                 for row in rows]
@@ -1092,6 +1191,14 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
             raise HTTPException(503, "Dictation failed. Check your recording and internet connection for the first model download.") from None
         return {"text": text}
 
+    def answer_stream(answer) -> StreamingResponse:
+        def events():
+            for event, data in answer:
+                yield ": ping\n\n" if event == "ping" else f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream",
+                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
     @app.post("/api/chat", dependencies=[Depends(auth)])
     async def chat(request: Request):
         try:
@@ -1122,12 +1229,7 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         retry = body.get("retry") is True
         workspace = _check_field("workspace", body["workspace"]) if "workspace" in body else None
 
-        def events():
-            for event, data in engine.stream_answer(question, chat_id, history, session_id, attachments, images, retry, workspace):
-                yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
-
-        return StreamingResponse(events(), media_type="text/event-stream",
-                                 headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        return answer_stream(engine.stream_answer(question, chat_id, history, session_id, attachments, images, retry, workspace))
 
     @app.post("/api/approve", dependencies=[Depends(auth)])
     async def approve(request: Request):
@@ -1151,6 +1253,10 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         if session_id is not None and not (isinstance(session_id, str) and SESSION_ID.match(session_id)):
             raise HTTPException(400, "session_id is not a session id.")
         return session_id
+
+    @app.post("/api/chats/{chat_id}/follow", dependencies=[Depends(auth)])
+    async def follow(request: Request, chat_id: str):
+        return answer_stream(engine.follow_answer(chat_id, await chat_ref(request, chat_id)))
 
     @app.post("/api/chats/{chat_id}/undo", dependencies=[Depends(auth)])
     async def undo(request: Request, chat_id: str):

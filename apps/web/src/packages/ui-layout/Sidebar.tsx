@@ -179,7 +179,8 @@ export function Sidebar() {
       const chat = openBySession.get(h.id)
       return { id: h.id, title: chat?.title ?? h.title, updated: chat?.updated ?? h.updated_at * 1000,
         cwd: chat?.cwd ?? h.cwd, project: chat && chat.cwd !== h.cwd ? chat.project ?? chat.cwd : h.project ?? h.cwd, source: h.source, saved: true, working: !!h.working || (!!chat && streamingIds.includes(chat.id)),
-        needsApproval: !!chat && chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)),
+        // The engine knows about answers this window does not follow.
+        needsApproval: chat && streamingIds.includes(chat.id) ? chat.messages.some(m => m.tools.some(t => t.approval && !t.approval.answer)) : !!h.asks,
         pinned: !!h.pinned, archived: !!h.archived, unread: !!h.unread, completed: !!h.completed,
         section: h.section || '', position: h.position || 0 }
     })

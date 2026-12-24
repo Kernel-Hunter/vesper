@@ -1,0 +1,170 @@
+"""An answer belongs to the engine: a window that goes away does not end it, and a new one shows it again."""
+
+import threading
+import time
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+
+
+class Scripted(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+def writes(name: str) -> AIMessage:
+    return AIMessage("", tool_calls=[{"name": "write_file", "args": {"path": name, "content": "n\n"}, "id": f"w-{name}"}])
+
+
+@pytest.fixture
+def engine(server, tmp_path, monkeypatch):
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    e = server.Engine()
+    e.update({"workspace": str(proj), "agent_mode": "ask"})
+    e.proj = proj
+    e.script = lambda *messages: monkeypatch.setattr(
+        e, "llm", lambda llm=Scripted(messages=iter(messages), disable_streaming=True): llm)
+    e.script(AIMessage("Hello."))
+    monkeypatch.setattr(server, "PING_S", 0.05)
+    return e
+
+
+def until(stream, name: str, seen: list) -> dict:
+    for event, data in stream:
+        seen.append((event, data))
+        if event == name:
+            return data
+    raise AssertionError(f"no {name} in {[e for e, _ in seen]}")
+
+
+def idle(engine, seconds: float = 5) -> bool:
+    end = time.monotonic() + seconds
+    while engine.busy_count() and time.monotonic() < end:
+        time.sleep(0.02)
+    return not engine.busy_count()
+
+
+def names(seen: list) -> list[str]:
+    return [e for e, _ in seen if e != "ping"]
+
+
+def test_a_new_window_shows_the_running_answer_and_its_question(engine):
+    engine.script(writes("n.txt"), AIMessage("Written."))
+    first, seen = engine.stream_answer("write it", "window-1"), []
+    asked = until(first, "approval", seen)
+    session = next(d["id"] for e, d in seen if e == "session")
+    first.close()  # the window goes away
+    time.sleep(0.2)
+    assert engine.busy_count() == 1
+    assert next(r for r in engine.saved_sessions() if r["id"] == session)["asks"] is True
+
+    again, shown = engine.follow_answer("window-2", session), []
+    running = until(again, "running", shown)
+    assert running["question"] == "write it" and running["turn"]
+    assert until(again, "approval", shown)["id"] == asked["id"]
+    until(again, "live", shown)
+    assert engine.answer_approval(asked["id"], "yes")
+    shown += list(again)
+    assert shown[-1] == ("done", {}) and "tool_end" in names(shown)
+    assert "".join(d["text"] for e, d in shown if e == "token") == "Written."
+    assert (engine.proj / "n.txt").exists() and idle(engine)
+    assert next(r for r in engine.saved_sessions() if r["id"] == session)["asks"] is False
+
+
+def test_two_windows_see_the_same_answer(engine):
+    engine.script(writes("n.txt"), AIMessage("Written."))
+    first, seen = engine.stream_answer("write it", "window-1"), []
+    asked = until(first, "approval", seen)
+    session = next(d["id"] for e, d in seen if e == "session")
+    second, shown = engine.follow_answer("window-2", session), []
+    until(second, "live", shown)
+    rest: list = []
+    reader = threading.Thread(target=lambda: rest.extend(second), daemon=True)
+    reader.start()
+    engine.answer_approval(asked["id"], "no")
+    seen += list(first)
+    reader.join(5)
+    for events in (seen, shown + rest):  # both learn what was answered, whoever answered it
+        assert next(d for e, d in events if e == "approval_done") == {"id": asked["id"], "answer": "no"}
+        assert names(events)[-1] == "done"
+    assert not (engine.proj / "n.txt").exists()
+
+
+def test_a_new_window_can_stop_the_answer(engine):
+    engine.script(writes("n.txt"), AIMessage("never"))
+    first, seen = engine.stream_answer("write it", "window-1"), []
+    until(first, "approval", seen)
+    session = next(d["id"] for e, d in seen if e == "session")
+    first.close()
+    again, shown = engine.follow_answer("window-2", session), []
+    until(again, "live", shown)
+    assert engine.stop_chat("window-2")
+    shown += list(again)
+    assert "stopped" in names(shown) and names(shown)[-1] == "done" and idle(engine)
+    assert not any("never" in d.get("text", "") for e, d in shown if e == "token")
+
+
+def test_nothing_to_follow(engine):
+    assert list(engine.follow_answer("window-1", None)) == [("done", {})]
+    seen = list(engine.stream_answer("hi", "window-1"))
+    session = next(d["id"] for e, d in seen if e == "session")
+    assert list(engine.follow_answer("window-2", session)) == [("done", {})]
+    assert not engine.stop_chat("window-1")
+
+
+def test_a_silent_answer_still_says_something(engine):
+    """Only then does the web server notice that a window is gone, and gives its thread back."""
+    engine.script(writes("n.txt"), AIMessage("Written."))
+    stream, seen = engine.stream_answer("write it", "window-1"), []
+    until(stream, "approval", seen)
+    until(stream, "ping", seen)
+    engine.stop_chat("window-1")
+    list(stream)
+
+
+def test_a_question_waits_for_the_user_to_come_back(server):
+    assert server.APPROVAL_TIMEOUT_S >= 12 * 3600
+
+
+def test_the_next_message_is_not_stopped_by_the_end_of_the_last_one(engine):
+    engine.update({"agent_mode": "yolo"})
+    for i in range(12):
+        engine.script(writes(f"f{i}.txt"), AIMessage("ok"))
+        engine._sessions.clear()
+        assert ("token", {"text": "ok"}) in list(engine.stream_answer("go", f"c{i}"))
+        assert (engine.proj / f"f{i}.txt").exists()
+
+
+def test_a_long_command_does_not_fill_the_memory(server):
+    turn = server.Turn("q", [])
+    for i in range(server.MAX_KEPT_OUTPUT * 3):
+        turn.put(("output", {"line": f"line {i}"}))
+    turn.put(("token", {"text": "a"}))
+    turn.put(("token", {"text": "b"}))
+    turn.finish()
+    events = list(turn.read())
+    assert len(events) <= server.MAX_KEPT_OUTPUT + 4
+    assert ("output", {"line": f"line {server.MAX_KEPT_OUTPUT * 3 - 1}"}) in events
+    assert [d["text"] for e, d in events if e == "token"] == ["ab"]
+
+
+def test_stop_before_the_answer_began(engine, monkeypatch):
+    """A local model that is still starting: Stop must not leave an answer that begins minutes later."""
+    begun, go, llm = threading.Event(), threading.Event(), engine.llm()
+
+    def slow():
+        begun.set()
+        go.wait(5)
+        return llm
+
+    monkeypatch.setattr(engine, "llm", slow)
+    seen: list = []
+    ask = threading.Thread(target=lambda: seen.extend(engine.stream_answer("hi", "window-1")), daemon=True)
+    ask.start()
+    assert begun.wait(5)
+    engine.stop_chat("window-1")
+    go.set()
+    ask.join(5)
+    assert names(seen) == ["stopped", "done"] and idle(engine)
