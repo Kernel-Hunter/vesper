@@ -139,11 +139,14 @@ function attachContextMenu(window: BrowserWindow): void {
   })
 }
 
-function createWindow(info: EngineInfo, show = true, sessionId?: string): BrowserWindow {
+function createWindow(info: EngineInfo, show = true, sessionId?: string, front?: BrowserWindow | null): BrowserWindow {
+  // A second window right on top of the first looks like nothing happened: step it down and to the right.
+  const from = front && !front.isMaximized() && !front.isFullScreen() ? front.getBounds() : undefined
   const window = new BrowserWindow({
     title: 'Vesper',
     width: 1280,
     height: 820,
+    ...(from ? { x: from.x + 28, y: from.y + 28 } : {}),
     minWidth: 860,
     minHeight: 560,
     show: false,
@@ -213,7 +216,7 @@ ipcMain.handle('vesper:pick-files', async (event) => {
 // Explicit user actions only. Never expose a general command runner to the page.
 ipcMain.handle('vesper:open-session-window', (event, id: unknown) => {
   if (!sameOrigin(event.senderFrame?.url ?? '') || typeof id !== 'string' || !/^[0-9a-f]{4,32}$/.test(id) || !engine.info) return false
-  createWindow(engine.info, !SMOKE, id)
+  createWindow(engine.info, !SMOKE, id, BrowserWindow.fromWebContents(event.sender))
   return true
 })
 

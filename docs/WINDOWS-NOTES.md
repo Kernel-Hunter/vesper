@@ -13,6 +13,8 @@ with a test that fails without the fix. Use Windows Terminal, and repeat the sta
 - [ ] * In a window narrower than 1100 pixels the panel lies over the chat, below the bar. The button that opened it closes it.
 - [ ] * Ask for an edit in "Ask first" and leave the question open. Right-click the chat, open it in a new window: the question is there too. Allow it there, and both windows go on.
 - [ ] Do the same with Stop from the second window.
+- [ ] The second window opens a step to the right and below the first, not exactly on top of it.
+- [ ] While Vesper answers or waits for you, open Review changes: it lists the files changed so far.
 - [ ] * With a question open, close the only window and choose "Keep working": a window opens again with the chat and its question. Starting Vesper a second time also shows it.
 - [ ] Start seven chats that all wait for an answer. Allow and Stop still react at once.
 - [ ] Quit Vesper with a question open: it asks first, then quits, and no `vesper` process is left in Task Manager.
