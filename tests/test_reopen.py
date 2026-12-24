@@ -63,6 +63,8 @@ def test_a_new_window_shows_the_running_answer_and_its_question(engine):
     again, shown = engine.follow_answer("window-2", session), []
     running = until(again, "running", shown)
     assert running["question"] == "write it" and running["turn"]
+    # The saved conversation already holds this message: the window must know it is the same one.
+    assert running["turn"] in [t.get("turn") for t in engine.saved_session(session)["turns"]]
     assert until(again, "approval", shown)["id"] == asked["id"]
     until(again, "live", shown)
     assert engine.answer_approval(asked["id"], "yes")
@@ -138,7 +140,7 @@ def test_the_next_message_is_not_stopped_by_the_end_of_the_last_one(engine):
 
 
 def test_a_long_command_does_not_fill_the_memory(server):
-    turn = server.Turn("q", [])
+    turn = server.Turn("q")
     for i in range(server.MAX_KEPT_OUTPUT * 3):
         turn.put(("output", {"line": f"line {i}"}))
     turn.put(("token", {"text": "a"}))
@@ -168,3 +170,37 @@ def test_stop_before_the_answer_began(engine, monkeypatch):
     go.set()
     ask.join(5)
     assert names(seen) == ["stopped", "done"] and idle(engine)
+
+
+def test_stop_while_the_attachments_load(engine, monkeypatch):
+    begun, go, attach = threading.Event(), threading.Event(), engine._attach
+
+    def slow(*args):
+        begun.set()
+        go.wait(5)
+        return attach(*args)
+
+    monkeypatch.setattr(engine, "_attach", slow)
+    seen: list = []
+    ask = threading.Thread(target=lambda: seen.extend(engine.stream_answer("read it", "window-1")), daemon=True)
+    ask.start()
+    assert begun.wait(5)
+    assert engine.stop_chat("window-1")
+    go.set()
+    ask.join(5)
+    assert "stopped" in names(seen) and names(seen)[-1] == "done" and "token" not in names(seen)
+    assert idle(engine)
+    assert ("token", {"text": "Hello."}) in list(engine.stream_answer("again", "window-1"))
+
+
+@pytest.mark.parametrize("broken", ["_attach", "small_llm", "_set_switcher"])
+def test_an_error_before_the_answer_does_not_block_the_chat(engine, monkeypatch, broken):
+    def fail(*args, **kwargs):
+        raise RuntimeError("no good")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, broken, fail)
+        seen = list(engine.stream_answer("hi", "window-1"))
+    assert names(seen)[-2:] == ["error", "done"] and idle(engine, 0.5)
+    assert list(engine.follow_answer("window-1", None)) == [("done", {})]
+    assert ("token", {"text": "Hello."}) in list(engine.stream_answer("again", "window-1"))

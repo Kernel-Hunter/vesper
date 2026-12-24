@@ -302,8 +302,9 @@ class Turn:
     """One running answer and everything it said. It belongs to the engine, not to the window that asked: windows read it,
     from the start, as often as they like, and one that goes away takes nothing with it."""
 
-    def __init__(self, question: str, attachments: list[str]):
-        self.question, self.attachments, self.id = question, attachments, ""
+    def __init__(self, question: str):
+        self.question, self.id = question, ""
+        self.attachments: list[str] = []
         self.asking: set[str] = set()  # questions the user has not answered yet
         self.done = False
         self._events: list[tuple[str, dict] | None] = []
@@ -597,28 +598,26 @@ class Engine:
         if not s["workspace"]:  # no project opened yet: start in the home folder, like a terminal does
             s["workspace"] = str(Path.home())
         early = self._starting[chat_id] = threading.Event()
+
+        def begun():
+            if self._starting.get(chat_id) is early:
+                del self._starting[chat_id]
+
         try:
             self.llm()  # may start a local server and take minutes: not while holding the lock
             with self._sessions_lock:
                 entry = self._folder_session(chat_id, history, session_id, workspace)
                 acquired = entry["lock"].acquire(blocking=False)
         except Exception as exc:
+            begun()
             yield "error", {"message": friendly_error(exc, s["provider"])}
-            yield "done", {}
-            return
-        finally:
-            if self._starting.get(chat_id) is early:
-                del self._starting[chat_id]
-        if early.is_set():  # stopped before it began
-            if acquired:
-                entry["lock"].release()
-            yield "stopped", {}
             yield "done", {}
             return
         if not acquired and entry.get("stopping"):
             # A stopped answer lets go as soon as the model call it was waiting on returns.
             acquired = entry["lock"].acquire(timeout=STOP_WAIT_S)
         if not acquired:
+            begun()
             yield "error", {"message": ("The model has not let go of the stopped answer yet. "
                                         "Send your message again in a moment." if entry.get("stopping") else
                                         "This chat is still answering. Wait for it or stop it first.")}
@@ -629,6 +628,8 @@ class Engine:
         closed = threading.Event()
         mine: list[str] = []
         session = entry["session"]
+        turn = entry["turn"] = Turn(question)
+
         def end():  # for the windows; the lock is free when the work has really ended
             if entry.get("stop") is stop:
                 entry.pop("stop", None)
@@ -651,21 +652,10 @@ class Engine:
                     slot["answer"] = "no"
                     slot["event"].set()
 
-        if retry:
-            session.drop_last_turn()
-        try:
-            from vesper.commands import expand
-
-            command = expand(session.workspace.root, question) if question.startswith("/") else None
-            text, image_blocks, shown = self._attach(session.workspace, command or question, attachments or [], images or [])
-            shown["question"] = question  # the chat shows "/name args"; the model gets the command's text
-        except HTTPException as exc:
-            entry["lock"].release()
-            yield "error", {"message": exc.detail}
-            yield "done", {}
-            return
-        turn = entry["turn"] = Turn(question, shown["names"])
         entry["stop"] = stop
+        begun()
+        if early.is_set():  # stopped while the model was still starting
+            stop()
 
         def approve(action: dict) -> str:
             from vesper.workspace import no_answer
@@ -694,19 +684,37 @@ class Engine:
         session.workspace.on_helper = lambda line, call: turn.put(("output", {"line": line[:2000], "call": call}))
         session.workspace.on_auto = lambda action: turn.put(("auto", action))
         session.emit = lambda kind, data: turn.put((kind, data))  # checks show while they run
-        session.small_llm = self.small_llm()
-        self._set_switcher(session)
-        turn.put(("session", {"id": session.id, "cwd": str(session.workspace.root)}))
-        if shown["names"] or shown["problems"]:
-            turn.put(("attached", {"names": shown["names"], "problems": shown["problems"]}))
+
+        def prepare():
+            """What the model gets to read. Pages named in the message are fetched here, which takes a while."""
+            from vesper.commands import expand
+
+            if retry:
+                session.drop_last_turn()
+            command = expand(session.workspace.root, question) if question.startswith("/") else None
+            text, image_blocks, shown = self._attach(session.workspace, command or question, attachments or [], images or [])
+            session.small_llm = self.small_llm()
+            self._set_switcher(session)
+            turn.attachments = shown["names"]
+            turn.put(("session", {"id": session.id, "cwd": str(session.workspace.root)}))
+            if shown["names"] or shown["problems"]:
+                turn.put(("attached", {"names": shown["names"], "problems": shown["problems"]}))
+            return text, image_blocks
 
         def work():
             try:
-                for item in session.ask(text, shown=shown["question"], images=image_blocks):
+                if closed.is_set():
+                    return
+                text, image_blocks = prepare()
+                if closed.is_set():
+                    return
+                for item in session.ask(text, shown=question, images=image_blocks):  # the chat shows "/name args"
                     if closed.is_set():
                         break
                     if item[0] != "done":
                         turn.put(item)
+            except HTTPException as exc:
+                turn.put(("error", {"message": exc.detail}))
             except Exception as exc:
                 traceback.print_exc()
                 turn.put(("error", {"message": friendly_error(exc, s["provider"])}))
