@@ -259,6 +259,7 @@ function installMenu(): void {
   }
   const template: MenuItemConstructorOptions[] = [
     { role: 'appMenu' },
+    { role: 'fileMenu' }, // Close Window: without it Cmd+W does nothing
     { role: 'editMenu' },
     {
       label: 'View',
@@ -449,6 +450,9 @@ async function runSmoke(): Promise<void> {
           opened: await window.vesperDesktop.openSessionWindow('abcdef123456')
         }))()`)
         if (bridge.invalidId !== false || bridge.invalidPath !== false || bridge.opened !== true) throw new Error('native bridge failed')
+        if (process.platform === 'darwin' && !Menu.getApplicationMenu()?.items.some(m => m.submenu?.items.some(i => i.role?.toLowerCase() === 'close'))) {
+          throw new Error('the menu has no Close Window')
+        }
         const extra = BrowserWindow.getAllWindows().find(w => w !== mainWindow)
         if (!extra) throw new Error('new conversation window was not created')
         if (extra.webContents.isLoading()) await new Promise<void>((resolveLoad, rejectLoad) => {
