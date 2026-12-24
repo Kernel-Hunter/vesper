@@ -19,7 +19,7 @@ export function percent(value: number, total: number): string {
 }
 
 const PARTS: [ContextPart, string][] = [
-  ['system', 'System prompt'], ['instructions', 'Instructions'], ['memory', 'Memory'], ['skills', 'Skills'], ['repo_map', 'Repository map'],
+  ['system', 'System prompt'], ['instructions', 'Instructions'], ['memory', 'Memory'], ['skills', 'Skills'], ['agents', 'Agents'], ['repo_map', 'Repository map'],
   ['tools', 'Tools'], ['mcp_tools', 'MCP tools'], ['conversation', 'Messages'], ['tool_results', 'Tool results'], ['summary', 'Summary'],
 ]
 

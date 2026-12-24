@@ -272,7 +272,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .part-mcp_tools { background: var(--orange); }
 .part-tools { background: var(--green); }
 .part-instructions { background: var(--yellow); }
-.part-system, .part-skills, .part-memory, .part-repo_map { background: var(--grey); }
+.part-system, .part-skills, .part-agents, .part-memory, .part-repo_map { background: var(--grey); }
 .part-reserved { background: color-mix(in srgb, var(--text) 26%, var(--layer-1)); }
 .part-free { background: color-mix(in srgb, var(--text) 12%, var(--layer-1)); }
 .context-limit { display: flex; align-items: center; justify-content: space-between; min-height: 26px; color: var(--text); }

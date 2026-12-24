@@ -8,6 +8,7 @@ import { compactChoices, contextRows, contextSize, isLow, percent, tokenCount, t
 
 const ROW_HELP: Partial<Record<ContextRow['key'], string>> = {
   instructions: 'AGENTS.md, CLAUDE.md and your own instructions',
+  agents: 'Your own agents, by name and what they are for',
   repo_map: 'The most used files of this project and what they define',
   mcp_tools: 'Tools of the connected tool servers',
   free: 'What this chat can still take before older turns are summarized',
@@ -37,7 +38,7 @@ function useFreshContext(): void {
 }
 
 type Listed = keyof ContextItems
-const LISTS: [Listed, string][] = [['mcp_tools', 'MCP tools'], ['instructions', 'Instructions'], ['memory', 'Memory'], ['skills', 'Skills'], ['tools', 'Tools']]
+const LISTS: [Listed, string][] = [['mcp_tools', 'MCP tools'], ['instructions', 'Instructions'], ['memory', 'Memory'], ['skills', 'Skills'], ['agents', 'Agents'], ['tools', 'Tools']]
 
 /** A line that opens to show what it is made of. */
 function Fold({ label, value, children }: { label: string; value: string; children: ReactNode }) {

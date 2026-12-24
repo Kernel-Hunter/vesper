@@ -9,12 +9,14 @@ import { ACCENTS, EFFECTS, contrastRatio, withThemeColor, type ColorField, type 
 import { THEME_PALETTES, paletteFromColor, samePalette } from '../ui-theme/palettes'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { SchedulesTab } from './Schedules'
+import { AgentsTab } from './Agents'
 import { PluginsTab } from './Plugins'
 
 const TABS: { id: SettingsTab; label: string; icon: IconName }[] = [
   { id: 'models', label: 'Models and keys', icon: 'key' },
   { id: 'agent', label: 'Agent', icon: 'shield' },
   { id: 'plugins', label: 'Plugins', icon: 'bolt' },
+  { id: 'agents', label: 'Your agents', icon: 'spark' },
   { id: 'tools', label: 'Tools (MCP)', icon: 'plug' },
   { id: 'schedules', label: 'Schedules', icon: 'clock' },
   { id: 'appearance', label: 'Appearance', icon: 'palette' },
@@ -773,6 +775,7 @@ export function Settings() {
             {tab === 'agent' && <AgentTab />}
             {tab === 'models' && <ModelsTab />}
             {tab === 'plugins' && <PluginsTab />}
+            {tab === 'agents' && <AgentsTab />}
             {tab === 'tools' && <ToolsTab />}
             {tab === 'schedules' && <SchedulesTab />}
             {tab === 'appearance' && <AppearanceTab />}

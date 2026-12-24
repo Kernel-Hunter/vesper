@@ -303,3 +303,13 @@
 .sched-folder .input { flex: 1; min-width: 0; }
 .sched-new { margin-top: 10px; }
 .sched-note { margin: 10px 0 0; }
+
+/* Your agents */
+.agent-fold { flex-basis: 100%; min-width: 0; }
+.agent-fold:not(:has(.mcp-detail)) { display: none; }
+.agent-path { font-family: var(--mono); font-size: 11.5px; overflow-wrap: anywhere; }
+.agent-form { display: flex; flex-direction: column; gap: 14px; }
+.agent-form label, .agent-choice { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 13px; color: var(--text-2); }
+.agent-form .input { width: 100%; }
+.agent-form textarea.input { height: auto; min-height: 96px; padding-top: 8px; padding-bottom: 8px; line-height: 1.5; resize: vertical; }
+.agent-choice small { font-size: 12px; color: var(--text-3); }

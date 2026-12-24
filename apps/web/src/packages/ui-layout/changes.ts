@@ -1,5 +1,5 @@
 import type { Msg } from '../store/store'
-import { diffStats } from '../ui-conversation/diffStats'
+import { diffStats, helperFiles, type EditedFile } from '../ui-conversation/diffStats'
 
 /** Successful file-tool edits in the retained conversation; undone answers are excluded. */
 export function conversationChanges(messages: Msg[]): [string, string][] {
@@ -7,6 +7,7 @@ export function conversationChanges(messages: Msg[]): [string, string][] {
   for (const message of messages) {
     if (message.undone === true) continue
     for (const step of message.tools) {
+      for (const f of helperFiles(step)) paths.set(f.path, 'Edited')
       if ((step.name === 'edit_file' || step.name === 'write_file') && step.ok && typeof step.args.path === 'string' &&
           !(step.name === 'write_file' && step.output?.endsWith(' already has this content; nothing changed.'))) {
         paths.set(step.args.path, step.name === 'write_file' ? 'Written' : 'Edited')
@@ -23,15 +24,14 @@ export function changeStats(messages: Msg[]): Map<string, { add: number; del: nu
     if (message.undone === true) continue
     for (const step of message.tools) {
       const st = step.ok && typeof step.args.path === 'string' ? diffStats(step) : null
-      if (!st) continue
-      const prev = out.get(step.args.path as string) ?? { add: 0, del: 0 }
-      out.set(step.args.path as string, { add: prev.add + st.add, del: prev.del + st.del })
+      for (const f of st ? [{ path: step.args.path as string, ...st }] : helperFiles(step)) {
+        const prev = out.get(f.path) ?? { add: 0, del: 0 }
+        out.set(f.path, { add: prev.add + f.add, del: prev.del + f.del })
+      }
     }
   }
   return out
 }
-
-export interface EditedFile { path: string; add: number; del: number }
 
 /** The files one answer edited with its tools, each once, the most changed first. A path under `folder` counts the same with and without it. */
 export function editedFiles(message: Msg, folder: string): EditedFile[] {

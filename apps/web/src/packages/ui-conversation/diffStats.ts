@@ -27,9 +27,18 @@ export function diffStats(step: ToolStep): { add: number; del: number } | null {
   return { add, del }
 }
 
+export interface EditedFile { path: string; add: number; del: number }
+
+/** The files a helper changed. The first line of its result lists them; only Vesper writes there (subagents.py). */
+export function helperFiles(step: ToolStep): EditedFile[] {
+  const line = step.name === 'subagent' ? /^(?:Error: [^\n]* )?\[changed: ([^\n]+)\](?:\n|$)/.exec(step.output ?? '')?.[1] : undefined
+  return [...(line ?? '').matchAll(/(.+?) \+(\d+) -(\d+)(?:, |$| and \d+ more$)/g)].map(m => ({ path: m[1]!, add: Number(m[2]), del: Number(m[3]) }))
+}
+
 /** Whether a step changed files that undo can put back: an edit, or a command whose first line says so. */
 export function changedFiles(step: ToolStep): boolean {
   if (step.name === 'run_command') return /^[^\n]* \[changed: [^\n]+\](\n|$)/.test(step.output ?? '')
+  if (step.name === 'subagent') return helperFiles(step).length > 0
   return (step.name === 'edit_file' || step.name === 'write_file') && !!step.ok
 }
 

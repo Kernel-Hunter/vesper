@@ -99,7 +99,7 @@ describe('parallel conversations', () => {
     const store = await import('./store')
     const first = { id: 'aaaa', title: 'first', cwd: '/first', updated_at: 1 } as SavedSession
     const second = { id: 'bbbb', title: 'second', cwd: '/second', updated_at: 1 } as SavedSession
-    const report = (used: number): ContextReport => ({ used, window: 1_000_000, window_source: 'documented', provider: 'anthropic', model: 'claude-sonnet-5-5', history: used, history_budget: 600_000, compact_at: 700, compact_auto: 700, limited: false, exact: true, free: 0, reserved: 0, breakdown: { system: 0, memory: 0, skills: 0, repo_map: 0, mcp_tools: 0, instructions: 0, tools: 0, conversation: used, tool_results: 0, summary: 0 } })
+    const report = (used: number): ContextReport => ({ used, window: 1_000_000, window_source: 'documented', provider: 'anthropic', model: 'claude-sonnet-5-5', history: used, history_budget: 600_000, compact_at: 700, compact_auto: 700, limited: false, exact: true, free: 0, reserved: 0, breakdown: { system: 0, memory: 0, skills: 0, agents: 0, repo_map: 0, mcp_tools: 0, instructions: 0, tools: 0, conversation: used, tool_results: 0, summary: 0 } })
     vi.spyOn(api, 'session').mockImplementation(async id => ({ ...(id === first.id ? first : second), turns: [], context_report: report(id === first.id ? 100 : 200) }))
     vi.spyOn(api, 'compact').mockResolvedValue({ compacted: true, before: 200, context: 50, context_report: report(50) })
     await store.openSession(first.id)

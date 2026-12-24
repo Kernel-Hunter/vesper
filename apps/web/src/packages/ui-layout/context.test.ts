@@ -22,7 +22,7 @@ describe('what fills the context', () => {
   const report: ContextReport = {
     used: 43_300, window: 500_000, window_source: 'listed', exact: true, provider: 'p', model: 'm', history: 10_000, history_budget: 300_000,
     free: 290_000, reserved: 166_700, compact_at: 333_300, compact_auto: 333_300, limited: false,
-    breakdown: { system: 3_300, instructions: 2_000, memory: 0, skills: 8_000, repo_map: 0, tools: 20_000, mcp_tools: 0, conversation: 6_000, tool_results: 4_000, summary: 0 },
+    breakdown: { system: 3_300, instructions: 2_000, memory: 0, skills: 8_000, agents: 0, repo_map: 0, tools: 20_000, mcp_tools: 0, conversation: 6_000, tool_results: 4_000, summary: 0 },
   }
   const limited = { ...report, limited: true, compact_at: 100_000, free: 56_700, reserved: 400_000 }
   it('lists the parts from the biggest down, then what is left, and adds up to the window', () => {

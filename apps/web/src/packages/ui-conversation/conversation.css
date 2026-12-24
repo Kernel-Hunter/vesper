@@ -287,3 +287,8 @@
 .edited-bar .add { background: var(--ok); }
 .edited-bar .del { background: var(--err); }
 .edited-more { padding: 2px 14px 10px 39px; }
+
+/* A step of one of the user's agents */
+.approval-from { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-2); }
+.helper-edit { margin-bottom: 8px; }
+.helper-edit > code { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }

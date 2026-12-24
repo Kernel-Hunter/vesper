@@ -15,6 +15,23 @@ describe('conversation changes', () => {
   })
 })
 
+describe('files a helper changed', () => {
+  const helper = (output: string, ok = true) => ({ id: 'h', name: 'subagent', args: { task: 't', agent: 'fixer' }, at: 0, n: 0, ok, output })
+  it('come from the first line of its result, which only Vesper writes', () => {
+    const msg = blankMsg('bot')
+    msg.tools = [helper('[changed: src/a.py +3 -1, odd, name +2.txt +1 -0 and 2 more]\n\nDone.'),
+      { id: '2', name: 'edit_file', args: { path: 'src/a.py', old_string: 'x', new_string: 'y' }, at: 0, n: 1, ok: true }]
+    expect(editedFiles(msg, '/work')).toEqual([{ path: 'src/a.py', add: 4, del: 2 }, { path: 'odd, name +2.txt', add: 1, del: 0 }])
+    msg.tools = [helper('Looked around.\n[changed: a.py +1 -1]')]
+    expect(editedFiles(msg, '/work')).toEqual([])
+  })
+  it('count when the helper was stopped half way', () => {
+    const msg = blankMsg('bot')
+    msg.tools = [helper('Error: the user stopped this request. [changed: a.py +1 -1]', false)]
+    expect(editedFiles(msg, '/work')).toEqual([{ path: 'a.py', add: 1, del: 1 }])
+  })
+})
+
 describe('the files of one answer', () => {
   const edit = (id: string, path: string, old_string: string, new_string: string) => ({ id, name: 'edit_file', args: { path, old_string, new_string }, at: 0, n: Number(id), ok: true })
   it('counts a file once, however it was named, and puts the most changed first', () => {
