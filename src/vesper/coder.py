@@ -128,7 +128,7 @@ class CutOnStop(BaseCallbackHandler):
         self.workspace = workspace
 
     def on_llm_new_token(self, token, **kwargs) -> None:
-        if self.workspace.stopped:
+        if self.workspace.halted:
             raise Halted
 
 

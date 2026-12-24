@@ -175,7 +175,7 @@ def build(session: Session, child: Workspace, agent: dict | None = None):
                 break
             except Exception as exc:  # noqa: BLE001 - re-raised unless it may pass by itself
                 if (tries == len(fallback.WAITS) or not (session._may_pass(exc) or fallback.classify(exc) == "rate")
-                        or not fallback.wait(tries, lambda: session.workspace.stopped)):
+                        or not fallback.wait(tries, lambda: child.halted)):
                     raise
         msg = response if isinstance(response, AIMessage) else next(
             (m for m in reversed(getattr(response, "result", [])) if isinstance(m, AIMessage)), None)
@@ -218,12 +218,21 @@ def _run(session: Session, task: str, number: int, own: dict | None, call: str, 
             return "Error: the user stopped this request."
         child = _agent_workspace(parent, own, call, changes) if own else _helper_workspace(parent)
         most = own["steps"] if own else MAX_STEPS
+        cut = threading.Event()
+
+        def halt() -> None:  # for good: the next message clears the chat's own `stopped`, and must not wake this helper
+            cut.set()
+            child.stopped = True
+
+        parent._running.append(halt)
+        if parent.stopped:  # Stop was pressed just before that
+            halt()
         messages: list = []
         steps = 0
         out_of_steps = False
         try:
             agent = build(session, child, own)
-            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * most + 1, "callbacks": [CutOnStop(parent)]},
+            for update in agent.stream({"messages": [HumanMessage(task)]}, {"recursion_limit": 2 * most + 1, "callbacks": [CutOnStop(child)]},
                                        stream_mode="updates"):
                 for data in (update or {}).values():
                     for m in (data.get("messages", []) if isinstance(data, dict) else []):
@@ -232,20 +241,21 @@ def _run(session: Session, task: str, number: int, own: dict | None, call: str, 
                             steps += 1
                             for step in m.tool_calls or []:
                                 say(_label(step["name"], step.get("args", {})))
-                if parent.stopped:
+                if child.halted:
                     break
         except GraphRecursionError:
             out_of_steps = True
         except Exception as exc:  # noqa: BLE001 - the agent gets the reason and can carry on alone
             session._add_helper_usage(messages)
-            if parent.stopped:
+            if parent.stopped or cut.is_set():
                 return "Error: the user stopped this request."
             return f"Error: the helper failed: {str(exc)[:300]}"
         finally:
             child.stopped = True
+            parent._running.remove(halt)
         session._add_helper_usage(messages)
 
-    if parent.stopped:
+    if parent.stopped or cut.is_set():
         return "Error: the user stopped this request."
     reply = ""
     for m in reversed(messages):

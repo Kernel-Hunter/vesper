@@ -184,7 +184,7 @@ def test_stop_ends_a_command_it_runs(project):
     events, began = [], time.monotonic()
 
     def stop():
-        while not s.workspace._running and time.monotonic() - began < 15:
+        while len(s.workspace._running) < 2 and time.monotonic() - began < 15:
             time.sleep(0.02)
         s.workspace.cancel()
 
@@ -332,3 +332,28 @@ def test_the_editor_hangs_the_question_on_the_agents_step():
     assert acp.approve({"tool": "edit_file", "path": "a.txt", "diff": "-a\n+b", "agent": "fixer", "call": "s1"}) == "yes"
     call = sent[0]["toolCall"]
     assert call["toolCallId"] == "s1" and call["title"].startswith("fixer: ") and "+b" in call["content"][0]["content"]["text"]
+
+
+def test_a_stopped_agent_does_not_wake_up_in_the_next_message(project):
+    held, go = threading.Event(), threading.Event()
+
+    class Slow(Model):
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            system = next((m.content for m in messages if isinstance(m, SystemMessage)), "")
+            if "You are a helper" in system:
+                held.set()
+                go.wait(10)  # the provider answers late
+            return super()._generate(messages, stop, run_manager, **kwargs)
+
+    ws = Workspace(project, mode="yolo")
+    s = Session(Slow(asks=[("fixer", [["write_file", {"path": "late.txt", "content": "x"}]])], systems=[], offered={}), ws)
+    done = threading.Thread(target=lambda: subagents.run(s, json.dumps([["write_file", {"path": "late.txt", "content": "x"}]]), 1,
+                                                         agents.named(project, "fixer"), "s0"), daemon=True)
+    done.start()
+    assert held.wait(10)
+    ws.cancel()
+    ws.stopped = False  # the next message begins
+    go.set()
+    done.join(10)
+    assert not done.is_alive() and not (project / "late.txt").exists()
+    assert not ws._running
