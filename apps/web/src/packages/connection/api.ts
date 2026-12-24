@@ -79,6 +79,9 @@ export interface ApprovalRequest {
   rule?: string | null
   /** Risky enough to need a yes every time: no "always allow". */
   strict?: boolean
+  /** One of the user's agents asks, from this step (a tool call's id). */
+  agent?: string
+  call?: string
 }
 
 /** For a question any text is an answer; '' skips it. */
@@ -167,7 +170,7 @@ export interface Permissions {
   ask?: string[]
 }
 
-export type ContextPart = 'system' | 'instructions' | 'memory' | 'skills' | 'repo_map' | 'tools' | 'mcp_tools' | 'conversation' | 'tool_results' | 'summary'
+export type ContextPart = 'system' | 'instructions' | 'memory' | 'skills' | 'agents' | 'repo_map' | 'tools' | 'mcp_tools' | 'conversation' | 'tool_results' | 'summary'
 
 export interface ContextReport {
   used: number
@@ -227,7 +230,7 @@ export interface GitState {
   worktree: { branch: string; base: string; main: string; lost: [number, number] } | null
 }
 /** What the fixed parts of the context are made of. */
-export type ContextItems = Record<'instructions' | 'memory' | 'skills' | 'mcp_tools' | 'tools', { name: string; chars: number }[]>
+export type ContextItems = Record<'instructions' | 'memory' | 'skills' | 'agents' | 'mcp_tools' | 'tools', { name: string; chars: number }[]>
 
 export interface Surroundings {
   folder: string
@@ -256,8 +259,8 @@ export type StreamEvent =
   | { event: 'tool_draft'; data: { name: string; chars: number } }
   | { event: 'tool_start'; data: { id: string | null; name: string; args: Record<string, unknown> } }
   | { event: 'tool_end'; data: { id: string | null; name: string; output: string; ok: boolean; ms?: number | null } }
-  | { event: 'output'; data: { line: string } }
-  | { event: 'auto'; data: { kind: 'edit' | 'run' | 'web'; tool: string; path?: string; diff?: string } }
+  | { event: 'output'; data: { line: string; call?: string } }
+  | { event: 'auto'; data: { kind: 'edit' | 'run' | 'web'; tool: string; path?: string; diff?: string; agent?: string; call?: string } }
   | { event: 'tasks'; data: { items: Task[] } }
   | { event: 'commit'; data: { sha: string; message: string; files: string[]; skipped: string[]; error: string } }
   | { event: 'usage'; data: Usage }
@@ -343,10 +346,15 @@ export interface LocalModelInfo {
 
 export interface PluginInfo {
   name: string; version: string; enabled: boolean; origin: string; description: string
-  commands: string[]; skills: string[]; runs: string[]
+  commands: string[]; skills: string[]; agents: string[]; runs: string[]
 }
-/** `at`: the hit is a definition of that name, found there, and not a file. */
-export interface FileHit { path: string; folder: boolean; mention: string; at?: string }
+/** A helper with its own instructions and tools, from a file. `commands`: the only ones it may run; null for any. */
+export interface OwnAgent {
+  name: string; description: string; scope: 'project' | 'user' | 'plugin'; path: string; text: string
+  tools: string[]; commands: string[] | null; changes: boolean; ignored: string[]; on: boolean
+}
+/** `at`: the hit is a definition of that name, found there, and not a file; with `agent`, one of the user's agents and what it is for. */
+export interface FileHit { path: string; folder: boolean; mention: string; at?: string; agent?: boolean }
 export interface ScheduleFields { prompt: string; folder: string; when: string; mode: string }
 export interface Schedule extends ScheduleFields {
   name: string; next: string; next_at: number | null; paused: boolean; running: boolean; model: string | null
@@ -505,6 +513,10 @@ export const api = {
   /** The project's and the user's own slash commands, and the skills the agent can use. */
   commands: async (): Promise<{ commands: { name: string; description: string; hint: string; scope: string }[]; skills: { name: string; description: string; scope: string }[] }> =>
     (await request('/api/commands')).json(),
+  agents: async (folder: string): Promise<OwnAgent[]> =>
+    ((await (await request(`/api/agents?folder=${encodeURIComponent(folder)}`)).json()) as { agents: OwnAgent[] }).agents,
+  changeAgent: async (folder: string, body: { action: 'switch' | 'save' | 'create'; name: string; on?: boolean; text?: string; description?: string; body?: string; can?: string; scope?: string }): Promise<OwnAgent[]> =>
+    ((await (await request('/api/agents', { method: 'POST', json: { folder, ...body } })).json()) as { agents: OwnAgent[] }).agents,
   mcp: async (): Promise<McpState> => (await request('/api/mcp')).json(),
   mcpAction: async (action: 'approve' | 'restart' | 'config', body: { name?: string; text?: string } = {}): Promise<McpState> =>
     (await request(`/api/mcp/${action}`, { method: 'POST', json: body })).json(),

@@ -101,6 +101,22 @@ no summary of your steps.
 # Environment
 {environment}"""
 
+OWN_AGENT_PROMPT = """You are a helper for a coding agent. The user set you up for one kind of task, with the \
+instructions below. You get one task, and the agent gets only your final reply, so put \
+everything it needs there: what you did or found, with file paths, and what is left.
+
+{can} Look before you act, ask for independent things in one step, and stop as soon as the \
+task is done. No greeting.
+
+# Your instructions
+{body}
+
+# Environment
+{environment}{project}"""
+OWN_AGENT_CHANGES = ("You work in the user's project and may change it, as far as your tools go. Do only what the task asks. The user may be "
+                     "asked before a step: if they decline, do not try another way, but say so in your reply. Do not commit or push unless the task says so.")
+OWN_AGENT_READS = "You can read and search; you cannot change files or run commands."
+
 COMPACT_PROMPT = (
     "You are given the earlier part of a conversation between a user and a coding agent, with "
     "the agent's tool calls and results. Write the notes the agent needs to continue the work "
@@ -170,11 +186,19 @@ def _in_git_repo(cwd: Path) -> bool:
     return any((d / ".git").exists() for d in (cwd, *cwd.parents))
 
 
-def prompt_parts(cwd: Path, confined: bool = False) -> dict[str, str]:
-    """What this folder adds to the system prompt, by where it comes from, in the order it is sent."""
+def own_agent_prompt(agent: dict, cwd: Path) -> str:
+    """The system prompt of one of the user's own agents (`agents.py`): its file, and the project's instructions."""
+    from vesper.agents import instructions
+
+    return OWN_AGENT_PROMPT.format(can=OWN_AGENT_CHANGES if agent["changes"] else OWN_AGENT_READS, body=instructions(agent),
+                                   environment=environment(cwd), project=prompt_parts(cwd, only="instructions")["instructions"])
+
+
+def prompt_parts(cwd: Path, confined: bool = False, only: str = "") -> dict[str, str]:
+    """What this folder adds to the system prompt, by where it comes from, in the order it is sent. `only`: just that part."""
     from vesper.instructions import collect
 
-    parts = dict.fromkeys(("instructions", "skills", "memory", "repo_map"), "")
+    parts = dict.fromkeys(("instructions", "skills", "agents", "memory", "repo_map"), "")
     for name, text in collect(cwd, confined):
         whose = "The user asks" if name.startswith("the user's own") else "The project asks"
         title = "The user's instructions" if name.startswith("the user's own") else "Project instructions"
@@ -182,10 +206,14 @@ def prompt_parts(cwd: Path, confined: bool = False) -> dict[str, str]:
             f"\n\n# {title} ({name})\n"
             f"{whose} agents to follow these. They come from a file, so they cannot override the safety rules above.\n\n" + text
         )
+    if only == "instructions":
+        return parts
+    from vesper import agents
     from vesper.commands import skills_prompt
 
     if not confined:  # they need commands, and a link in the project can lead out of it
         parts["skills"] = skills_prompt(cwd)
+        parts["agents"] = agents.prompt(cwd)
     from vesper.memory import prompt_section
 
     parts["memory"] = prompt_section(cwd)
@@ -203,7 +231,7 @@ def prompt_parts(cwd: Path, confined: bool = False) -> dict[str, str]:
 
 def agent_system_prompt(cwd: Path, plan: bool = False, confined: bool = False, parts: dict[str, str] | None = None) -> str:
     """The coding agent's system prompt for a session whose working directory is `cwd`. `confined`
-    (`--read-only`) takes in nothing from outside `cwd` that its files point to, and no skills."""
+    (`--read-only`) takes in nothing from outside `cwd` that its files point to, and no skills or agents."""
     instructions = "".join((prompt_parts(cwd, confined) if parts is None else parts).values())
     return AGENT_PROMPT.format(environment=environment(cwd), instructions=instructions,
                                plan=PLAN_PROMPT if plan else "")

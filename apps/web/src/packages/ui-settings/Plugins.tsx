@@ -6,7 +6,7 @@ const count = (n: number, word: string): string | null => (n ? `${n} ${word}${n 
 
 function Installed({ p, busy, onChange }: { p: PluginInfo; busy: boolean; onChange: (action: 'enable' | 'disable' | 'remove') => void }) {
   const [open, setOpen] = useState(false)
-  const brings = [count(p.commands.length, 'command'), count(p.skills.length, 'skill'), p.runs.length ? 'runs programs' : null].filter(Boolean).join(' · ')
+  const brings = [count(p.commands.length, 'command'), count(p.skills.length, 'skill'), count(p.agents.length, 'agent'), p.runs.length ? 'runs programs' : null].filter(Boolean).join(' · ')
   return (
     <div className="mcp-row">
       <button type="button" className="mcp-main" onClick={() => setOpen(!open)} aria-expanded={open}>
@@ -20,7 +20,7 @@ function Installed({ p, busy, onChange }: { p: PluginInfo; busy: boolean; onChan
       {open && (
         <div className="mcp-detail">
           <p className="set-desc">{p.description}</p>
-          {p.commands.length + p.skills.length > 0 && <div className="mcp-tools">{[...p.commands, ...p.skills].map(c => <code key={c}>{c}</code>)}</div>}
+          {p.commands.length + p.skills.length + p.agents.length > 0 && <div className="mcp-tools">{[...p.commands, ...p.skills, ...p.agents.map(a => `@${a}`)].map(c => <code key={c}>{c}</code>)}</div>}
           {p.runs.length > 0 && <Programs runs={p.runs} />}
         </div>
       )}
@@ -84,7 +84,7 @@ export function PluginsTab() {
           {installed?.map(p => <Installed key={p.name} p={p} busy={!!busy} onChange={a => void change(p.name, a)} />)}
         </div>
       </Section>
-      <Section title="Find plugins" desc="Plugins made for Claude Code add commands, skills, hooks and MCP servers, and work with any model here.">
+      <Section title="Find plugins" desc="Plugins made for Claude Code add commands, skills, agents, hooks and MCP servers, and work with any model here.">
         <form className="plugin-search" onSubmit={e => { e.preventDefault(); void search() }}>
           <input className="input" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="review, database, superpowers…" aria-label="Search plugins" />
           <button type="submit" className="btn primary" disabled={!!busy}>{busy === 'search' ? 'Searching…' : 'Search'}</button>

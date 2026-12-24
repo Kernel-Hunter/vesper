@@ -233,11 +233,12 @@ class AcpSession:
         if self.cancelled.is_set():
             return "no"
         name = action.get("tool", "")
-        call_id = next((cid for cid, n in reversed(list(self.open_tools.items())) if n == name), None)
+        by = action.get("agent")  # one of the user's agents asks: its step is the one that shows
+        call_id = action.get("call") if by else next((cid for cid, n in reversed(list(self.open_tools.items())) if n == name), None)
         args = {k: v for k, v in action.items() if k in ("path", "command", "url", "server", "mcp_tool")}
-        tool_call: dict = {"toolCallId": call_id or f"approval-{id(action)}", "title": tool_title(name, args),
+        tool_call: dict = {"toolCallId": call_id or f"approval-{id(action)}", "title": (f"{by}: " if by else "") + tool_title(name, args),
                            "kind": KINDS.get(name, "other"), "status": "pending"}
-        if action.get("diff") and name not in ("write_file", "edit_file"):
+        if action.get("diff") and (by or name not in ("write_file", "edit_file")):
             tool_call["content"] = [text_block(f"```diff\n{action['diff']}\n```")]
         options = [{"optionId": "yes", "name": "Allow", "kind": "allow_once"}]
         if not action.get("strict"):

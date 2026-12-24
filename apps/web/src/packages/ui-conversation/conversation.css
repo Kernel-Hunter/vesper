@@ -192,8 +192,8 @@
   max-height: 280px; overflow: auto; white-space: pre; color: var(--text-2);
 }
 .diff .ln { display: block; min-width: max-content; padding: 0 4px; margin: 0 -4px; }
-.diff .add { color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
-.diff .del { color: var(--err); background: color-mix(in srgb, var(--err) 10%, transparent); }
+.diff .add { color: color-mix(in srgb, var(--ok) 80%, var(--text)); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.diff .del { color: color-mix(in srgb, var(--err) 72%, var(--text)); background: color-mix(in srgb, var(--err) 10%, transparent); }
 .diff .hunk { color: var(--accent); }
 .diff .meta { color: var(--text-3); }
 .diff.cmd { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -287,3 +287,8 @@
 .edited-bar .add { background: var(--ok); }
 .edited-bar .del { background: var(--err); }
 .edited-more { padding: 2px 14px 10px 39px; }
+
+/* A step of one of the user's agents */
+.approval-from { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; font-size: 12px; color: var(--text-2); }
+.helper-edit { margin-bottom: 8px; }
+.helper-edit > code { display: block; margin-bottom: 4px; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { undoChanges } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon } from '../ui-primitives/Icon'
-import type { EditedFile } from '../ui-layout/changes'
+import type { EditedFile } from './diffStats'
 
 const SHOWN = 3
 const review = (): void => { window.dispatchEvent(new Event('vesper:review')) }

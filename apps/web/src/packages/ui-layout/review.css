@@ -54,8 +54,8 @@
 .rl.hunk .rl-num, .rl.hunk .rl-sign { display: none; }
 .rl-num { padding-right: 8px; color: var(--text-3); text-align: right; user-select: none; }
 .rl-sign { color: var(--text-3); user-select: none; }
-.rl.add .rl-sign { color: var(--ok); }
-.rl.del .rl-sign { color: var(--err); }
+.rl.add .rl-sign { color: color-mix(in srgb, var(--ok) 80%, var(--text)); }
+.rl.del .rl-sign { color: color-mix(in srgb, var(--err) 72%, var(--text)); }
 .rl-text { padding-right: 24px; white-space: pre; color: var(--text); }
 .rl-add {
   position: absolute; left: 4px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; padding: 0;

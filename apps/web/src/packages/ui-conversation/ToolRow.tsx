@@ -3,7 +3,7 @@ import type { ApprovalAnswer } from '../connection/api'
 import { respond, type ToolStep } from '../store/store'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
-import { argsDiff, diffStats } from './diffStats'
+import { argsDiff, diffStats, helperFiles, withoutChanged } from './diffStats'
 
 export { diffStats }
 
@@ -36,10 +36,11 @@ const short = (text: string, max: number): string => (text.length > max ? `${tex
 const ANSWERED = 'The user answered: '
 
 /** One line under the tool name: what came back, in a few words. */
-function summary(step: ToolStep): string {
-  const out = step.output ?? ''
+export function summary(step: ToolStep): string {
+  const out = step.name === 'subagent' ? withoutChanged(step.output ?? '') : step.output ?? ''
   if (step.name === 'ask_user') return short(out.startsWith(ANSWERED) ? out.slice(ANSWERED.length) : 'No answer', 140)
-  if (step.approval?.answer === 'no' && /declined/i.test(out)) return 'Declined'
+  if (step.name !== 'subagent' && step.approval?.answer === 'no' && /declined/i.test(out)) return 'Declined'
+  if (!step.ok && /^(Interrupted by the user|\(stopped\)$)/.test(out)) return 'Stopped'
   if (!step.ok) return short(out.replace(/^Error:\s*/, ''), 140)
   const lines = out.split('\n').filter(Boolean)
   switch (step.name) {
@@ -57,6 +58,8 @@ function summary(step: ToolStep): string {
     case 'run_command': case 'run_check': return short(lines[0] ?? 'done', 100)
     case 'subagent': { // the reply ends with "(helper 2: 5 steps.)"
       const m = /\(helper \d+: (\d+) steps?\./.exec(lines[lines.length - 1] ?? '')
+      const files = helperFiles(step).length
+      if (m && files) return `Changed ${files} file${files === 1 ? '' : 's'} in ${m[1]} step${m[1] === '1' ? '' : 's'}`
       return m ? `Answered in ${m[1]} step${m[1] === '1' ? '' : 's'}` : short(lines[0] ?? 'done', 120)
     }
     default: return short(lines[0] ?? 'done', 120)
@@ -79,6 +82,10 @@ function Diff({ text }: { text: string }) {
 /** What the call was asked to do, in full: the command line, or the edit as a diff. */
 function Detail({ step }: { step: ToolStep }) {
   if (step.name === 'run_command' || step.name === 'run_check') return <pre className="diff cmd">$ {String(step.args.command ?? '')}</pre>
+  if (step.name === 'subagent') { // an edit it asked for shows from its question, one that ran by itself from the event
+    const asked = step.approval?.diff && step.approval.answer !== 'no' ? [{ path: step.approval.path ?? '', diff: step.approval.diff }] : []
+    return <>{[...(step.edits ?? []), ...asked].map((e, i) => <div key={i} className="helper-edit"><code>{e.path}</code><Diff text={e.diff} /></div>)}</>
+  }
   const diff = step.diff ?? step.approval?.diff ?? argsDiff(step)
   return diff ? <Diff text={diff} /> : null
 }
@@ -131,6 +138,7 @@ function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msg
         : { label: 'Always allow this command', title: 'Run this exact command without asking for the rest of this chat' }
   return (
     <div className={`approval${waiting ? ' waiting' : ''}`} role={waiting ? 'alertdialog' : undefined} aria-label="Approve this action">
+      {a.agent && <div className="approval-from"><Icon name="spark" size={13} />{a.agent} asks</div>}
       {a.kind === 'web'
         ? (
           <>
@@ -154,7 +162,7 @@ function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msg
         )
         : (
           <>
-            <div className="approval-title"><Icon name="edit" size={14} />{step.name === 'write_file' ? 'Write' : 'Edit'} <code>{a.path}</code></div>
+            <div className="approval-title"><Icon name="edit" size={14} />{a.tool === 'write_file' ? 'Write' : 'Edit'} <code>{a.path}</code></div>
             {a.diff ? <Diff text={a.diff} /> : <p className="dim">No changes.</p>}
           </>
         )}
@@ -185,7 +193,9 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
   const open = choice ?? expanded
   const info = TOOLS[step.name] ?? { verb: step.name, icon: 'bolt' as IconName, arg: '' }
   const arg = info.arg ? String(step.args[info.arg] ?? '') : ''
+  const own = step.name === 'subagent' && typeof step.args.agent === 'string' ? step.args.agent : ''
   const running = step.output === undefined
+  const shown = step.name === 'subagent' ? withoutChanged(step.output ?? '') : step.output
   const waiting = !!step.approval && !step.approval.answer
   const state = running ? (waiting ? 'wait' : 'run') : step.ok ? 'ok' : 'bad'
   const stats = diffStats(step)
@@ -194,7 +204,7 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
       {/* While an approval card is up, it carries the title; the row header would repeat it. */}
       {!waiting && <button type="button" className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open} disabled={running}>
         <Icon name={info.icon} size={14} />
-        <span className="tool-verb">{info.verb}</span>
+        <span className="tool-verb">{own || info.verb}</span>
         {arg && <code className="tool-arg" title={arg}>{short(arg, 90)}</code>}
         {!running && (stats && step.ok
           ? <span className="tool-sum"><span className="stat-add">+{stats.add}</span> <span className="stat-del">−{stats.del}</span></span>
@@ -207,18 +217,18 @@ export function ToolRow({ step, chatId, msgId, expanded = false }: { step: ToolS
       {running && step.live && <pre className="tool-out live" aria-live="off">{step.live}</pre>}
       <Presence fold open={open && !waiting}>
       <Detail step={step} />
-      {step.approval?.answer && step.approval.kind !== 'question' && (
+      {step.approval?.answer && step.approval.kind !== 'question' && step.name !== 'subagent' && (
         <div className={`approval-result ${step.approval.answer === 'no' ? 'bad' : 'ok'}`}>
           {step.approval.answer === 'no' ? 'Denied' : step.approval.answer === 'always' ? 'Always allowed' : 'Allowed'}
         </div>
       )}
-      {step.output && <pre className="tool-out">{short(step.output, 4000)}</pre>}
+      {shown && <pre className="tool-out">{short(shown, 4000)}</pre>}
       </Presence>
     </div>
   )
 }
 
-type Kind = 'read' | 'search' | 'edit' | 'run' | 'check' | 'web' | 'other'
+type Kind = 'read' | 'search' | 'edit' | 'run' | 'check' | 'web' | 'ask' | 'other'
 const KIND: Record<string, Kind> = {
   read_file: 'read', list_files: 'search', glob: 'search', grep: 'search',
   edit_file: 'edit', write_file: 'edit', run_command: 'run', command_output: 'run', run_check: 'check',
@@ -232,7 +242,12 @@ export function groupSummary(steps: ToolStep[]): string {
   const seen = new Set<string>()
   for (const s of steps) {
     if (s.name === 'update_tasks') continue
-    const k = s.output?.endsWith('nothing changed.') ? 'read' : KIND[s.name] ?? 'other'
+    const changed = helperFiles(s)
+    if (changed.length) {
+      for (const f of changed) if (!seen.has(`edit ${f.path}`)) { seen.add(`edit ${f.path}`); counts.set('edit', (counts.get('edit') ?? 0) + 1) }
+      continue
+    }
+    const k = s.output?.endsWith('nothing changed.') ? 'read' : s.name === 'subagent' && s.args.agent ? 'ask' : KIND[s.name] ?? 'other'
     const file = (k === 'edit' || k === 'read') && typeof s.args.path === 'string' ? `${k} ${s.args.path}` : ''
     if (file && seen.has(file)) continue // three edits of one file are one file
     seen.add(file)
@@ -245,6 +260,7 @@ export function groupSummary(steps: ToolStep[]): string {
     run: n => `ran ${plural(n, 'a command', 'commands')}`,
     check: n => `ran checks${n > 1 ? ` ${n} times` : ''}`,
     web: n => `used the web ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`,
+    ask: n => `asked ${plural(n, 'an agent', 'agents')}`,
     other: n => `used ${plural(n, 'a tool', 'tools')}`,
   }
   const text = [...counts].map(([k, n]) => words[k](n)).join(', ')

@@ -79,6 +79,20 @@ def too_long(exc: BaseException) -> bool:
     return bool(_CONTEXT.search(f"{type(exc).__name__}: {exc}"))
 
 
+_SEES = r"(?:image|vision|multi-?modal)"
+_BLIND = re.compile(rf"{_SEES}[^.:]{{0,60}}(?:not (?:supported|enabled|available)|unsupported|only supported)|"
+                    rf"(?:does ?n[o']t|do not|not|no endpoints[^.]{{0,20}}) support[^.]{{0,20}}{_SEES}|loaded no vision|"
+                    r"unknown variant .?image_url|content.{0,20}must be a string|"
+                    r"not a multi-?modal model|at most 0 images?", re.I)
+# The model sees, but not this picture: its format, its size, or how many there are.
+_THIS_PICTURE = re.compile(r"\b(format|media|mime|image/[a-z+-]+|size|(?:too|larger?) (?:large|than)|pixels?|resolution|dimensions?|animated|bytes|[1-9]\d* images?|more images|too many)\b", re.I)
+
+
+def no_pictures(exc: BaseException) -> bool:
+    """The model refused a request because it cannot see pictures (not because of this picture's size or format)."""
+    return bool(_BLIND.search(str(exc))) and not _THIS_PICTURE.search(str(exc))
+
+
 def offline(exc: BaseException) -> bool:
     """The connection failed (no network, a timeout): another model would fail the same way."""
     return bool(re.search(r"connect|timed? ?out|timeout|network|resolve|getaddrinfo|ssl", f"{type(exc).__name__}: {exc}", re.I))

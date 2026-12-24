@@ -5,6 +5,7 @@ import { type PullRequest, type Surroundings,
   type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
 } from '../connection/api'
 import { APPEARANCE_KEY, applyAppearance, loadAppearance, saveAppearance, type Appearance } from '../ui-theme/appearance'
+import { stepOf } from './helperSteps'
 import { blankMsg, markUndone, MAX_TOOL_OUTPUT, turnsToMessages, uid } from './history'
 
 /** One tool call the agent made, drawn inline at text offset `at`. */
@@ -20,6 +21,8 @@ export interface ToolStep {
   ms?: number
   /** The change an edit made, when it ran without an approval card. */
   diff?: string
+  /** The edits a helper made, as they happened; a chat loaded from history has only their files. */
+  edits?: { path: string; diff: string }[]
   /** Output of a command that is still running. */
   live?: string
   approval?: ApprovalRequest & { answer?: ApprovalAnswer; sending?: boolean }
@@ -91,7 +94,7 @@ export interface Attachment {
   preview?: string
 }
 
-export type SettingsTab = 'agent' | 'models' | 'plugins' | 'tools' | 'schedules' | 'appearance'
+export type SettingsTab = 'agent' | 'models' | 'plugins' | 'agents' | 'tools' | 'schedules' | 'appearance'
 
 /** The first line of a request as a title, never cut in the middle of a word. */
 export function shortTitle(text: string): string {
@@ -545,15 +548,17 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
   const controller = new AbortController()
   aborts.set(cid, controller)
   try {
-    const patchTool = (match: (t: ToolStep) => boolean, patch: (t: ToolStep) => Partial<ToolStep>): void =>
+    const patchStep = (find: (tools: ToolStep[]) => number, patch: (t: ToolStep) => Partial<ToolStep>): void =>
       patchMessage(cid, botId, m => {
-        // Newest match first: the same tool can run several times in one answer.
-        const i = m.tools.map(match).lastIndexOf(true)
+        const i = find(m.tools)
         if (i < 0) return {}
         const tools = m.tools.slice()
         tools[i] = { ...tools[i]!, ...patch(tools[i]!) }
         return { tools }
       })
+    // Newest match first: the same tool can run several times in one answer.
+    const patchTool = (match: (t: ToolStep) => boolean, patch: (t: ToolStep) => Partial<ToolStep>): void =>
+      patchStep(tools => tools.map(match).lastIndexOf(true), patch)
     let thinking = false // the last thing that arrived was thinking: more of it joins the same block
     await api.chat({
       question: question || 'Look at what I attached.',
@@ -621,12 +626,15 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
         case 'output':
           { // "helper 2: grep foo" is a helper's step; anything else is a running command's output
             const helper = e.data.line.startsWith('helper ')
-            patchTool(t => (helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
-              t => ({ live: ((t.live ?? '') + e.data.line + '\n').slice(-MAX_TOOL_OUTPUT) }))
+            patchTool(t => (e.data.call ? t.id === e.data.call : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
+              t => ({ live: ((t.live ?? '') + (e.data.call ? e.data.line.replace(/^helper \d+: /, '') : e.data.line) + '\n').slice(-MAX_TOOL_OUTPUT) }))
           }
           break
         case 'auto':
-          if (e.data.diff) patchTool(t => t.name === e.data.tool && t.output === undefined, () => ({ diff: e.data.diff }))
+          if (e.data.diff) {
+            const { diff, call, path = '' } = e.data
+            patchStep(tools => stepOf(tools, e.data), t => (call ? { edits: [...(t.edits ?? []), { path, diff }] } : { diff }))
+          }
           break
         case 'title':
           set(st => ({
@@ -641,7 +649,10 @@ export async function send(text: string, opts: { retry?: boolean; chatId?: strin
         case 'context': noteContext(cid, e.data); break
         case 'approval':
           notify('Vesper is waiting for you', e.data.kind === 'question' ? e.data.question ?? 'It has a question.' : `Allow ${e.data.kind === 'run' ? e.data.command ?? 'a command' : e.data.kind === 'mcp' ? e.data.mcp_tool ?? 'a tool' : e.data.path ?? e.data.url ?? 'a change'}?`)
-          patchTool(t => t.name === e.data.tool && t.output === undefined && !t.approval, () => ({ approval: e.data }))
+          patchStep(tools => stepOf(tools, e.data, true), t => ({
+            approval: e.data, // a helper's next question takes the place of its last one, whose edit stays listed
+            edits: e.data.call && t.approval?.diff && t.approval.answer !== 'no' ? [...(t.edits ?? []), { path: t.approval.path ?? '', diff: t.approval.diff }] : t.edits,
+          }))
           break
         case 'approval_done':
           patchTool(t => t.approval?.id === e.data.id, t => ({ approval: { ...t.approval!, answer: e.data.answer, sending: false } }))

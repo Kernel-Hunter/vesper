@@ -1108,6 +1108,8 @@ class Bot:
             body = (f"▶️ <b>Run this command?</b>\n<pre>$ {esc(action.get('command', ''))}</pre>\n"
                     f"in <code>{esc(action.get('cwd', ''))}</code>")
             always = f"Always for {rule}" if rule else "Always for this one"
+        if action.get("agent"):
+            body = f"👤 <b>{esc(action['agent'])}</b> asks:\n" + body
         if strict:
             body += "\n\n⚠️ This can do serious damage or touches credentials, so it needs a yes every time."
         row = [{"text": "✅ Yes", "callback_data": f"ap:{aid}:yes"}]
@@ -1117,7 +1119,7 @@ class Bot:
         if chat.turn:
             chat.turn.wait_for_user(True)
         self.feed.write(chat.id, "ask", name=chat.name, action={
-            k: action.get(k) for k in ("kind", "path", "diff", "new", "command", "cwd", "url", "mcp_tool", "server")
+            k: action.get(k) for k in ("kind", "path", "diff", "new", "command", "cwd", "url", "mcp_tool", "server", "agent")
             if action.get(k) is not None})
         try:
             slot["message"] = self.send(chat.id, body, buttons, silent=False)

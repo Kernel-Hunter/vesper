@@ -426,10 +426,17 @@ def summarize_args(name: str, args: dict) -> str:
         value = action + (f" {args['url']}" if action == "open" and args.get("url") else "") + \
             (f" [{args.get('target')}]" if action in ("click", "type") else "") + \
             (f" \"{str(args.get('text', '')).strip()}\"" if action == "type" else "")
+    if name == "subagent" and args.get("agent"):
+        value = f"{args['agent']}: {value}"
     if name in ("grep", "glob") and args.get("path") not in (None, "", "."):
         value += f"  in {args['path']}"
     value = value.replace("\n", " ")
     return value if len(value) <= 90 else value[:87] + "…"
+
+
+def asks(action: dict, title: str) -> str:
+    """`title` of a question or a change, with the agent it comes from."""
+    return f"{action['agent']}: {title}" if action.get("agent") else title
 
 
 def summarize_output(name: str, output: str, ok: bool, limit: int = 6) -> Text:
@@ -470,6 +477,11 @@ def summarize_output(name: str, output: str, ok: bool, limit: int = 6) -> Text:
         return t
     if name == "subagent" and lines:  # the reply ends with "(helper 2: 5 steps.)"
         m = re.search(r"\(helper \d+: (\d+) steps?\.", lines[-1])
+        if m and lines[0].startswith("[changed: "):
+            n = len(re.findall(r" \+\d+ -\d+(?=, |\]$| and \d+ more\]$)", lines[0]))
+            more = re.search(r" and (\d+) more\]$", lines[0])
+            n += int(more[1]) if more else 0
+            return Text(f"changed {n} file{'s' if n != 1 else ''} in {m.group(1)} step{'s' if m.group(1) != '1' else ''}", style=MUTED)
         if m:
             return Text(f"answered in {m.group(1)} step{'s' if m.group(1) != '1' else ''}", style=MUTED)
     if name in ("write_file", "edit_file") and len(lines) > 1:  # language server errors follow

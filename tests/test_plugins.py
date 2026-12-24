@@ -105,6 +105,11 @@ def test_the_folder_of_a_plugin_installs_without_a_marketplace(home, tmp_path):
     make_plugin(tmp_path / "solo", name="solo")
     install(str(tmp_path / "solo"))
     assert plugins.installed()[0]["name"] == "solo"
+    put(tmp_path / "duo" / "agents/a.md", "---\nname: checker\ndescription: Checks\n---\nx")
+    put(tmp_path / "duo" / "agents/README.md", "# About these")
+    (tmp_path / "duo" / "agents/notes.md").mkdir()
+    install(str(make_plugin(tmp_path / "duo", name="duo")))
+    assert {p["name"]: p["agents"] for p in plugins.overview()} == {"solo": [], "duo": ["duo:checker"]}
 
 
 def test_a_marketplace_entry_can_name_the_parts(home, tmp_path):
@@ -121,12 +126,13 @@ def test_the_summary_lists_everything_the_plugin_would_run(home, tmp_path):
     root = make_plugin(tmp_path / "loud", name="loud")
     put(root / "hooks/hooks.json", {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "beep now"}]}]}})
     put(root / ".mcp.json", {"docs": {"command": "npx", "args": ["-y", "docs-server"]}, "web": {"type": "http", "url": "https://x.test/mcp"}})
-    put(root / "agents/a.md", "x")
+    put(root / ".lsp.json", {})
+    put(root / "agents/a.md", "---\nname: checker\ndescription: Checks\n---\nx")
     with plugins.fetch(str(root)) as staged:
         assert plugins.installed() == []  # looking is not installing
         runs = "\n".join(staged.runs)
         assert "beep now" in runs and "npx -y docs-server" in runs and "https://x.test/mcp" in runs
-        assert staged.skipped == ["agents"]
+        assert staged.skipped == ["language servers"]
 
 
 def test_hooks_and_servers_load_with_the_plugin_folder_filled_in(home, tmp_path):

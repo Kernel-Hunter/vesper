@@ -64,8 +64,9 @@ from vesper.ui import (
     WARN,
     FeedPrinter,
     Renderer,
-    commit_line,
     apply_theme,
+    asks,
+    commit_line,
     banner,
     console,
     diff_panel,
@@ -140,6 +141,7 @@ SLASH = {
     "/checkpoints": "files at each of your messages; /checkpoints N puts them back as they were then",
     "/export": "save this conversation as Markdown or HTML (/export html [path])",
     "/memory": "notes Vesper keeps between conversations (/memory forget N removes one)",
+    "/agents": "your own helpers from files, each with its instructions and tools (/agents off NAME, /agents on NAME)",
     "/hooks": "your commands that run before or after the agent's steps (/hooks approve trusts this project's)",
     "/diagnostics": "type errors from the language server after each edit go back to Vesper (/diagnostics on|off)",
     "/permissions": "what runs without asking, always asks or is never allowed (/permissions never git push)",
@@ -159,7 +161,7 @@ ALIASES = {"/clear": "/new", "/quit": "/exit", "/q": "/exit", "/history": "/sess
 HELP_GROUPS = [
     ("Conversation", ["/goal", "/new", "/resume", "/sessions", "/fork", "/btw", "/copy", "/diff", "/rewind", "/undo", "/checkpoints", "/compact", "/context", "/transcript", "/export", "/logs"]),
     ("Model", ["/model", "/key", "/small", "/fallback", "/route", "/think"]),
-    ("How Vesper works", ["/init", "/plan", "/mode", "/check", "/review", "/diagnostics", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
+    ("How Vesper works", ["/init", "/plan", "/mode", "/check", "/review", "/diagnostics", "/agents", "/hooks", "/memory", "/git", "/cd", "/permissions", "/plugin", "/mcp", "/status", "/doctor"]),
     ("Look", ["/theme", "/verbose", "/sound", "/vim", "/keys"]),
     ("Elsewhere", ["/telegram", "/schedule", "/app", "/update"]),
 ]
@@ -233,7 +235,7 @@ def make_switcher(cfg: dict):
     return fallback.Switcher(lambda: fallback.chain_for(pid, model), switching=fb["enabled"], routing=routing)
 
 
-CONTEXT_PARTS = {"system": "system prompt", "instructions": "instructions", "memory": "memory", "skills": "skills",
+CONTEXT_PARTS = {"system": "system prompt", "instructions": "instructions", "memory": "memory", "skills": "skills", "agents": "agents",
                  "repo_map": "repository map", "tools": "tools", "mcp_tools": "tool servers", "conversation": "messages",
                  "tool_results": "tool results", "summary": "summary"}
 
@@ -310,11 +312,17 @@ class App:
         """Called by a tool, in the agent's thread: hand the question to the main thread and wait."""
         from vesper.workspace import no_answer
 
-        if self._stop.is_set():
+        stop = self._stop
+        if stop.is_set():
             return no_answer(action)
         reply: queue.Queue = queue.Queue(maxsize=1)
         self._events.put(("approval", {"action": action, "reply": reply}))
-        return reply.get()
+        while True:
+            try:
+                return reply.get(timeout=0.2)
+            except queue.Empty:
+                if stop.is_set():  # nobody draws questions any more
+                    return no_answer(action)
 
     def question(self, action: dict) -> str:
         """The agent's question, with its options numbered; "" when the user skips it."""
@@ -347,21 +355,21 @@ class App:
         strict, kind, rule = action.get("strict"), action["kind"], action.get("rule")
         if kind == "edit":
             title = ("Create " if action.get("new") else "Edit ") + action.get("path", "")
-            console.print(diff_panel(action, title, ERR if strict else WARN))
+            console.print(diff_panel(action, asks(action, title), ERR if strict else WARN))
             always = "always allow edits this session"
         elif kind == "web":
-            console.print(Panel(Text(action.get("url", ""), style="bold"), title="Read a web page", title_align="left",
+            console.print(Panel(Text(action.get("url", ""), style="bold"), title=asks(action, "Read a web page"), title_align="left",
                                 border_style=WARN, box=box.ROUNDED))
             always = f"always allow {rule}"
         elif kind == "mcp":
             body = Group(Text(f"{action.get('server')} / {action.get('mcp_tool')}", style="bold"),
                          Text(action.get("args", ""), style=MUTED))
-            console.print(Panel(body, title="Use an MCP tool", title_align="left", border_style=WARN, box=box.ROUNDED))
+            console.print(Panel(body, title=asks(action, "Use an MCP tool"), title_align="left", border_style=WARN, box=box.ROUNDED))
             always = f"always allow {action.get('mcp_tool')}"
         else:
             body = Group(Text("$ " + action.get("command", ""), style="bold"),
                          Text("in " + short_path(action.get("cwd", self.root)), style=MUTED))
-            console.print(Panel(body, title="Run a command", title_align="left",
+            console.print(Panel(body, title=asks(action, "Run a command"), title_align="left",
                                 border_style=ERR if strict else WARN, box=box.ROUNDED))
             always = f"always allow `{rule}` commands" if rule else "always allow this exact command this session"
         if strict:
@@ -488,7 +496,7 @@ class App:
             if data["kind"] == "edit":  # the edit did not need a yes; still show what changed
                 r.stop()
                 title = ("Created " if data.get("new") else "Edited ") + data.get("path", "")
-                console.print(diff_panel(data, title, MUTED, None if self.verbose else AUTO_DIFF_LINES))
+                console.print(diff_panel(data, asks(data, title), MUTED, None if self.verbose else AUTO_DIFF_LINES))
                 r.start()
             elif data.get("sandboxed") and not self._sandbox_told:  # once per conversation is enough
                 self._sandbox_told = True
@@ -1068,6 +1076,32 @@ class App:
             return
         rows = [f"{i:>3}. {'you' if scope == 'user' else 'project':<8}{text}" for i, (scope, text) in enumerate(listed, 1)]
         note("Memory:\n" + "\n".join(rows) + "\n  /memory forget N removes one. Files: " + str(memory.folder()))
+
+    def agents(self, arg: str) -> None:
+        from vesper import agents
+
+        root = self.workspace.root
+        found = agents.find(root)
+        word, _, name = arg.strip().partition(" ")
+        if word in ("on", "off"):
+            one = next((a for a in found if a["name"].lower() == name.strip().lower()), None)
+            if one is None:
+                note(f"There is no agent called {name.strip() or '...'}. /agents lists them.", WARN)
+                return
+            agents.switch(one["name"], word == "on")
+            note(f"{one['name']} is {word}.")
+            return
+        if not found:
+            note("No agents yet. An agent is a Markdown file with a name, a description, the tools it may use and its instructions, in "
+                 f"{short_path(str(agents._vesper_home() / 'agents'))} (yours) or .vesper/agents (this project). Agents made for Claude Code "
+                 "work too. You can ask Vesper to write one.")
+            return
+        for a in found:
+            can = ", ".join(a["tools"][len(agents.READ):]) or "reads only"
+            can += f" (only: {', '.join(a['commands'])})" if a["commands"] else ""
+            console.print(Text.assemble(("  " + a["name"], f"bold {TEXT if a['on'] else FAINT}"), ("  off" if not a["on"] else "", WARN),
+                                        ("  " + a["description"], MUTED), (f"\n    {can} · {short_path(a['path'])}", FAINT)))
+        note('Name one in a message ("@' + found[0]["name"] + ' ..."), or let Vesper pick. /agents off NAME puts one aside.')
 
     def hooks(self, arg: str) -> None:
         from vesper import hooks
@@ -1855,6 +1889,8 @@ class App:
             self.check(arg)
         elif cmd == "/diagnostics":
             self.diagnostics(arg)
+        elif cmd in ("/agents", "/agent"):
+            self.agents(arg)
         elif cmd == "/hooks":
             self.hooks(arg)
         elif cmd == "/memory":

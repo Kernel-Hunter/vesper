@@ -46,7 +46,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from vesper.attachments import human_content, without_images
+from vesper.attachments import for_blind_model, human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id, note_undo
 from vesper.workspace import Workspace, as_lines
@@ -57,6 +57,7 @@ GOAL = re.compile(r"/goal(?:\s+(.*))?", re.S)
 GOAL_ROUNDS = 15                 # times the agent is sent back to work toward a /goal
 RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per question
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed context window when the provider does not say
+MAX_HELPERS = 4                  # helpers of one chat running at once; more wait for a free slot
 HISTORY_SHARE = 0.6              # part of the window the history may fill; the rest is prompt, tools and the answer
 CHARS_PER_TOKEN = 3.5            # rough, on the safe side for code
 LOWEST_COUNT, HIGHEST_COUNT = 0.4, 5  # a provider's count this far from our estimate left something out, or is not a count
@@ -128,7 +129,7 @@ class CutOnStop(BaseCallbackHandler):
         self.workspace = workspace
 
     def on_llm_new_token(self, token, **kwargs) -> None:
-        if self.workspace.stopped:
+        if self.workspace.halted:
             raise Halted
 
 
@@ -262,7 +263,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
             if part is not None:
                 out = text_of(m.content)
                 part["output"] = out
-                part["ok"] = m.status != "error" and not out.startswith("Error:") and out != INTERRUPTED
+                part["ok"] = m.status != "error" and not out.startswith("Error:") and not out.startswith(INTERRUPTED)
     for i in plans:
         last = turns[i]["parts"][-1:] if i < len(turns) and turns[i]["role"] == "assistant" else []
         if last and last[0]["type"] == "text" and not last[0]["text"].endswith(("[stopped]", "[cut off by an error]")):
@@ -345,7 +346,7 @@ def _size(m: BaseMessage) -> int:
     return len(text_of(m.content)) + sum(len(str(c.get("args", ""))) + 40 for c in (getattr(m, "tool_calls", None) or []))
 
 
-FIXED_PARTS = ("system", "instructions", "memory", "skills", "repo_map", "tools", "mcp_tools")  # sent with every call
+FIXED_PARTS = ("system", "instructions", "memory", "skills", "agents", "repo_map", "tools", "mcp_tools")  # sent with every call
 HISTORY_PARTS = ("conversation", "tool_results", "summary")
 
 
@@ -371,7 +372,7 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
     """What the fixed parts are made of: names and lengths in characters, never the text."""
     from langchain_core.utils.function_calling import convert_to_openai_tool
 
-    from vesper import commands, instructions, memory
+    from vesper import agents, commands, instructions, memory
     from vesper.subagents import make_tool
 
     root = workspace.root
@@ -379,6 +380,7 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
              "memory": [{"name": text, "chars": len(text)} for _scope, text in memory.listing(root)],
              "skills": [] if workspace.confined else [{"name": s["name"], "chars": len(s["name"]) + len(s["description"]) + len(str(s["path"]))}
                                                       for s in commands.find_skills(root)],
+             "agents": [] if workspace.confined else [{"name": a["name"], "chars": len(line)} for a, line in agents.listed(root)],
              "mcp_tools": [], "tools": []}
     for t in [*workspace.tools(), make_tool(None)]:
         items["mcp_tools" if t.name.startswith("mcp__") else "tools"].append(
@@ -777,9 +779,11 @@ class Session:
         self._copies: list[tuple[int, str, bytes | None]] = []  # (turn, path, old bytes), newest last
         self._commits: list[dict] = []  # auto-commits this session made (gitnet), oldest first
         self.undo_note = ""
+        self.helper_slots = threading.BoundedSemaphore(MAX_HELPERS)  # helpers of this chat that work at once
         self._helper_tool = None                    # the subagent tool (subagents.py), made once
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
+        self._helper_changes: dict = {}             # this turn: {tool call: what the user's agent changed} (subagents.py)
         self._by_command: dict[tuple[int, str], tuple[str, int]] = {}  # copies kept for a command: what it left, old mode
         self._gone: tuple[set, set] = set(), set()  # what `store.note_undo` collects, for a chat that is not saved
         self._held: set[str] = set()                # files the last undo left as they are
@@ -794,6 +798,7 @@ class Session:
         self._edited = False                        # a file changed since the last check
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
+        self._blind: set[tuple[str, str]] = set()   # models that refused a picture: they get a line of text instead
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self._goal, self._goal_rounds, self._goal_seen = "", 0, 0  # this turn's /goal, tries so far, tool results at the last look
         self._idle_rounds = 0
@@ -875,10 +880,10 @@ class Session:
 
         self.workspace.mcp_servers = self._mcp_servers()
         ready = tuple((s.name, len(s.tools)) for s in self.workspace.mcp_servers if s.status == "ready")
-        from vesper import memory
+        from vesper import agents, memory
 
         key = (self.workspace.root, self.workspace.mode == "plan", ready, mcp.manager().version if ready else 0,
-               memory.version(self.workspace.root))
+               memory.version(self.workspace.root), "" if self.workspace.confined else agents.prompt(self.workspace.root))
         if self._agent is None or self._agent_key != key:
             if self._helper_tool is None:
                 from vesper import subagents
@@ -920,15 +925,30 @@ class Session:
                 session.workspace.forget_reads()  # trimmed results may need to be read again
                 request = request.override(messages=messages)
             healed = switched = tries = 0
+            asked = None  # the messages with their pictures, once these were left out
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
+                if (asked is None and (session.provider, session.model) in session._blind
+                        and any(for_blind_model(m.content) is not m.content for m in request.messages)):
+                    asked = request.messages
+                    request = request.override(messages=[m if for_blind_model(m.content) is m.content else
+                                                         m.model_copy(update={"content": for_blind_model(m.content)}) for m in asked])
+                    if not session._told_blind:
+                        session._told_blind = True
+                        session._event("notice", {"text": f"{session.model or 'This model'} cannot see pictures, so the answer goes on without "
+                                                          "them. Pick a model that can see to use them.", "about": "model"})
                 try:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
                     if session.workspace.stopped:
                         raise Halted from exc  # nobody waits for this answer: ask no other model
+                    if (asked is None and fallback.no_pictures(exc)
+                            and any(for_blind_model(m.content) is not m.content for m in request.messages)):
+                        session._blind.add((session.provider, session.model))
+                        tell(request, "again")
+                        continue
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1
@@ -941,10 +961,11 @@ class Session:
                         switched += 1
                         tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
-                        messages, cut = fit_history(request.messages, session._budget())
+                        messages, cut = fit_history(asked or request.messages, session._budget())
                         if cut:
                             session.workspace.forget_reads()
-                            request = request.override(messages=messages)
+                        if cut or asked:
+                            request, asked = request.override(messages=messages), None
                         continue
                     if passing and tries < len(fallback.WAITS):
                         what = "The model did not answer" if fallback.silent(exc) else "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
@@ -1016,6 +1037,17 @@ class Session:
                     or session._run_goal(state["messages"]) or session._run_stop_hooks(last))
 
         return [guard, steering, check, *prov.agent_middleware(self._llm)]
+
+    def _interrupted(self, call: str) -> str:
+        """The result of an agent that was stopped half way: undo and the app look there for what it changed."""
+        from vesper.subagents import with_changes
+
+        return with_changes(INTERRUPTED, self._helper_changes[call].listed())
+
+    def left_by_helpers(self) -> list[dict]:
+        """`tool_end` events for the agents the last turn stopped after they had changed files."""
+        return [{"id": m.tool_call_id, "name": m.name, "output": m.content, "ok": False, "ms": None} for m in self.history
+                if isinstance(m, ToolMessage) and m.tool_call_id in self._helper_changes and str(m.content).startswith(INTERRUPTED)]
 
     def _add_helper_usage(self, messages: list) -> None:
         """Tokens a helper (subagents.py) spent, added to this turn's usage."""
@@ -1719,7 +1751,7 @@ class Session:
             if isinstance(m, HumanMessage) and str(m.id or "").startswith(TURN_ID_PREFIX) and number.isdigit():
                 edits[int(number)] = False
             elif edits and isinstance(m, ToolMessage) and m.status != "error" and (m.name in ("edit_file", "write_file") or (
-                    m.name == "run_command" and "[changed: " in text_of(m.content).partition("\n")[0])):
+                    m.name in ("run_command", "subagent") and "[changed: " in text_of(m.content).partition("\n")[0])):
                 edits[max(edits)] = True
         starts = sorted(edits)
 
@@ -2173,7 +2205,8 @@ class Session:
                                            additional_kwargs=typed)]
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
-        self._pictures, self._sent = bool(images), None
+        self._pictures, self._sent, self._told_blind = bool(images), None, False
+        self._helper_changes = {}
 
         def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])
@@ -2185,6 +2218,9 @@ class Session:
             self.history = [HumanMessage(without_images(m.content), id=m.id, additional_kwargs=m.additional_kwargs)
                             if isinstance(m, HumanMessage) else m
                             for m in repair_history(before + turn)]
+            for m in self.history[len(before):] if ended and self._helper_changes else []:
+                if isinstance(m, ToolMessage) and m.content == INTERRUPTED and m.tool_call_id in self._helper_changes:
+                    m.content = self._interrupted(m.tool_call_id)
             self._save()
 
         keep(messages)  # the question is on disk before the model answers
@@ -2309,19 +2345,26 @@ class Session:
                     partial = void
                     yield "token", {"text": void}
                 self._log("error", detail={"error": f"{type(exc).__name__}: {exc}"[:2000]})
-            else:  # Ctrl+C, or the front end stopped listening
+                for stop in list(self.workspace._running):  # helpers that worked beside the step that failed
+                    stop()
+            else:  # Ctrl+C, or the front end stopped listening: the helpers may not know yet
                 self._log("interrupt")
+                self.workspace.cancel()
             raise
         finally:
             spent.end()
-            if reached:
-                steps.close()
-            # Keep what happened even if the turn was stopped or failed half way.
-            unused = self._end_steering()
-            keep(final or messages, partial or reached, failed, ended=True)
+            try:
+                if steps is not None:
+                    steps.close()  # waits for the helpers that still work: what they changed belongs to this turn
+            finally:
+                # Keep what happened even if the turn was stopped or failed half way.
+                unused = self._end_steering()
+                keep(final or messages, partial or reached, failed, ended=True)
         if reached:
             self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
             self._log("interrupt", detail={"reason": reached})
+            for left in self.left_by_helpers():
+                yield "tool_end", left
             yield "notice", {"text": reached, "limit": True}
         if repo is not None and not self.workspace.stopped:
             event = self._commit_turn(repo, turn_start, pre_dirty, shown or text)

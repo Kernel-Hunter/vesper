@@ -139,6 +139,7 @@ command line and all tool output, where the normal view prints one summary line 
 | `@https://...` | attach a web page as text |
 | `@Name` | attach the definition of a function, class or type found in the project (`@Parser.run` for a method) |
 | `!command` | run a shell command yourself; `!cd folder` moves Vesper too |
+| `/agents` | your own agents and what each may do; `/agents off NAME` puts one aside |
 | `/cd folder` | go to another folder or project |
 | `/new` | start a new conversation (the old one is saved) |
 | `/resume`, `/sessions` | go back to an earlier conversation, or list them |
@@ -310,6 +311,35 @@ helpers run at the same time (up to four), each one's steps show live under its 
 what they spend is counted in the answer's tokens and cost. Stopping the answer stops them too.
 You don't turn this on; the agent uses helpers when a question is broad, or when you ask it to.
 
+### Your own agents
+
+An agent is a helper with instructions and tools of your choice, kept in a Markdown file:
+
+```markdown
+---
+name: test-writer
+description: Writes missing tests. Use it after a feature is finished.
+tools: Read, Edit, Write, Bash(npm test:*)
+---
+Read the code first. Write small tests, run them, and report what they found.
+```
+
+Put it in `.vesper/agents/` of a project or in `~/.vesper/agents/`, or fill in the form in Settings,
+Your agents. Agents made for Claude Code work as they are: Vesper also reads `.claude/agents/` in the
+project and in your home folder, and the agents of installed plugins.
+
+Vesper hands an agent a task when its description fits, or when you name it: `@test-writer cover the
+parser`. Agents work in the mode of the chat and ask before the same steps, and the question says which
+agent is asking. Several can work at once; their changes are made one at a time, and one Undo takes back
+the whole answer. `/agents` lists them, and `/agents off NAME` puts one aside.
+
+- `tools` limits an agent. Without that line it may edit files and run commands. `Bash(npm test:*)`
+  allows that command with anything behind it, plus commands that only read. A limit Vesper cannot hold,
+  such as `Edit(docs/**)`, leaves the tool out.
+- `disallowedTools` takes tools away, and `maxTurns` limits the model calls for one task (50 by default).
+- An agent uses the model of the chat. MCP tools, the headless browser and starting other agents are not
+  available to it.
+
 ### Type errors right after an edit
 
 When the agent writes or edits a file, Vesper asks the language server for that file what is
@@ -368,7 +398,7 @@ vesper plugin list                           # also: update, disable, enable, re
 The same commands work as `/plugin ...` in a conversation, and the desktop app has them in
 Settings, Plugins. A plugin's commands and skills run as `/plugin:name`, its hooks and MCP servers
 join yours. Hooks and MCP servers are programs, so Vesper lists them and asks before it installs a
-plugin that has any. Agents, language servers and output styles in a plugin are not used yet;
+plugin that has any. Its agents answer to `@plugin:name`. Language servers and output styles in a plugin are not used yet;
 install tells you when a plugin has some.
 
 ### MCP servers
@@ -699,7 +729,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.58.1
+      - uses: Kernel-Hunter/vesper@v0.59.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}

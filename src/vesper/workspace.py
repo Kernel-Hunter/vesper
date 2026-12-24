@@ -30,6 +30,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -202,6 +203,7 @@ class Workspace:
     on_cwd: Callable[[Path], None] | None = None        # the working directory changed
     on_auto: Callable[[dict], None] | None = None       # an edit or command ran without asking
     on_output: Callable[[str], None] | None = None      # a line of output from a running command
+    on_helper: Callable[[str, str], None] | None = None  # a step of a helper: (line, the tool call it works for); else on_output
     on_rule: Callable[[str, str], None] | None = None   # the user saved a rule: (config key, rule)
     on_change: Callable[[Path, bytes | None], None] | None = None  # a file is about to change (its old bytes)
     on_command: Callable[[list | None, list], None] | None = None  # files a command changed (shellwatch), and those not kept
@@ -223,9 +225,11 @@ class Workspace:
     jobs: dict = field(default_factory=dict, repr=False)  # background commands: {number: _Job}
     confined: bool = False  # `--read-only`: reads files below the root and does nothing else
     parent: "Workspace | None" = field(default=None, repr=False)  # a helper's: stopping the parent stops it
+    only: list[str] | None = None  # the only commands a helper may run besides those that just read (agents.py)
     hooks: object = field(default=None, repr=False)  # hooks.Runner: the user's commands around each step
     _unwatched: set = field(default_factory=set, repr=False)  # folders where looking at the repository takes too long
     _turn: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _asking: threading.Lock = field(default_factory=threading.Lock, repr=False)  # one question at a time; shared with agents
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).expanduser().resolve()
@@ -233,6 +237,10 @@ class Workspace:
             raise ValueError(f"{self.root} is not a folder")
         if self.mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
+
+    @property
+    def halted(self) -> bool:
+        return self.stopped or (self.parent is not None and self.parent.stopped)
 
     # ---------------------------------------------------------------- paths
     def resolve(self, path: str = ".") -> Path:
@@ -367,21 +375,19 @@ class Workspace:
         if rule := permissions.guard("deny", what, about):
             raise ToolError(permissions.forbidden(rule))
         strict = strict or permissions.unreadable() or permissions.guard("ask", what, about) is not None
-        if kind == "run":
-            listed = permissions.allowed(command, self.rules) or command in self.always
-            rule = permissions.command_prefix(command)
-        elif kind == "web":
-            listed, rule = host in self.hosts, host
-        elif kind == "mcp":
-            rule = action["rule_name"]
-            listed = rule in self.rules
-        else:
-            listed, rule = "edit" in self.always, None
+        rule = {"run": permissions.command_prefix(command), "web": host, "mcp": action.get("rule_name")}.get(kind)
+
+        def free() -> bool:
+            if kind == "run":
+                listed = permissions.allowed(command, self.rules) or command in self.always
+            else:
+                listed = {"web": host in self.hosts, "mcp": rule in self.rules}.get(kind, "edit" in self.always)
+            return self.mode == "yolo" or listed or (self.mode == "auto-edit" and kind in ("edit", "web"))
+
         if self.mode == "plan" and kind != "web" and not (kind == "run" and permissions.is_safe(command)):
             raise ToolError(PLAN_REFUSAL)
         action = {**action, "kind": kind, "strict": strict, "rule": None if strict else rule}
-        free = self.mode == "yolo" or listed or (self.mode == "auto-edit" and kind in ("edit", "web"))
-        if free and not strict:
+        if free() and not strict:
             if self.on_auto is not None:
                 self.on_auto(action)
             return False
@@ -389,17 +395,36 @@ class Workspace:
             if self.on_auto is not None:
                 self.on_auto({**action, "sandboxed": True})
             return True
-        asked = time.monotonic()
-        try:
+        with self._question():
+            if free() and not strict:  # the question before this one was answered with "always", or the mode changed
+                return False
             answer = (self.approve(action) or "no").lower()
-        finally:
-            self.waited += time.monotonic() - asked
         if answer == "always" and not strict:
             self._remember(kind, command, rule)
             return False
         if answer in ("yes", "always"):
             return False
         raise ToolError("The user declined this action. Do not retry it; ask what they want instead.")
+
+    @contextmanager
+    def _question(self):
+        """One question of the chat at a time, whoever asks it: the agent or one of the helpers beside it."""
+        began = time.monotonic()
+        while not self._asking.acquire(timeout=0.2):
+            if self.halted:
+                break
+        else:
+            asked = time.monotonic()
+            try:
+                if not self.halted:
+                    yield
+                    return
+            finally:
+                self._asking.release()
+                self.waited += time.monotonic() - began
+                if self.parent is not None:
+                    self.parent.waited += time.monotonic() - asked
+        raise ToolError("The user stopped the turn.")
 
     def _remember(self, kind: str, command: str, rule: str | None) -> None:
         """An "always" answer: edits for this session, commands and hosts as a saved rule."""
@@ -718,12 +743,9 @@ class Workspace:
         decide = "Choose the most sensible way yourself, go on, and say in your answer what you assumed."
         if self.ask is None:
             return f"Nobody is there to answer. {decide}"
-        asked = time.monotonic()
-        try:
+        with self._question():
             answer = self.ask({"kind": "question", "tool": "ask_user", "question": question, "options": choices,
                                "multiple": bool(multiple and choices)})
-        finally:
-            self.waited += time.monotonic() - asked
         if self.stopped:
             raise ToolError("The user stopped the turn.")
         answer = (answer or "").strip()
@@ -825,6 +847,8 @@ class Workspace:
             raise ToolError("Empty command.")
         timeout = max(1, min(int(timeout), 600))
         moved = re.fullmatch(r"(?i:cd|chdir)(?:(?:\s+/[dD])?\s+(?P<to>[^;&|<>\r\n]+)|(?P<dots>\.\.[^;&|<>\s]*))?", command)
+        if moved and self.parent is not None:
+            raise ToolError("A helper stays in its folder. Use `cd folder && command`, or paths from here.")
         if moved:  # a bare `cd`: make it last, like the user expects
             to = (moved.group("to") or moved.group("dots") or "").strip().strip("\"'")
             if os.name == "nt":
@@ -839,6 +863,14 @@ class Workspace:
         if stops_vesper(command):
             raise ToolError("That would stop Vesper itself, which is running this conversation. "
                             "Ask the user to quit Vesper (Ctrl+D) or stop it from another terminal instead.")
+        if self.only is not None:
+            from vesper.agents import may_run
+
+            if not may_run(command, self.only):
+                raise ToolError(f"This helper may only run: {', '.join(self.only)}, and commands that just read. "
+                                "Do not try another way; say in your answer what is left to run.")
+        if background and self.parent is not None:
+            raise ToolError("A helper cannot leave a command running. Run it to its end, or say in your answer that it should be started.")
         if background and sum(j.running for j in self.jobs.values()) >= MAX_JOBS:
             raise ToolError(f"{MAX_JOBS} background commands are already running; stop one with command_output first.")
         boxed = self._gate("run", {"tool": "run_command", "command": command, "cwd": str(self.root)},
@@ -851,7 +883,7 @@ class Workspace:
         finally:
             if before is not None:  # also after Stop: half of the work is still a change
                 files = self._report_changes(before)
-        if self.stopped:
+        if self.halted:
             raise ToolError(f"The user stopped this command.{files}\n{_middle(text)}".rstrip())
         if code is None:
             return f"Error: the command did not finish within {timeout} s and was stopped.{files}\n{_middle(text)}".rstrip()
@@ -940,7 +972,7 @@ class Workspace:
                 proc.kill()
 
         self._running.append(stop)
-        if self.stopped:  # Stop was pressed while the command was starting
+        if self.halted:  # Stop was pressed while the command was starting
             stop()
         leftovers = False
         try:
@@ -1073,10 +1105,14 @@ class Workspace:
         def checked(fn, *args):
             # One tool at a time, in the order the model asked: a model may call several at
             # once, and "go to folder" next to "edit file" must not race.
-            with ws._turn:
-                if ws.stopped or (ws.parent is not None and ws.parent.stopped):
+            # Helpers read side by side, but what changes files goes one at a time for the whole chat:
+            # undo and the files a command changed are told apart by looking before and after.
+            name, key = fn.__name__, (fn.__name__, args)
+            with ws._turn, ws.parent._turn if ws.parent is not None and name in CHANGES_THINGS else nullcontext():
+                if ws.halted:
                     return "Error: the user stopped this request. Do not continue; wait for the next message."
-                name, key = fn.__name__, (fn.__name__, args)
+                if ws.parent is not None:
+                    ws.mode = ws.parent.mode  # the user may have switched it since
                 if key in ws._seen:  # a model going in circles: answer in a few tokens, not the whole file again
                     ws.note_call(name, args, REPEATED)
                     return REPEATED
