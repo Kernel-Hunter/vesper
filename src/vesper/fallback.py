@@ -82,9 +82,10 @@ def too_long(exc: BaseException) -> bool:
 _SEES = r"(?:image|vision|multi-?modal)"
 _BLIND = re.compile(rf"{_SEES}[^.:]{{0,60}}(?:not (?:supported|enabled|available)|unsupported|only supported)|"
                     rf"(?:does ?n[o']t|do not|not|no endpoints[^.]{{0,20}}) support[^.]{{0,20}}{_SEES}|loaded no vision|"
-                    r"unknown variant .?image_url|content.{0,20}must be a string", re.I)
+                    r"unknown variant .?image_url|content.{0,20}must be a string|"
+                    r"not a multi-?modal model|at most 0 images?", re.I)
 # The model sees, but not this picture: its format, its size, or how many there are.
-_THIS_PICTURE = re.compile(r"\b(format|media|mime|type image/|size|large|pixels?|resolution|dimensions?|animated|bytes|\d+ images?|more images|too many)\b", re.I)
+_THIS_PICTURE = re.compile(r"\b(format|media|mime|image/[a-z+-]+|size|(?:too|larger?) (?:large|than)|pixels?|resolution|dimensions?|animated|bytes|[1-9]\d* images?|more images|too many)\b", re.I)
 
 
 def no_pictures(exc: BaseException) -> bool:

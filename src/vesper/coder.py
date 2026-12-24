@@ -57,6 +57,7 @@ GOAL = re.compile(r"/goal(?:\s+(.*))?", re.S)
 GOAL_ROUNDS = 15                 # times the agent is sent back to work toward a /goal
 RECURSION_LIMIT = 240            # finite safeguard on model and tool steps per question
 DEFAULT_CONTEXT_TOKENS = 120_000  # assumed context window when the provider does not say
+MAX_HELPERS = 4                  # helpers of one chat running at once; more wait for a free slot
 HISTORY_SHARE = 0.6              # part of the window the history may fill; the rest is prompt, tools and the answer
 CHARS_PER_TOKEN = 3.5            # rough, on the safe side for code
 LOWEST_COUNT, HIGHEST_COUNT = 0.4, 5  # a provider's count this far from our estimate left something out, or is not a count
@@ -262,7 +263,7 @@ def transcript(messages: list[BaseMessage]) -> list[dict]:
             if part is not None:
                 out = text_of(m.content)
                 part["output"] = out
-                part["ok"] = m.status != "error" and not out.startswith("Error:") and out != INTERRUPTED
+                part["ok"] = m.status != "error" and not out.startswith("Error:") and not out.startswith(INTERRUPTED)
     for i in plans:
         last = turns[i]["parts"][-1:] if i < len(turns) and turns[i]["role"] == "assistant" else []
         if last and last[0]["type"] == "text" and not last[0]["text"].endswith(("[stopped]", "[cut off by an error]")):
@@ -379,8 +380,7 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
              "memory": [{"name": text, "chars": len(text)} for _scope, text in memory.listing(root)],
              "skills": [] if workspace.confined else [{"name": s["name"], "chars": len(s["name"]) + len(s["description"]) + len(str(s["path"]))}
                                                       for s in commands.find_skills(root)],
-             "agents": [] if workspace.confined else [{"name": a["name"], "chars": len(agents.line(a))}
-                                                      for a in agents.find(root) if a["on"]],
+             "agents": [] if workspace.confined else [{"name": a["name"], "chars": len(line)} for a, line in agents.listed(root)],
              "mcp_tools": [], "tools": []}
     for t in [*workspace.tools(), make_tool(None)]:
         items["mcp_tools" if t.name.startswith("mcp__") else "tools"].append(
@@ -779,6 +779,7 @@ class Session:
         self._copies: list[tuple[int, str, bytes | None]] = []  # (turn, path, old bytes), newest last
         self._commits: list[dict] = []  # auto-commits this session made (gitnet), oldest first
         self.undo_note = ""
+        self.helper_slots = threading.BoundedSemaphore(MAX_HELPERS)  # helpers of this chat that work at once
         self._helper_tool = None                    # the subagent tool (subagents.py), made once
         self._helper_tokens = {"input": 0, "output": 0, "cached": 0}  # spent by helpers this turn
         self._helper_lock = threading.Lock()
@@ -2349,11 +2350,13 @@ class Session:
             raise
         finally:
             spent.end()
-            if reached:
-                steps.close()
-            # Keep what happened even if the turn was stopped or failed half way.
-            unused = self._end_steering()
-            keep(final or messages, partial or reached, failed, ended=True)
+            try:
+                if steps is not None:
+                    steps.close()  # waits for the helpers that still work: what they changed belongs to this turn
+            finally:
+                # Keep what happened even if the turn was stopped or failed half way.
+                unused = self._end_steering()
+                keep(final or messages, partial or reached, failed, ended=True)
         if reached:
             self.workspace.stopped = False  # the clock may have ended a command; the work so far still counts
             self._log("interrupt", detail={"reason": reached})

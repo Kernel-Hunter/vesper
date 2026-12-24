@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import difflib
 import threading
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
@@ -36,13 +37,10 @@ if TYPE_CHECKING:
 
 TOOLS = ("list_files", "read_file", "glob", "grep", "web_fetch", "web_search")
 MAX_STEPS = 30          # model calls per helper
-MAX_PARALLEL = 4        # helpers running at once; more wait for a free slot
 MAX_REPLY = 8000        # characters of a helper's reply that go back to the agent
 MAX_CHANGED = 50        # changed files named in a result
 MAX_COUNTED = 1_000_000  # bytes of a file whose changed lines are counted
 HISTORY_SHARE = 0.6     # share of the model's window a helper's own conversation may use
-
-_slots = threading.BoundedSemaphore(MAX_PARALLEL)
 
 
 def make_tool(session: Session):
@@ -107,7 +105,7 @@ class _Changes:
     def listed(self) -> list[str]:
         """["src/a.py +3 -1"], without files that are as they were."""
         out = []
-        for path, old in self.before.items():
+        for path, old in list(self.before.items()):
             try:
                 new = path.read_bytes() if path.is_file() else None
             except OSError:
@@ -196,6 +194,19 @@ def run(session: Session, task: str, number: int, agent: dict | None = None, cal
     return with_changes(reply, changes.listed())
 
 
+@contextmanager
+def _slot(session: Session):
+    """One of the chat's places for helpers; False when the user stopped the chat first."""
+    while not (free := not session.workspace.stopped and session.helper_slots.acquire(timeout=0.2)):
+        if session.workspace.stopped:
+            break
+    try:
+        yield free
+    finally:
+        if free:
+            session.helper_slots.release()
+
+
 def _run(session: Session, task: str, number: int, own: dict | None, call: str, changes: _Changes) -> str:
     from vesper.coder import CutOnStop, split_thinking, text_of
 
@@ -213,8 +224,8 @@ def _run(session: Session, task: str, number: int, own: dict | None, call: str, 
             except Exception:  # noqa: BLE001 - showing progress must never break the helper
                 pass
 
-    with _slots:
-        if parent.stopped:
+    with _slot(session) as free:
+        if not free:
             return "Error: the user stopped this request."
         child = _agent_workspace(parent, own, call, changes) if own else _helper_workspace(parent)
         most = own["steps"] if own else MAX_STEPS

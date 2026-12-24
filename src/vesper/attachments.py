@@ -159,12 +159,14 @@ def named_paths(workspace, text: str) -> list[str]:
     """The paths a message names with `@`. A name that is no file here is left alone, unless it is a full path
     into a folder that exists: then the user meant a file, and `attach` says it was not found. So are the home
     folder and the folders around the project: `@/` and `HEAD @~` in a sentence do not ask for them."""
+    from vesper import agents
     from vesper.workspace import ToolError
 
+    own = set() if workspace.confined else {a["name"] for a in agents.find(workspace.root) if a["on"]}
     refs = []
     for m in PATH_MENTION.finditer(text):
         ref = m.group(1) or m.group(2) or m.group(3).replace("\\ ", " ").rstrip(".,;:")
-        if not ref or ref in refs:
+        if not ref or ref in refs or (m.group(3) and ref in own):  # `@docs` is the agent; `@docs/` and `@"docs"` the folder
             continue
         try:
             path = workspace.resolve(ref)

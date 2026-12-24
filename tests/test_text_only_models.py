@@ -125,7 +125,8 @@ def test_a_model_that_takes_over_gets_the_picture_back(tmp_path, monkeypatch, ro
 
 @pytest.mark.parametrize("message", ["image exceeds 5 MB maximum: 6291456 bytes", "Could not process image", "Invalid image format: not a PNG",
                                      "Image format not supported", "image type image/webp is not supported", "Unsupported image media type",
-                                     "Images larger than 2048 pixels are not supported", "Animated images are not supported",
+                                     "Images larger than 2048 pixels are not supported", "Animated images are not supported", "image/svg+xml is not supported",
+                                     "The image is too large for this model and is not supported",
                                      "Only 1 image per request is supported; more images are not supported",
                                      "This model's maximum context length is 8192 tokens", "Provider returned error"])
 def test_other_refusals_are_not_mistaken_for_it(tmp_path, message):
@@ -143,3 +144,9 @@ def test_a_refusal_without_a_picture_is_an_error(tmp_path):
     s = Session(Refuses(messages=iter([]), disable_streaming=True), Workspace(tmp_path), provider="colibri", model="m")
     with pytest.raises(ApiError):
         list(s.ask("hello"))
+
+
+@pytest.mark.parametrize("message", ["mistral-large-latest does not support image input", "qwen-7b is not a multimodal model",
+                                     "At most 0 image(s) may be provided in one request."])
+def test_refusals_that_name_the_model_or_allow_no_pictures_at_all(message):
+    assert fallback.no_pictures(ApiError(400, message))

@@ -1,6 +1,7 @@
 """The user's own agents at work: what a helper from a file may do, and what the user sees of it. Offline, scripted model."""
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -254,6 +255,9 @@ def test_typing_an_at_sign_offers_the_agents(project):
     assert not any(h.get("agent") for h in att.suggest(Workspace(project, confined=True), "fix"))
     (project / "m.py").write_text("def fixer():\n    pass\n", encoding="utf-8")
     assert att.mentions(ws, "ask @fixer to do it").blocks == []  # the agent is meant, not the function
+    (project / "fixer").mkdir()
+    assert att.named_paths(ws, "ask @fixer to look at @a.txt") == ["a.txt"]
+    assert att.named_paths(ws, 'look at @fixer/ and @"fixer"') == ["fixer/", "fixer"]
 
 
 def test_the_terminal_says_who_asks_and_what_changed(project, capsys):
@@ -357,3 +361,54 @@ def test_a_stopped_agent_does_not_wake_up_in_the_next_message(project):
     done.join(10)
     assert not done.is_alive() and not (project / "late.txt").exists()
     assert not ws._running
+
+
+def test_stop_waits_for_what_an_agent_is_changing(project):
+    """Two helpers: the one that thinks returns first, the other one's command is still being looked at."""
+    s = start(project, [("fixer", [["write_file", {"path": f"f{i}.txt", "content": "x\n"}] for i in range(40)]),
+                        ("reader", [["glob", {"pattern": f"*{i}"}] for i in range(40)])])
+    write = s.workspace.on_change
+
+    def slow(path, before):
+        time.sleep(0.02)
+        write(path, before)
+        if path.name == "f5.txt":
+            threading.Thread(target=s.workspace.cancel, daemon=True).start()
+
+    s.workspace.on_change = slow
+    steps = s.ask("go")
+    for _ in steps:
+        if s.workspace.stopped:
+            break
+    steps.close()
+    made = sorted(p.name for p in project.glob("f*.txt"))
+    step = next(m for m in s.history if isinstance(m, ToolMessage) and m.tool_call_id == "s0")
+    assert made and sorted(re.findall(r"(f\d+\.txt) \+1", step.content)) == made
+    from vesper.coder import transcript
+
+    shown = [p for t in transcript(s.history) if t["role"] == "assistant" for p in t["parts"] if p.get("id") == "s0"]
+    assert shown[0]["ok"] is False
+    s.undo()
+    assert not list(project.glob("f*.txt"))
+
+
+def test_an_open_question_in_one_chat_leaves_other_chats_alone(project, monkeypatch):
+    ask, answer = threading.Event(), threading.Event()
+
+    def approve(action):
+        ask.set()
+        answer.wait(10)
+        return "no"
+
+    calls = [["write_file", {"path": "q.txt", "content": "x"}]]
+    first = start(project, [("fixer", calls)] * 5, mode="ask", approve=approve)
+    busy = threading.Thread(target=lambda: list(first.ask("go")), daemon=True)
+    busy.start()
+    assert ask.wait(10)
+    began = time.monotonic()
+    other = start(project, [("", [["glob", {"pattern": "*.txt"}]])])
+    assert "a.txt" in result(list(other.ask("go")))["output"] and time.monotonic() - began < 5
+    first.workspace.cancel()
+    answer.set()
+    busy.join(10)
+    assert not busy.is_alive()

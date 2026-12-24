@@ -572,17 +572,13 @@ def _find(spec: str) -> tuple[dict, Path, str]:
 # ------------------------------------------------------------ the desktop app
 def overview() -> list[dict]:
     """What Settings, Plugins shows."""
-    from vesper.commands import front_matter
-
-    def named(plugin: dict, path: Path) -> str:
-        meta, _ = front_matter(path.read_text(encoding="utf-8-sig", errors="replace"))
-        return f"{plugin['name']}:{'-'.join((meta.get('name') or path.stem).split())}"
+    from vesper import agents
 
     return [{"name": p["name"], "version": _clean(p["version"])[:40], "enabled": p["enabled"], "origin": p["origin"],
              "description": _about(p["manifest"].get("description"))[:300],
              "commands": ["/" + n for n, _ in command_files(p)],
              "skills": [f"/{p['name']}:{f.parent.name}" for f in skill_files(p)],
-             "agents": [_clean(named(p, f)) for f in agent_files(p)], "runs": _runs(p)} for p in installed()]
+             "agents": [_clean(a["name"]) for f in agent_files(p) if (a := agents.read(f, "plugin", p["root"], p["name"] + ":"))], "runs": _runs(p)} for p in installed()]
 
 
 def offers(query: str) -> dict:

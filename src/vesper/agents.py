@@ -42,28 +42,39 @@ STEPS = 50              # model calls for one task, unless the file says maxTurn
 MAX_STEPS = 200
 MAX_AGENTS = 40
 MAX_FILES = 200
+MAX_PROMPT = 6000       # characters all the lines together may take, before descriptions are cut
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
 # ---------------------------------------------------------------- what a file allows
-def _listed(text: str, key: str) -> list[tuple[str, str | None]] | None:
-    """The tools a front matter key names: [(name, what its brackets hold or None)]. None: the key is not there.
-    `front_matter` keeps no lists, and an empty value read as "no limit" would hand out every tool."""
+def _fields(text: str) -> tuple[dict[str, list[str]], bool]:
+    """({key in lower case: its lines, without comments}, clear). `front_matter` is made for words, not for limits: it keeps
+    comments, drops lists, and misses a key in quotes. `clear` is False when a limit is written in a way not read here."""
     end = text.find("\n---", 3)
-    if not text.startswith("---") or end < 0:
-        return None
-    found, inside = None, False
-    for line in text[3:end].splitlines():
+    fields: dict[str, list[str]] = {}
+    clear, key = True, ""
+    for line in text[3:end].splitlines() if text.startswith("---") and end > 0 else []:
         line = re.sub(r"(^|\s)#.*$", "", line)
-        if (at := re.match(r"([\w-]+)\s*:(.*)$", line)) is not None:
-            inside = at[1].lower() == key
-            if inside:
-                found = ["" if BLOCK.fullmatch(at[2].strip()) else at[2]]
-        elif inside:
-            found.append(re.sub(r"^\s*-\s+", "", line))
-    if found is None:
+        if (at := re.match(r"([\"']?)([\w-]+)\1\s*:(?:\s(.*))?$", line)) is not None:
+            key = at[2].lower()
+            fields[key] = ["" if BLOCK.fullmatch((at[3] or "").strip()) else at[3] or ""]
+        elif re.match(r"\W*(allowed[-_]?tools|disallowed[-_]?tools|tools|permission[-_]?mode)\W*([:=]|$)", line, re.I):
+            clear = False
+        elif key:
+            fields[key].append(re.sub(r"^\s*-\s+", "", line))
+    return fields, clear
+
+
+def _word(fields: dict[str, list[str]], key: str) -> str:
+    return " ".join(fields.get(key, [])).strip().strip("\"'")
+
+
+def _listed(fields: dict[str, list[str]], key: str) -> list[tuple[str, str | None]] | None:
+    """The tools a key names: [(name, what its brackets hold or None)]. None: the key is not there. An empty value is an
+    empty list: read as "no limit" it would hand out every tool."""
+    if key not in fields:
         return None
-    joined = re.sub(r"[\"']", "", ",".join(found)).strip(" ,[]")
+    joined = re.sub(r"[\"']", "", ",".join(fields[key])).strip(" ,[]")
     return [(name, spec[1:].removesuffix(")") if spec else None) for name, spec in re.findall(r"([^\s,()]+)\s*(\([^)]*\)?)?", joined)]
 
 
@@ -80,9 +91,12 @@ def _commands(spec: str) -> list[str]:
     return out
 
 
-def _allowed(text: str, mode: str) -> tuple[list[str], list[str] | None]:
+def _allowed(text: str) -> tuple[list[str], list[str] | None]:
     """(tools, the only commands run_command may run or None for any)."""
-    named, denied = _listed(text, "tools"), _listed(text, "disallowedtools") or []
+    fields, clear = _fields(text)
+    if not clear:
+        return list(READ), None
+    named, denied = _listed(fields, "tools"), _listed(fields, "disallowedtools") or []
     tools, commands = set(TOOLS), []
     if named is not None:
         tools = set(READ)
@@ -97,7 +111,7 @@ def _allowed(text: str, mode: str) -> tuple[list[str], list[str] | None]:
                 commands += rules
     for name, _spec in denied:  # also with a limit: Vesper cannot forbid part of a tool, so it forbids the tool
         tools -= set(TOOLS) if name == "*" else set(NAMES.get(name.lower(), ()))
-    if mode.lower() == "plan":
+    if _word(fields, "permissionmode").lower() == "plan":
         tools -= set(CHANGE)
     limited = named is not None and "run_command" in tools and "*" not in commands
     return [t for t in TOOLS if t in tools], list(dict.fromkeys(commands)) if limited else None
@@ -130,6 +144,24 @@ def _about(text: str) -> str:
     return " ".join(text.split())[:300]
 
 
+def read(path: Path, scope: str, plugin_root: str = "", prefix: str = "") -> dict | None:
+    """The agent in a file, or None when it holds none."""
+    text = _read(path) if path.is_file() else None
+    if text is None:
+        return None
+    meta, body = front_matter(text)
+    fields, _clear = _fields(text)
+    name, about = "-".join((meta.get("name") or path.stem).split()), _about(meta.get("description") or "")
+    if not NAME.match(name) or not about or not body.strip():
+        return None  # without a description the model cannot know when to use it
+    tools, commands = _allowed(text)
+    steps = _word(fields, "maxturns")
+    ignored = [label for key, label in UNUSED.items() if key in fields and not (key == "model" and _word(fields, key).lower() in ("", "inherit"))]
+    return {"name": prefix + name, "description": about, "path": str(path), "scope": scope, "root": plugin_root,
+            "tools": tools, "commands": commands, "changes": bool({*tools} & {*CHANGE}), "ignored": ignored,
+            "steps": min(MAX_STEPS, max(1, int(steps[:6]))) if steps.isascii() and steps.isdigit() else STEPS}
+
+
 def find(root: str | Path) -> list[dict]:
     """Every agent, the nearest of a name wins: [{name, description, path, scope, root, tools, commands, changes,
     steps, ignored, on}]."""
@@ -138,23 +170,12 @@ def find(root: str | Path) -> list[dict]:
     files = [(p, scope, "", "") for base, scope in sources if base.is_dir() for p in sorted(base.rglob("*.md"))[:MAX_FILES]]
     files += [(p, "plugin", plugin["root"], plugin["name"] + ":") for plugin in plugins.active() for p in plugins.agent_files(plugin)]
     seen, out, off = set(), [], _off()
-    for path, scope, plugin_root, prefix in files:
-        text = _read(path)
-        if text is None:
+    for file in files:
+        agent = read(*file)
+        if agent is None or agent["name"].lower() in seen:
             continue
-        meta, body = front_matter(text)
-        name = "-".join((meta.get("name") or path.stem).split())
-        about = _about(meta.get("description") or "")
-        if not NAME.match(name) or not about or not body.strip() or (prefix + name).lower() in seen:
-            continue  # without a description the model cannot know when to use it
-        seen.add((prefix + name).lower())
-        tools, commands = _allowed(text, meta.get("permissionmode", ""))
-        steps = meta.get("maxturns", "")
-        ignored = [label for key, label in UNUSED.items() if key in meta and (key, meta[key].lower()) not in (("model", "inherit"), ("model", ""))]
-        out.append({"name": prefix + name, "description": about, "path": str(path), "scope": scope, "root": plugin_root,
-                    "tools": tools, "commands": commands, "changes": bool({*tools} & {*CHANGE}), "ignored": ignored,
-                    "steps": min(MAX_STEPS, max(1, int(steps))) if steps.isascii() and steps.isdigit() else STEPS,
-                    "on": prefix + name not in off})
+        seen.add(agent["name"].lower())
+        out.append({**agent, "on": agent["name"] not in off})
         if len(out) >= MAX_AGENTS:
             break
     return out
@@ -181,14 +202,23 @@ def line(agent: dict) -> str:
     return f"- {agent['name']}{' (can change files)' if agent['changes'] else ''}: {agent['description']}"
 
 
+def listed(root: str | Path) -> list[tuple[dict, str]]:
+    """The agents that are on, each with its line in the prompt; many of them get shorter ones."""
+    on = [a for a in find(root) if a["on"]]
+    room = max(60, MAX_PROMPT // max(1, len(on)) - 60)
+    if sum(len(line(a)) for a in on) > MAX_PROMPT:
+        on = [{**a, "description": a["description"] if len(a["description"]) <= room else a["description"][:room].rstrip() + "..."} for a in on]
+    return [(a, line(a)) for a in on]
+
+
 def prompt(root: str | Path) -> str:
     """The system prompt section that lists the agents, or "" when there are none."""
     try:
-        listed = [line(a) for a in find(root) if a["on"]]
+        shown = [text for _agent, text in listed(root)]
     except OSError:
         return ""
     return ("\n\n# Agents\nThe user set up these helpers for certain tasks. When a task fits one, or the user names one (also as @name), call subagent "
-            "with its name as `agent` and hand it the whole task.\n" + "\n".join(listed)) if listed else ""
+            "with its name as `agent` and hand it the whole task.\n" + "\n".join(shown)) if shown else ""
 
 
 # ---------------------------------------------------------------- changing them
@@ -212,7 +242,14 @@ def create(root: str | Path, name: str, description: str, body: str, can: str, s
         raise ValueError("Pick what the agent may do and where to keep it.")
     folder = Path(root) / DIRS[0] if scope == "project" else _vesper_home() / "agents"
     path = folder / f"{slug}.md"
-    if path.exists() or any(a["name"].lower() == slug and a["scope"] == scope for a in find(root)):
+    if not _about(front_matter(f"---\ndescription: {about}\n---\n")[0].get("description", "")):
+        raise ValueError("Say in plain words when to use the agent.")
+    if len(body.encode()) > MAX_FILE - 1000:
+        raise ValueError("That is too long for an agent.")
+    twin = next((a for a in find(root) if a["name"].lower() == slug), None)
+    if twin and scope == "user" and twin["scope"] == "project":
+        raise ValueError(f"An agent of this project is called {slug} and would come first. Pick another name.")
+    if path.exists() or twin and twin["scope"] == scope:
         raise ValueError(f"There is already an agent called {slug}.")
     quoted = f'"{about}"' if not re.search(r'["\\]', about) else about  # other tools read the file as YAML
     folder.mkdir(parents=True, exist_ok=True)

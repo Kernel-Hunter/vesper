@@ -111,7 +111,7 @@ export function Composer() {
   const options = hidden === text ? [] : slash.length
     ? slash.map(c => ({ key: c.name, name: c.name, hint: c.hint, icon: null, pick: () => { setText(c.name + ' '); ref.current?.focus() } }))
     : typed ? files.hits.map(f => {
-      if (f.at) return { key: `@${f.path}`, name: f.path, hint: f.at, icon: f.agent ? 'spark' as const : 'code' as const, pick: () => pickFile(f) }
+      if (f.at) return { key: `${f.agent ? 'agent' : 'code'} ${f.path}`, name: f.path, hint: f.at, icon: f.agent ? 'spark' as const : 'code' as const, pick: () => pickFile(f) }
       const cut = f.path.replace(/\/$/, '').lastIndexOf('/') + 1
       return { key: f.path, name: f.path.slice(cut), hint: f.path.slice(0, cut), icon: f.folder ? 'folder' as const : 'doc' as const, pick: () => pickFile(f) }
     }) : []

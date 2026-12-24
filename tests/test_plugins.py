@@ -106,6 +106,8 @@ def test_the_folder_of_a_plugin_installs_without_a_marketplace(home, tmp_path):
     install(str(tmp_path / "solo"))
     assert plugins.installed()[0]["name"] == "solo"
     put(tmp_path / "duo" / "agents/a.md", "---\nname: checker\ndescription: Checks\n---\nx")
+    put(tmp_path / "duo" / "agents/README.md", "# About these")
+    (tmp_path / "duo" / "agents/notes.md").mkdir()
     install(str(make_plugin(tmp_path / "duo", name="duo")))
     assert {p["name"]: p["agents"] for p in plugins.overview()} == {"solo": [], "duo": ["duo:checker"]}
 

@@ -69,6 +69,13 @@ def test_found_in_the_project_the_users_folders_and_plugins(place, monkeypatch, 
     ("tools: Read, Bash\ndisallowedTools:\n  - Bash(rm:*)", READ),
     ("permissionMode: plan", READ | {"web_fetch", "web_search"}),
     ("tools: Read\npermissionMode: bypassPermissions", READ),
+    ("permissionMode: plan  # only plans", READ | {"web_fetch", "web_search"}),
+    ("permissionMode: 'plan'", READ | {"web_fetch", "web_search"}),
+    ('"tools": Read', READ),
+    ("'disallowedTools': Bash, Write, Edit", READ | {"web_fetch", "web_search"}),
+    ("  tools: Read", READ),                              # not where it belongs, but plainly meant as a limit
+    ("tools = Read", READ),
+    ("? tools\n: Read", READ),
 ])
 def test_tools_are_never_wider_than_the_file_says(place, front, tools):
     place("app/.vesper/agents/a.md", agent(f"name: a\ndescription: d\n{front}".rstrip()))
@@ -150,3 +157,28 @@ def test_making_one(place):
 def test_commands_outside_the_limit_do_not_run(command, fine):
     assert agents.may_run(command, ["git diff *", "npm test"]) is fine
     assert agents.may_run(command, None)
+
+
+def test_one_bad_file_does_not_hide_the_others(place):
+    place("app/.vesper/agents/a.md", agent("name: a\ndescription: d\nmaxTurns: " + "9" * 5000))
+    place("app/.vesper/agents/b.md", agent("name: b\ndescription: d\nmaxTurns: 5 # few"))
+    (place.root / ".vesper" / "agents" / "folder.md").mkdir()
+    a, b = agents.find(place.root)
+    assert (a["steps"], b["steps"]) == (agents.MAX_STEPS, 5)
+
+
+def test_making_one_that_would_not_show_is_refused(place):
+    for description, body in (("d", "x" * 70_000), ("|", "b"), ("<example>only</example>", "b")):
+        with pytest.raises(ValueError):
+            agents.create(place.root, "a", description, body, "read", "user")
+    assert not list(place.root.parent.parent.rglob("a.md"))
+    agents.create(place.root, "same", "d", "b", "read", "project")
+    with pytest.raises(ValueError, match="this project"):
+        agents.create(place.root, "same", "d", "b", "read", "user")
+
+
+def test_many_agents_do_not_fill_a_small_window(place):
+    for i in range(45):
+        place(f"app/.vesper/agents/a{i:02}.md", agent(f"name: a{i:02}\ndescription: {'long words ' * 40}"))
+    text = agents.prompt(place.root)
+    assert text.count("\n- a") == agents.MAX_AGENTS and len(text) < agents.MAX_PROMPT + 600
