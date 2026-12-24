@@ -46,7 +46,7 @@ from langchain_core.messages import (
     ToolMessage,
 )
 
-from vesper.attachments import human_content, without_images
+from vesper.attachments import for_blind_model, human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id, note_undo
 from vesper.workspace import Workspace, as_lines
@@ -794,6 +794,7 @@ class Session:
         self._edited = False                        # a file changed since the last check
         self._check_rounds = 0                      # failed checks handed back in this turn
         self._review_due = False                    # files changed this turn and no review ran yet
+        self._blind: set[tuple[str, str]] = set()   # models that refused a picture: they get a line of text instead
         self._stand_in_hops = 0                     # stand-in models dropped this turn for an unknown error
         self._goal, self._goal_rounds, self._goal_seen = "", 0, 0  # this turn's /goal, tries so far, tool results at the last look
         self._idle_rounds = 0
@@ -920,15 +921,30 @@ class Session:
                 session.workspace.forget_reads()  # trimmed results may need to be read again
                 request = request.override(messages=messages)
             healed = switched = tries = 0
+            asked = None  # the messages with their pictures, once these were left out
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
+                if (asked is None and (session.provider, session.model) in session._blind
+                        and any(for_blind_model(m.content) is not m.content for m in request.messages)):
+                    asked = request.messages
+                    request = request.override(messages=[m if for_blind_model(m.content) is m.content else
+                                                         m.model_copy(update={"content": for_blind_model(m.content)}) for m in asked])
+                    if not session._told_blind:
+                        session._told_blind = True
+                        session._event("notice", {"text": f"{session.model or 'This model'} cannot see pictures, so the answer goes on without "
+                                                          "them. Pick a model that can see to use them.", "about": "model"})
                 try:
                     response = handler(request)
                     break
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
                     if session.workspace.stopped:
                         raise Halted from exc  # nobody waits for this answer: ask no other model
+                    if (asked is None and fallback.no_pictures(exc)
+                            and any(for_blind_model(m.content) is not m.content for m in request.messages)):
+                        session._blind.add((session.provider, session.model))
+                        tell(request, "again")
+                        continue
                     fixed = prov.adapt(session._llm, exc) if healed < 3 else None
                     if fixed is not None:
                         healed += 1
@@ -941,10 +957,11 @@ class Session:
                         switched += 1
                         tell(request, "again")
                         # The stand-in may have a smaller window: fit the history to it again.
-                        messages, cut = fit_history(request.messages, session._budget())
+                        messages, cut = fit_history(asked or request.messages, session._budget())
                         if cut:
                             session.workspace.forget_reads()
-                            request = request.override(messages=messages)
+                        if cut or asked:
+                            request, asked = request.override(messages=messages), None
                         continue
                     if passing and tries < len(fallback.WAITS):
                         what = "The model did not answer" if fallback.silent(exc) else "The connection to the model dropped" if fallback.offline(exc) else "The model's provider has a problem"
@@ -2173,7 +2190,7 @@ class Session:
                                            additional_kwargs=typed)]
         # What is saved: the whole conversation (not the copy trimmed to fit the model) plus this turn.
         before, sent = list(self.history), len(history)
-        self._pictures, self._sent = bool(images), None
+        self._pictures, self._sent, self._told_blind = bool(images), None, False
 
         def keep(msgs: list[BaseMessage], partial: str = "", failed: bool = False, ended: bool = False) -> None:
             turn = list(msgs[sent:])

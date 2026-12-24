@@ -139,6 +139,20 @@ def without_images(content):
     return parts
 
 
+def for_blind_model(content):
+    """Message content for a model that cannot see: a line for each picture, as plain text (some take nothing else)."""
+    if not isinstance(content, list) or not any(isinstance(b, dict) and b.get("type") in ("image", "image_url") for b in content):
+        return content
+    lines = []
+    for b in content:
+        if isinstance(b, dict) and b.get("type") in ("image", "image_url"):
+            name = str(b.get("id", "")).removeprefix("attachment:") or "image"
+            lines.append(f"[{name}: a picture. You cannot see pictures, so do not describe it: say so, or work without it.]")
+        else:
+            lines.append(b.get("text", "") if isinstance(b, dict) else str(b))
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------- paths
 def named_paths(workspace, text: str) -> list[str]:
     """The paths a message names with `@`. A name that is no file here is left alone, unless it is a full path
