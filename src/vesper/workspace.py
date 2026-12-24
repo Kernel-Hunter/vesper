@@ -30,7 +30,7 @@ import threading
 import time
 import weakref
 from collections.abc import Callable
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -229,6 +229,7 @@ class Workspace:
     hooks: object = field(default=None, repr=False)  # hooks.Runner: the user's commands around each step
     _unwatched: set = field(default_factory=set, repr=False)  # folders where looking at the repository takes too long
     _turn: threading.RLock = field(default_factory=threading.RLock, repr=False)
+    _asking: threading.Lock = field(default_factory=threading.Lock, repr=False)  # one question at a time; shared with agents
 
     def __post_init__(self) -> None:
         self.root = Path(self.root).expanduser().resolve()
@@ -374,21 +375,19 @@ class Workspace:
         if rule := permissions.guard("deny", what, about):
             raise ToolError(permissions.forbidden(rule))
         strict = strict or permissions.unreadable() or permissions.guard("ask", what, about) is not None
-        if kind == "run":
-            listed = permissions.allowed(command, self.rules) or command in self.always
-            rule = permissions.command_prefix(command)
-        elif kind == "web":
-            listed, rule = host in self.hosts, host
-        elif kind == "mcp":
-            rule = action["rule_name"]
-            listed = rule in self.rules
-        else:
-            listed, rule = "edit" in self.always, None
+        rule = {"run": permissions.command_prefix(command), "web": host, "mcp": action.get("rule_name")}.get(kind)
+
+        def free() -> bool:
+            if kind == "run":
+                listed = permissions.allowed(command, self.rules) or command in self.always
+            else:
+                listed = {"web": host in self.hosts, "mcp": rule in self.rules}.get(kind, "edit" in self.always)
+            return self.mode == "yolo" or listed or (self.mode == "auto-edit" and kind in ("edit", "web"))
+
         if self.mode == "plan" and kind != "web" and not (kind == "run" and permissions.is_safe(command)):
             raise ToolError(PLAN_REFUSAL)
         action = {**action, "kind": kind, "strict": strict, "rule": None if strict else rule}
-        free = self.mode == "yolo" or listed or (self.mode == "auto-edit" and kind in ("edit", "web"))
-        if free and not strict:
+        if free() and not strict:
             if self.on_auto is not None:
                 self.on_auto(action)
             return False
@@ -396,19 +395,36 @@ class Workspace:
             if self.on_auto is not None:
                 self.on_auto({**action, "sandboxed": True})
             return True
-        asked = time.monotonic()
-        try:
+        with self._question():
+            if free() and not strict:  # the question before this one was answered with "always", or the mode changed
+                return False
             answer = (self.approve(action) or "no").lower()
-        finally:
-            self.waited += time.monotonic() - asked
-            if self.parent is not None:
-                self.parent.waited += time.monotonic() - asked
         if answer == "always" and not strict:
             self._remember(kind, command, rule)
             return False
         if answer in ("yes", "always"):
             return False
         raise ToolError("The user declined this action. Do not retry it; ask what they want instead.")
+
+    @contextmanager
+    def _question(self):
+        """One question of the chat at a time, whoever asks it: the agent or one of the helpers beside it."""
+        began = time.monotonic()
+        while not self._asking.acquire(timeout=0.2):
+            if self.halted:
+                break
+        else:
+            asked = time.monotonic()
+            try:
+                if not self.halted:
+                    yield
+                    return
+            finally:
+                self._asking.release()
+                self.waited += time.monotonic() - began
+                if self.parent is not None:
+                    self.parent.waited += time.monotonic() - asked
+        raise ToolError("The user stopped the turn.")
 
     def _remember(self, kind: str, command: str, rule: str | None) -> None:
         """An "always" answer: edits for this session, commands and hosts as a saved rule."""
@@ -727,12 +743,9 @@ class Workspace:
         decide = "Choose the most sensible way yourself, go on, and say in your answer what you assumed."
         if self.ask is None:
             return f"Nobody is there to answer. {decide}"
-        asked = time.monotonic()
-        try:
+        with self._question():
             answer = self.ask({"kind": "question", "tool": "ask_user", "question": question, "options": choices,
                                "multiple": bool(multiple and choices)})
-        finally:
-            self.waited += time.monotonic() - asked
         if self.stopped:
             raise ToolError("The user stopped the turn.")
         answer = (answer or "").strip()

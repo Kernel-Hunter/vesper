@@ -145,6 +145,7 @@ def _agent_workspace(parent: Workspace, agent: dict, call: str, changes: _Change
                       on_rule=parent.on_rule, on_auto=tell, on_change=changes.file,
                       on_command=changes.command if parent.on_command is not None else None,
                       parent=parent, hooks=parent.hooks, only=agent["commands"])
+    child._asking = parent._asking
     child._running, child._unwatched = parent._running, parent._unwatched  # Stop ends what it runs
     return child
 

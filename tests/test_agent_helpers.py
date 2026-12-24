@@ -1,6 +1,7 @@
 """The user's own agents at work: what a helper from a file may do, and what the user sees of it. Offline, scripted model."""
 import json
 import os
+import queue
 import re
 import sys
 import threading
@@ -412,3 +413,72 @@ def test_an_open_question_in_one_chat_leaves_other_chats_alone(project, monkeypa
     answer.set()
     busy.join(10)
     assert not busy.is_alive()
+
+
+def test_a_turn_dropped_without_stop_ends_its_helpers(project):
+    """The front end goes away (a closed window, Ctrl+C in a headless run) and nobody calls cancel()."""
+    s = start(project, [("fixer", [["write_file", {"path": "n.txt", "content": "n\n"}],
+                                   ["run_command", {"command": f'"{sys.executable}" -c "import time; time.sleep(30)"'}]]),
+                        ("reader", [["glob", {"pattern": "*.txt"}]])])
+    steps, began = s.ask("go"), time.monotonic()
+    for event, _data in steps:
+        if event == "tool_end":  # the reader is done, the fixer still works
+            break
+    while not (project / "n.txt").exists() and time.monotonic() - began < 10:
+        time.sleep(0.02)
+    time.sleep(0.5)
+    steps.close()
+    assert time.monotonic() - began < 15 and not s.workspace._running
+    step = next(m for m in s.history if isinstance(m, ToolMessage) and m.tool_call_id == "s0")
+    assert "[changed: n.txt" in step.content
+
+
+def test_two_agents_never_ask_at_the_same_time(project):
+    open_now, most, asked = [], [0], []
+
+    def approve(action):
+        open_now.append(1)
+        most[0] = max(most[0], len(open_now))
+        asked.append(action["host"])
+        time.sleep(0.2)
+        open_now.pop()
+        if len(asked) == 1:
+            s.workspace.cancel()  # Ctrl+C at the first question: the second one is never shown
+        return "no"
+
+    for name in ("web1", "web2"):
+        (project / ".vesper" / "agents" / f"{name}.md").write_text(f"---\nname: {name}\ndescription: d\ntools: WebFetch\n---\nx\n", encoding="utf-8")
+    s = start(project, [("web1", [["web_fetch", {"url": "https://one.test/"}]]), ("web2", [["web_fetch", {"url": "https://two.test/"}]])],
+              mode="ask", approve=approve)
+    list(s.ask("go"))
+    assert most[0] == 1 and len(asked) == 1
+
+
+def test_an_always_answer_counts_for_the_agent_that_waited_to_ask(project):
+    asked = []
+
+    def approve(action):
+        asked.append(action["host"])
+        time.sleep(0.3)
+        return "always"
+
+    for name in ("web1", "web2"):
+        (project / ".vesper" / "agents" / f"{name}.md").write_text(f"---\nname: {name}\ndescription: d\ntools: WebFetch\n---\nx\n", encoding="utf-8")
+    page = [["web_fetch", {"url": "http://localhost:9/"}]]
+    s = start(project, [("web1", page), ("web2", page)], mode="ask", approve=approve)
+    list(s.ask("go"))
+    assert len(asked) == 1
+
+
+def test_the_terminal_leaves_no_agent_waiting_for_an_answer_after_ctrl_c():
+    """Two questions were on their way when Ctrl+C came: nobody draws the second one, so nobody answers it."""
+    from vesper import tui
+
+    app = tui.App.__new__(tui.App)
+    app._stop, app._events, got = threading.Event(), queue.Queue(), []
+    asks = threading.Thread(target=lambda: got.append(app._approve_from_tool({"kind": "web", "host": "one.test"})), daemon=True)
+    asks.start()
+    app._events.get(timeout=5)
+    app._stop.set()
+    asks.join(5)
+    assert got and got[0] in ("", "no")

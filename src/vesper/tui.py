@@ -312,11 +312,17 @@ class App:
         """Called by a tool, in the agent's thread: hand the question to the main thread and wait."""
         from vesper.workspace import no_answer
 
-        if self._stop.is_set():
+        stop = self._stop
+        if stop.is_set():
             return no_answer(action)
         reply: queue.Queue = queue.Queue(maxsize=1)
         self._events.put(("approval", {"action": action, "reply": reply}))
-        return reply.get()
+        while True:
+            try:
+                return reply.get(timeout=0.2)
+            except queue.Empty:
+                if stop.is_set():  # nobody draws questions any more
+                    return no_answer(action)
 
     def question(self, action: dict) -> str:
         """The agent's question, with its options numbered; "" when the user skips it."""

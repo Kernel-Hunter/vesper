@@ -76,6 +76,12 @@ def test_found_in_the_project_the_users_folders_and_plugins(place, monkeypatch, 
     ("  tools: Read", READ),                              # not where it belongs, but plainly meant as a limit
     ("tools = Read", READ),
     ("? tools\n: Read", READ),
+    ("allowed-tools: Read", READ),
+    ("allowed_tools: Read, Bash", READ | {"run_command"}),
+    ("allowedTools: [Read]", READ),
+    ("disallowed-tools: Bash, Write, Edit", READ | {"web_fetch", "web_search"}),
+    ("permission-mode: plan", READ | {"web_fetch", "web_search"}),
+    ("tools: Bash\nallowed-tools: Read", READ),           # two answers to one question: the careful one
 ])
 def test_tools_are_never_wider_than_the_file_says(place, front, tools):
     place("app/.vesper/agents/a.md", agent(f"name: a\ndescription: d\n{front}".rstrip()))

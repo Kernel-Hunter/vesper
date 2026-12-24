@@ -2345,8 +2345,11 @@ class Session:
                     partial = void
                     yield "token", {"text": void}
                 self._log("error", detail={"error": f"{type(exc).__name__}: {exc}"[:2000]})
-            else:  # Ctrl+C, or the front end stopped listening
+                for stop in list(self.workspace._running):  # helpers that worked beside the step that failed
+                    stop()
+            else:  # Ctrl+C, or the front end stopped listening: the helpers may not know yet
                 self._log("interrupt")
+                self.workspace.cancel()
             raise
         finally:
             spent.end()

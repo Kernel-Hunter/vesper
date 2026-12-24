@@ -56,7 +56,10 @@ def _fields(text: str) -> tuple[dict[str, list[str]], bool]:
     for line in text[3:end].splitlines() if text.startswith("---") and end > 0 else []:
         line = re.sub(r"(^|\s)#.*$", "", line)
         if (at := re.match(r"([\"']?)([\w-]+)\1\s*:(?:\s(.*))?$", line)) is not None:
-            key = at[2].lower()
+            key = at[2].lower().replace("-", "").replace("_", "")
+            key = "tools" if key == "allowedtools" else key  # what skills and commands call it
+            if key in fields and key in ("tools", "disallowedtools", "permissionmode"):
+                clear = False  # said twice
             fields[key] = ["" if BLOCK.fullmatch((at[3] or "").strip()) else at[3] or ""]
         elif re.match(r"\W*(allowed[-_]?tools|disallowed[-_]?tools|tools|permission[-_]?mode)\W*([:=]|$)", line, re.I):
             clear = False
