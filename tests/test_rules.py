@@ -317,3 +317,9 @@ def test_always_saves_the_rule_without_the_redirect():
 def test_a_deny_rule_still_finds_a_command_with_a_redirect(ws):
     perm.add_guard("deny", "git push")
     assert perm.guard("deny", "run", "git push 2>&1", windows=False)
+
+
+def test_commands_that_only_read_may_have_a_quiet_redirect():
+    assert perm.is_safe("git status 2>&1", windows=False) and perm.is_safe("ls 2>/dev/null", windows=False)
+    assert not perm.is_safe("git diff 2>&1 --output=x", windows=False)
+    assert not perm.is_safe("ls 2>&1 > out", windows=False)
