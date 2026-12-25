@@ -45,16 +45,16 @@ x86_64 Linux and Windows. For the command alone, or pip, see [Install and update
 
 <table>
 <tr>
-<td width="50%"><img src="docs/images/approve.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny, and the task list beside it"><br><b>You see every change first.</b> Allow it, deny it, or allow all edits. The task list shows what is left.</td>
-<td width="50%"><img src="docs/images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote"><br><b>From a change to a pull request.</b> Tick the files, commit them on a new branch and open the request.</td>
+<td width="50%"><a href="docs/images/approve.png"><img src="docs/images/approve-close.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny, and the task list beside it"></a><br><b>You see every change first.</b> Allow it, deny it, or allow all edits. The task list shows what is left.</td>
+<td width="50%"><a href="docs/images/commit.png"><img src="docs/images/commit-close.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote"></a><br><b>From a change to a pull request.</b> Tick the files, commit them on a new branch and open the request.</td>
 </tr>
 <tr>
-<td><img src="docs/images/review.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green"><br><b>Review like on GitHub.</b> Comment on a line, or take back one file or one block.</td>
-<td><img src="docs/images/models.png" alt="The model menu: providers on the left, and models with context size and price per million tokens"><br><b>Any model, with its price.</b> Search every model your key can use, or list only the free ones.</td>
+<td><a href="docs/images/review.png"><img src="docs/images/review-close.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green"></a><br><b>Review like on GitHub.</b> Comment on a line, or take back one file or one block.</td>
+<td><a href="docs/images/models.png"><img src="docs/images/models-close.png" alt="The model menu: providers on the left, and models with context size and price per million tokens"></a><br><b>Any model, with its price.</b> Search every model your key can use, or list only the free ones.</td>
 </tr>
 <tr>
-<td><img src="docs/images/context.png" alt="The Context popup: how full the model's window is and what fills it"><br><b>Know what fills the context.</b> See each part, and choose when older messages are summarized.</td>
-<td><img src="docs/images/plugins.png" alt="Settings, Plugins: a search for review lists plugins to install"><br><b>Plugins, agents and MCP servers.</b> What was made for Claude Code works here, with any model.</td>
+<td><a href="docs/images/context.png"><img src="docs/images/context-close.png" alt="The Context popup: how full the model's window is and what fills it"></a><br><b>Know what fills the context.</b> See each part, and choose when older messages are summarized.</td>
+<td><a href="docs/images/plugins.png"><img src="docs/images/plugins-close.png" alt="Settings, Plugins: a search for review lists plugins to install"></a><br><b>Plugins, agents and MCP servers.</b> What was made for Claude Code works here, with any model.</td>
 </tr>
 </table>
 
