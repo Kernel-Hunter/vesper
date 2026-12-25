@@ -18,7 +18,7 @@ export function blankMsg(role: Msg['role']): Msg {
 export function parseTasks(text: unknown): Task[] {
   if (typeof text !== 'string') return []
   return text.split('\n').flatMap((line): Task[] => {
-    const m = /^\s*(?:[-*]\s*|\d+[.)]\s*)?\[(.?)\]\s*(.+)$/.exec(line)
+    const m = /^\s*(?:[-*]\s*|\d+[.)]\s*)?(?:\[(?=.?\])|(?=[xX>~]\]))(.?)\]\s*(.+)$/.exec(line)
     const body = (m ? m[2]! : line.replace(/^[\s\-*]+/, '')).trim()
     if (!body) return []
     const mark = m ? m[1]!.toLowerCase() : ' '
