@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ToolStep } from '../store/store'
-import { changedFiles, diffStats, withoutChanged } from './diffStats'
+import { argsDiff, changedFiles, diffStats, withoutChanged } from './diffStats'
 
 const step = (over: Partial<ToolStep>): ToolStep => ({ id: '1', name: 'edit_file', args: {}, at: 0, n: 0, ok: true, output: 'ok', ...over })
 
@@ -37,4 +37,11 @@ describe('withoutChanged', () => {
     expect(withoutChanged('Interrupted by the user [changed: a.py +1 -0]')).toBe('Interrupted by the user')
     expect(withoutChanged('I wrote\n[changed: a.py +1 -0]')).toBe('I wrote\n[changed: a.py +1 -0]')
   })
+})
+
+it('does not count the lines that an edit only repeats', () => {
+  const edit = (old_string: string, new_string: string): string => argsDiff({ name: 'edit_file', args: { old_string, new_string } } as never)
+  expect(edit('    return a + b\n', '    return a + b\n\n\ndef sub(a, b):\n    return a - b\n')).toBe('     return a + b\n+\n+\n+def sub(a, b):\n+    return a - b')
+  expect(edit('a\nb\nc', 'a\nB\nc')).toBe(' a\n-b\n+B\n c')
+  expect(edit('a\na', 'a')).toBe(' a\n-a')
 })
