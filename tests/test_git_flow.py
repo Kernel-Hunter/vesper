@@ -1,4 +1,5 @@
 """From a change to a pull request without leaving the app: choose files, a branch, a message, the request. Offline."""
+import os
 import json
 import subprocess
 from types import SimpleNamespace
@@ -92,9 +93,9 @@ def test_a_file_taken_out_of_git_is_not_put_back_in(repo):  # noqa: F811
 
 def test_many_long_names_fit(repo):  # noqa: F811
     """Windows allows 32,767 characters for a whole command."""
-    folder = repo / ("a_long_folder_name_" * 5)
+    folder = repo / "a_long_folder_name"  # every path stays under the 260 characters that git takes on Windows
     folder.mkdir()
-    names = [f"{folder.name}/{'n' * 80}{n}.txt" for n in range(300)]
+    names = [f"{folder.name}/{'n' * 60}{n}.txt" for n in range(450)]
     for name in names:
         (repo / name).write_text("x\n")
     calls = []
@@ -105,7 +106,7 @@ def test_many_long_names_fit(repo):  # noqa: F811
         return real(command, **kw)
     subprocess.run = run
     try:
-        assert "Committed 300 files" in sur.commit_all(repo, "Many", names)
+        assert "Committed 450 files" in sur.commit_all(repo, "Many", names)
     finally:
         subprocess.run = real
     assert max(calls) < 2000 and len(calls) < 30
@@ -161,19 +162,23 @@ def test_what_git_cannot_tell_is_not_called_committed(repo, monkeypatch):  # noq
 
 
 def test_each_file_gets_its_own_change(repo):  # noqa: F811
+    odd = "weird é.txt" if os.name == "nt" else 'we"ird é.txt'
     (repo / "b.txt").write_text("b\n")
     (repo / "c.txt").write_text("c\n")
-    (repo / 'we"ird é.txt').write_text("w\n")
+    (repo / odd).write_text("w\n")
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "More")
-    (repo / "a.txt").unlink()
-    (repo / "a.txt").symlink_to("b.txt")  # git lists two changes for it
+    if os.name != "nt":  # a link needs special rights there
+        (repo / "a.txt").unlink()
+        (repo / "a.txt").symlink_to("b.txt")  # git lists two changes for it
     (repo / "b.txt").write_text("edited b\n")
     (repo / "c.txt").write_text("c\n")  # only touched
-    (repo / 'we"ird é.txt').write_text("edited w\n")
+    (repo / odd).write_text("edited w\n")
     files = {f["path"]: f["diff"] for f in sur.diffs(repo)["files"]}
-    assert "+edited b" in files["b.txt"] and "+edited b" not in files["a.txt"] and "+b.txt" in files["a.txt"]
-    assert "+edited w" in files['we"ird é.txt'] and "c.txt" not in files
+    assert "+edited b" in files["b.txt"]
+    if os.name != "nt":
+        assert "+edited b" not in files["a.txt"] and "+b.txt" in files["a.txt"]
+    assert "+edited w" in files[odd] and "c.txt" not in files
 
 
 def test_a_separate_copy_shows_all_it_holds(repo):  # noqa: F811
@@ -194,9 +199,9 @@ def test_looking_and_writing_start_no_program_of_the_repository(repo, tmp_path):
     script.chmod(0o755)
     git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     git(repo, "commit", "-q", "--allow-empty", "-m", "Next")
-    head = subprocess.run(["git", "cat-file", "commit", "HEAD"], cwd=repo, capture_output=True, text=True).stdout
-    signed = head.replace("\n\n", "\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n\n", 1)
-    sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=repo, input=signed, capture_output=True, text=True).stdout.strip()
+    head = subprocess.run(["git", "cat-file", "commit", "HEAD"], cwd=repo, capture_output=True).stdout  # bytes: text would get CRLF on Windows
+    signed = head.replace(b"\n\n", b"\ngpgsig -----BEGIN PGP SIGNATURE-----\n x\n -----END PGP SIGNATURE-----\n\n", 1)
+    sha = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=repo, input=signed, capture_output=True).stdout.decode().strip()
     git(repo, "update-ref", "HEAD", sha)
     git(repo, "config", "log.showSignature", "true")
     git(repo, "config", "gpg.program", str(script))
