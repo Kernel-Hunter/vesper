@@ -15,7 +15,7 @@ Vesper lee, busca y edita archivos, ejecuta comandos cuando se lo permites y se 
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
@@ -149,7 +149,7 @@ Cada paso se guarda en cuanto termina, de modo que detener una respuesta, un fal
 
 ## Aplicación de escritorio
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 La aplicación de escritorio hace el mismo trabajo, con una ventana alrededor. Arranca en tu carpeta personal; elige un proyecto con el botón de carpeta de la barra superior. Cada llamada a una herramienta aparece en línea, y antes de cualquier cambio verás un diff con colores y los botones Allow, Always allow y Deny. El botón Review de la barra superior lista todos los archivos que cambió la conversación, cada uno comparado con lo que contenía antes de que la conversación lo tocara por primera vez; Revert file deja un archivo como estaba. Varias conversaciones pueden ejecutarse a la vez, cada una en su carpeta, y la barra lateral lista todas las conversaciones guardadas, tanto de la aplicación como de la terminal.
 

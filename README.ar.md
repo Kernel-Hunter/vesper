@@ -15,7 +15,7 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
@@ -149,7 +149,7 @@ vesper logs --json        # one JSON object per event, for scripts
 
 ## تطبيق سطح المكتب
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 يؤدي تطبيق سطح المكتب العمل نفسه، لكن داخل نافذة. يبدأ في مجلدك الشخصي؛ اختر مشروعًا بزر المجلد في الشريط العلوي. يظهر كل استدعاء أداة داخل المحادثة، وقبل أي تغيير ترى diff ملوّنًا مع أزرار Allow وAlways allow وDeny. يعرض زر Review في الشريط العلوي كل الملفات التي غيّرتها المحادثة، كلًا منها مقارنًا بمحتواه قبل أن تلمسه المحادثة أول مرة؛ ويعيد Revert file ملفًا واحدًا إلى ما كان عليه. يمكن تشغيل عدة محادثات في وقت واحد، كل منها في مجلدها، ويسرد الشريط الجانبي كل المحادثات المحفوظة، من التطبيق ومن الطرفية.
 

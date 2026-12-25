@@ -15,7 +15,7 @@ Vesper читает, ищет и редактирует файлы, выполн
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
@@ -149,7 +149,7 @@ vesper logs --json        # one JSON object per event, for scripts
 
 ## Приложение для рабочего стола
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 Приложение для рабочего стола делает ту же работу, только в окне. Оно запускается в вашей домашней папке; проект выбирается кнопкой с папкой на верхней панели. Каждый вызов инструмента показывается прямо в диалоге, а перед любым изменением вы видите цветной diff и кнопки Allow, Always allow и Deny. Кнопка Review на верхней панели перечисляет все файлы, изменённые в диалоге, каждый в сравнении с тем, что в нём было до первого обращения диалога; Revert file возвращает один файл в прежнее состояние. Несколько диалогов могут работать одновременно, каждый в своей папке, а боковая панель показывает все сохранённые диалоги, и из приложения, и из терминала.
 

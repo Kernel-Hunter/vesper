@@ -15,7 +15,7 @@ Vesper 可以读取、搜索和编辑文件，在你允许时运行命令，也�
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
@@ -149,7 +149,7 @@ vesper logs --json        # one JSON object per event, for scripts
 
 ## 桌面应用
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 桌面应用做的是同样的工作，只是外面多了一个窗口。它从你的主文件夹启动；用顶栏的文件夹按钮选择项目。每次工具调用都会内联显示，在任何修改之前会给出带颜色的 diff，以及 Allow、Always allow 和 Deny 按钮。顶栏的 Review 按钮会列出对话修改过的所有文件，每个文件都与对话第一次触碰它之前的内容对比，Revert file 可以把单个文件恢复原样。多个对话可以同时运行，各自在自己的文件夹中；侧边栏列出所有已保存的对话，无论来自应用还是终端。
 

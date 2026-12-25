@@ -6,24 +6,36 @@
 
 # Vesper
 
-**An AI coding agent for your terminal, with a desktop app.**
+**An open source coding agent for your desktop and your terminal, with any model you like.**
 
-Vesper reads, searches and edits files, runs commands when you allow it, and moves between
-folders and projects when you ask. It can plan before it acts, keeps a task list for longer
-jobs, and can undo what it changed. Every conversation is saved, so you can resume it later
-and see exactly what the agent did. Use it with 17 model providers, or local models through Ollama.
+Vesper reads your project, edits files and runs your tests. It asks before every change unless
+you tell it not to, and one undo takes the change back. Use 14 cloud providers with your own key, free models
+included, or a model on your own computer.
 
 [![tests](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml/badge.svg)](https://github.com/Kernel-Hunter/vesper/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/Kernel-Hunter/vesper?color=8b7cff)](https://github.com/Kernel-Hunter/vesper/releases/latest)
-[![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
-![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
-[![Emerging in Awesome AI Agents](https://img.shields.io/badge/Emerging_in-Awesome_AI_Agents-0969da)](https://nipunaranasinghe.github.io/awesome-ai-agents/#emerging?q=Vesper)
+[![release](https://img.shields.io/github/v/release/Kernel-Hunter/vesper?color=ee7f4b)](https://github.com/Kernel-Hunter/vesper/releases/latest)
+[![license: MIT](https://img.shields.io/badge/license-MIT-555)](LICENSE)
 
-[Install](#install) · [Quick start](#quick-start) · [Sessions and logs](#sessions-and-logs) · [Desktop app](#desktop-app) · [Models](#models) · [Safety](#safety) · [Contributing](#contributing)
+[Download](https://github.com/Kernel-Hunter/vesper/releases/latest) · [Quick start](#quick-start) · [Desktop app](#desktop-app) · [Models](#models) · [Safety](#safety) · [Roadmap](docs/ROADMAP.md) · [Contributing](#contributing)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+
+<sub>A real run with a free model. The waits are sped up.</sub>
 
 </div>
+
+## Why Vesper
+
+- **Any model, and a next one.** OpenAI, Claude, Gemini, DeepSeek, Mistral and nine more, or Ollama
+  and LM Studio offline. When one runs out of credits, the next one repeats the step and the work goes on.
+- **You see it first.** Every edit is a diff and every command its exact line, with Allow and Deny.
+  [Rules](#safety) say what never needs a question and what is never allowed.
+- **Undo that covers commands too.** In a git repository it also brings back what an `rm` or a formatter changed.
+- **From a change to a pull request.** Read the diff, tick the files, commit them on a new branch and open the
+  request, all in the side panel.
+- **Few tokens.** The prompt and all tools take about 2,600, and what the provider has cached is
+  [used again](#token-use).
+- **What you have already works.** MCP servers, `AGENTS.md`, and the plugins, skills, agents and hooks made for Claude Code.
 
 ## Install
 
@@ -75,38 +87,14 @@ To remove the command: `uv tool uninstall vesper-agent`.
 
 </details>
 
-### Updates
-
-Vesper looks for a new release once a day and updates itself, like most apps. The terminal
-app tells you when one is out and installs it when you quit, so the next start runs the new
-version; `vesper update` (or `/update` in a session) installs it right away. The desktop app
-downloads the new build, checks it against the release's `SHA256SUMS.txt`, and puts it in
-place when you quit, or at once with **Restart now**. Turn this off with `/update auto off`
-or under Settings → Updates; you are still told when a new version is out. Set
-`VESPER_NO_UPDATE_CHECK=1` to skip the check entirely. Copies installed with pip or from a
-clone are not touched: update them the way you installed them. Versions before 0.43.0 have
-no updater, so run the install command once more to get it.
-
-### A request for a GitHub star
-
-Vesper asks for a GitHub star once and then stays quiet. The desktop app shows a small card
-after real use (your third launch with a little use, or about a minute of active use). It
-never appears on a first launch, while an answer is streaming, over a dialog or while you are
-typing, stays about nine seconds, and offers **Remind me later** (it comes back once, after
-three more launches or three days). **Not now**, Esc, the star button or a second timeout end
-it for good. The button opens the project page in your browser; a star can only be given on
-GitHub. In the terminal there is one dim line after your fifth session, only when the output
-is a terminal and never in print or JSON mode, CI or a pipe; `VESPER_NO_STAR_HINT=1` turns it
-off. **Star on GitHub** stays in Settings and, on macOS, in the Help menu. The only record is
-a counter on your computer (`vesper.star` in the app's local storage, `cache/star.json` for
-the terminal). Nothing is sent anywhere and the card makes no network request.
-
 ## Quick start
 
 ```bash
 cd ~/projects/my-app
 vesper
 ```
+
+<img src="docs/terminal.gif" alt="The terminal app: Vesper finds why two tests fail, shows the edits, waits for a yes, and /undo puts the file back" width="760">
 
 The first run asks which model to use and, for cloud providers, your API key (typed
 hidden and stored only on your computer). Then describe what you want:
@@ -825,7 +813,7 @@ Searches leave out what `.gitignore` leaves out. To search an ignored folder, na
 
 ## Desktop app
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 The desktop app does the same work with a window around it. It starts in your home folder;
 pick a project with the folder button in the top bar. The `+` button next to the message box
@@ -903,6 +891,8 @@ what is left to push, the separate copy, the instructions, the memory and the ch
 servers says how many work. Changes lists what git sees since the last commit, whether
 Vesper, a command or you changed it. Tasks has the task list, and Background tasks the commands
 still running, each with a stop button.
+
+<img src="docs/review.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green" width="760">
 
 You can go from a change to a pull request in that panel. Click a file to read its diff. Press
 Commit…, tick the files that belong together, and commit them here or on a new branch. Pull
@@ -1037,6 +1027,32 @@ An agent that can edit files and run commands should be boring about permissions
   with Node.js disabled.
 
 Found a security problem? Please report it privately, see [SECURITY.md](SECURITY.md).
+
+## Updates
+
+Vesper looks for a new release once a day and updates itself, like most apps. The terminal
+app tells you when one is out and installs it when you quit, so the next start runs the new
+version; `vesper update` (or `/update` in a session) installs it right away. The desktop app
+downloads the new build, checks it against the release's `SHA256SUMS.txt`, and puts it in
+place when you quit, or at once with **Restart now**. Turn this off with `/update auto off`
+or under Settings → Updates; you are still told when a new version is out. Set
+`VESPER_NO_UPDATE_CHECK=1` to skip the check entirely. Copies installed with pip or from a
+clone are not touched: update them the way you installed them. Versions before 0.43.0 have
+no updater, so run the install command once more to get it.
+
+## A request for a GitHub star
+
+Vesper asks for a GitHub star once and then stays quiet. The desktop app shows a small card
+after real use (your third launch with a little use, or about a minute of active use). It
+never appears on a first launch, while an answer is streaming, over a dialog or while you are
+typing, stays about nine seconds, and offers **Remind me later** (it comes back once, after
+three more launches or three days). **Not now**, Esc, the star button or a second timeout end
+it for good. The button opens the project page in your browser; a star can only be given on
+GitHub. In the terminal there is one dim line after your fifth session, only when the output
+is a terminal and never in print or JSON mode, CI or a pipe; `VESPER_NO_STAR_HINT=1` turns it
+off. **Star on GitHub** stays in Settings and, on macOS, in the Help menu. The only record is
+a counter on your computer (`vesper.star` in the app's local storage, `cache/star.json` for
+the terminal). Nothing is sent anywhere and the card makes no network request.
 
 ## How it works
 
