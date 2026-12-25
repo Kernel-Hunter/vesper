@@ -204,11 +204,13 @@ def test_task_list_tool(proj):
     want = [("read", "done"), ("fix", "active"), ("test", "pending"), ("tell", "pending")]
     tool = next(t for t in ws.tools() if t.name == "update_tasks")
     assert tool.args["tasks"]["type"] == "string"  # what the model is told stays one short string
-    for sent in (as_json, json.dumps(as_json), json.dumps(as_json, indent=2), json.dumps({"todos": as_json})):
+    for sent in (as_json, json.dumps(as_json), json.dumps(as_json, indent=2), json.dumps({"todos": as_json}),
+                 str(as_json), str({"todos": as_json})):  # some models write a list as Python does
         ws.tasks = []
         assert "1 of 4" in tool.invoke({"tasks": sent})
         assert [(t["text"], t["status"]) for t in ws.tasks] == want
-    for sent, first in ((json.dumps([{"subject": "A"}]), "A"), (json.dumps({"tasks": "a\nb"}), "a"), ('[{"odd": 1}]', '[{"odd": 1}]')):
+    for sent, first in ((json.dumps([{"subject": "A"}]), "A"), (json.dumps({"tasks": "a\nb"}), "a"), ('[{"odd": 1}]', '[{"odd": 1}]'),
+                        ("['Don\\'t break', 'B']", "Don't break"), ("['broken", "['broken"), ("['a', open('x')]", "['a', open('x')]")):
         ws.update_tasks(sent)
         assert ws.tasks[0]["text"] == first  # never an empty list
     ws.update_tasks("[ ] keep [brackets] as they are")

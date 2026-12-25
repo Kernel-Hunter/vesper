@@ -16,6 +16,7 @@ Tool errors come back as text starting with "Error:" so the model can recover.
 
 from __future__ import annotations
 
+import ast
 import atexit
 import difflib
 import fnmatch
@@ -173,16 +174,19 @@ _MARKS = {"done": "x", "completed": "x", "complete": "x", "active": ">", "in_pro
 
 
 def as_lines(value) -> str:
-    """One item per line. Many models send such a list as JSON, the way other agents' tools want it.
+    """One item per line. Many models send such a list as JSON, the way other agents' tools want it, or as Python writes it.
     What is not understood comes back as it was sent, never as nothing."""
     sent = value
     if isinstance(value, str):
-        if not value.lstrip().startswith(("[{", '["', "[\n", '{"')):
+        if not value.lstrip().startswith(("[{", '["', "['", "[\n", '{"', "{'")):
             return value
         try:
             value = json.loads(value)
         except ValueError:
-            return value
+            try:
+                value = ast.literal_eval(value.strip())  # a list as Python writes it; only plain values, nothing runs
+            except (ValueError, SyntaxError, MemoryError, RecursionError):
+                return value
     if isinstance(value, dict):  # {"tasks": [...]}
         value = next((v for v in value.values() if isinstance(v, list)), None) or value.get("tasks") or value.get("todos") or [value]
     if isinstance(value, str):
