@@ -15,11 +15,11 @@ Vesper lit, recherche et modifie des fichiers, exécute des commandes quand vous
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+<img src="docs/images/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
-> Traduction condensée. Le README en anglais, [README.md](README.md), est la version complète et de référence. Vesper est en beta.
+> Traduction condensée. Le README en anglais, [README.md](README.md) + [docs](docs/README.md), est la version complète et de référence. Vesper est en beta.
 
 ## Installation
 
@@ -149,7 +149,7 @@ Chaque étape est enregistrée dès qu'elle se termine : arrêter une réponse, 
 
 ## Application de bureau
 
-<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
+<img src="docs/images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 L'application de bureau fait le même travail, avec une fenêtre autour. Elle démarre dans votre dossier personnel ; choisissez un projet avec le bouton de dossier de la barre du haut. Chaque appel d'outil s'affiche en ligne, et avant toute modification vous voyez un diff en couleurs avec les boutons Allow, Always allow et Deny. Le bouton Review de la barre du haut liste tous les fichiers modifiés par la conversation, chacun comparé à son contenu avant que la conversation n'y touche pour la première fois ; Revert file remet un fichier comme il était. Plusieurs conversations peuvent tourner en même temps, chacune dans son dossier, et la barre latérale liste toutes les conversations enregistrées, celles de l'application comme celles du terminal.
 

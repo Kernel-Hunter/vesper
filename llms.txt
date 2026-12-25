@@ -10,7 +10,8 @@ Install (Windows PowerShell): `irm https://raw.githubusercontent.com/Kernel-Hunt
 
 ## Links
 
-- [README](https://github.com/Kernel-Hunter/vesper/blob/main/README.md): install, quick start, sessions and logs, models, safety
+- [README](https://github.com/Kernel-Hunter/vesper/blob/main/README.md): what it is, install, screenshots
+- [Docs](https://github.com/Kernel-Hunter/vesper/blob/main/docs/README.md): terminal app, desktop app, models, safety, plugins, sessions and logs
 - [Releases](https://github.com/Kernel-Hunter/vesper/releases/latest)
 - [Roadmap](https://github.com/Kernel-Hunter/vesper/blob/main/docs/ROADMAP.md)
 - [Contributing](https://github.com/Kernel-Hunter/vesper/blob/main/CONTRIBUTING.md)

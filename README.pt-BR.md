@@ -15,11 +15,11 @@ O Vesper lê, pesquisa e edita arquivos, executa comandos quando você permite e
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+<img src="docs/images/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
-> Tradução resumida. O README em inglês, [README.md](README.md), é a versão completa e de referência. O Vesper está em beta.
+> Tradução resumida. O README em inglês, [README.md](README.md) + [docs](docs/README.md), é a versão completa e de referência. O Vesper está em beta.
 
 ## Instalação
 
@@ -149,7 +149,7 @@ Cada passo é salvo assim que termina, então interromper uma resposta, uma falh
 
 ## Aplicativo de desktop
 
-<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
+<img src="docs/images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 O aplicativo de desktop faz o mesmo trabalho, com uma janela em volta. Ele abre na sua pasta pessoal; escolha um projeto com o botão de pasta na barra superior. Cada chamada de ferramenta aparece em linha, e antes de qualquer alteração você vê um diff colorido com os botões Allow, Always allow e Deny. O botão Review na barra superior lista todos os arquivos que a conversa alterou, cada um comparado com o que continha antes de a conversa tocar nele pela primeira vez; Revert file devolve um arquivo ao que era. Várias conversas podem rodar ao mesmo tempo, cada uma na sua pasta, e a barra lateral lista todas as conversas salvas, tanto do aplicativo quanto do terminal.
 
