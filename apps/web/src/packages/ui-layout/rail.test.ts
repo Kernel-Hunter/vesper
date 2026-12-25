@@ -52,6 +52,7 @@ describe('the cards beside a chat', () => {
     expect([git(), git({ upstream: false }), git({ own: 0 }), git({ branch: 'main' }), git({ web: '' }), git({ branch: '' })].map(canOpenPull)).toEqual([true, true, false, false, false, false])
   })
   it('makes a branch name of a title', () => {
+    expect(suggestBranch('Remove stale content, update text, and document add')).toBe('remove-stale-content-update-text-and') // whole words
     expect(['Fix the login (again)', 'New chat', 'Été à Paris', '日本', 'x'.repeat(60)].map(suggestBranch)).toEqual(['fix-the-login-again', '', 'ete-a-paris', '', 'x'.repeat(40)])
   })
 })

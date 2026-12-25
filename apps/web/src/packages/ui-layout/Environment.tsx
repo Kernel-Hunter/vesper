@@ -143,7 +143,7 @@ export function Environment() {
   return <aside className="environment" aria-label="Chat details">
     <Place workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
     {info && <ServersLine servers={info.servers} />}
-    <Changes key={`${chatId} ${workspace}`} folder={workspace} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
+    <Changes key={workspace} folder={workspace} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
     {tasks.length > 0 && <Tasks tasks={tasks} />}
     {!!info?.running.length && <Background chatId={chatId} running={info.running} reload={() => window.dispatchEvent(new Event('vesper:git-changed'))} />}
   </aside>

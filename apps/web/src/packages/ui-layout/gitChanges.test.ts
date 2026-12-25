@@ -143,3 +143,15 @@ it('offers no new branch in a separate copy, which has its own', async () => {
   await click('Commit…')
   expect(button('New branch…')).toBeUndefined()
 })
+
+it('names the files that are still in it, until the user writes something', async () => {
+  await show(state([file('a.ts'), file('b.ts'), file('c.ts')]), 'New chat')
+  const pick = (path: string): Promise<void> => act(async () => { (document.querySelector(`[aria-label="Commit ${path}"]`) as HTMLElement).click() })
+  await click('Commit…')
+  expect(field('commit-message').value).toBe('Update a.ts and 2 more')
+  await pick('a.ts')
+  expect(field('commit-message').value).toBe('Update b.ts and 1 more')
+  await type('commit-message', 'Mine')
+  await pick('b.ts')
+  expect(field('commit-message').value).toBe('Mine')
+})

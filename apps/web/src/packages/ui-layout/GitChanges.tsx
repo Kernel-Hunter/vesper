@@ -78,6 +78,14 @@ export function Changes({ folder, git, chatFiles, pull, busy, title, uncertain }
   const pushable = !!git?.remote && !!git.branch && (!git.upstream || git.ahead > 0) && !git.worktree
   const off = busy || !!working
 
+  /** Takes a file out of the commit or puts it back; a message nobody touched keeps naming the right files. */
+  const take = (path: string): void => {
+    const next = new Set(left)
+    if (!next.delete(path)) next.add(path)
+    const words = (out: Set<string>): string => suggestMessage(open.filter(f => !out.has(f.path)), title)
+    if (message === words(left) || !message) setMessage(words(next))
+    setLeft(next)
+  }
   const commit = async (push: boolean): Promise<void> => {
     if (off || !message.trim() || !number || (branch !== null && !branch.trim())) return
     setWorking('Committing…')
@@ -106,7 +114,12 @@ export function Changes({ folder, git, chatFiles, pull, busy, title, uncertain }
       {count > 0 && <button type="button" className="rail-review" title="Review changes" onClick={() => review()}><Icon name="diff" size={16} /><Lines add={add} del={del} /></button>}
       {form === null && <span className="rail-next">
         {uncommitted > 0 && <button type="button" className="btn sm ghost" disabled={off || !!git?.blocked}
-          onClick={() => { setMessage(suggestMessage(open, title)); setForm('commit') }}>Commit…</button>}
+          onClick={() => {
+            const secret = open.filter(f => f.secret).map(f => f.path)
+            setLeft(new Set(secret))
+            setMessage(suggestMessage(open.filter(f => !f.secret), title))
+            setForm('commit')
+          }}>Commit…</button>}
         {pushable && <button type="button" className="btn sm ghost" disabled={off} title={`Send ${git!.branch} to ${git!.web || 'origin'}`}
           onClick={() => { setWorking('Pushing…'); void gitAction('push', undefined, { folder }).finally(() => setWorking('')) }}>{working || 'Push'}</button>}
         {git && !pull && canOpenPull(git) && <button type="button" className="btn sm ghost" disabled={off}
@@ -149,8 +162,8 @@ export function Changes({ folder, git, chatFiles, pull, busy, title, uncertain }
     </form></Presence>
     {listed.length ? <ul className="rail-files">{shown.map(f => {
       const [name, place] = splitPath(f.path)
-      return <li key={f.path}>{choosing && !f.committed && <input type="checkbox" className="rail-pick" aria-label={`Commit ${f.path}`} checked={!left.has(f.path)} disabled={!!working}
-        onChange={() => setLeft(old => { const next = new Set(old); if (!next.delete(f.path)) next.add(f.path); return next })} />}
+      return <li key={f.path}>{choosing && !f.committed && <input type="checkbox" className="rail-pick" aria-label={`Commit ${f.path}`} title={f.secret ? 'This file looks like it holds secrets' : undefined} checked={!left.has(f.path)} disabled={!!working}
+        onChange={() => take(f.path)} />}
         <button type="button" className="rail-row" title={`${f.path}\nReview changes`} onClick={() => review(f.path)}>
           <span className={`rail-status ${f.status}`} role="img" aria-label={f.status}>{f.status[0]!.toUpperCase()}</span>
           <span className="rail-label">{name}{place && <small>{place}</small>}</span><Lines add={f.add} del={f.del} /></button></li>

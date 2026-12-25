@@ -53,7 +53,10 @@ export function suggestMessage(files: GitFile[], title: string): string {
 /** A branch name from what a chat is about: "Fix the login (again)" is "fix-the-login-again". */
 export function suggestBranch(title: string): string {
   const said = title.trim() === 'New chat' ? '' : title
-  return said.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '')
+  const slug = said.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  if (slug.length <= 40) return slug
+  const end = slug.lastIndexOf('-', 40) // no half words
+  return slug.slice(0, end > 0 ? end : 40)
 }
 
 /** What deleting a separate copy takes with it. `lost`: changed files and commits that are nowhere else. */

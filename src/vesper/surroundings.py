@@ -45,7 +45,7 @@ def _start(repo: Path, base: str = "") -> str:
 
 def changes(repo: Path, base: str = "") -> dict:
     """Everything that differs from the last commit, whoever changed it; in a separate copy, from the
-    branch it started on. {"files": [{path, status, add, del, committed}], "add", "del", "count", "uncommitted", "failed"}"""
+    branch it started on. {"files": [{path, status, add, del, committed, secret}], "add", "del", "count", "uncommitted", "failed"}"""
     since = _start(repo, base)
     options = ("--no-renames", "--no-ext-diff", "--no-textconv", "-z", since, "--")
     files: dict[str, dict] = {}
@@ -76,7 +76,8 @@ def changes(repo: Path, base: str = "") -> dict:
         count = _lines(repo / path) if n < MAX_NEW else None
         files[path] = {"path": path, "status": "added", "add": count, "del": 0 if count is not None else None}
     waiting = _uncommitted(repo) if since not in ("HEAD", EMPTY_TREE) else set(files)
-    listed = [{**f, "committed": f["path"] not in waiting} for f in sorted(files.values(), key=lambda f: f["path"].lower())]
+    listed = [{**f, "committed": f["path"] not in waiting,
+               "secret": f["status"] == "added" and _private(repo / f["path"])} for f in sorted(files.values(), key=lambda f: f["path"].lower())]
     return {"files": listed[:MAX_FILES], "count": len(listed), "add": sum(f["add"] or 0 for f in listed),
             "del": sum(f["del"] or 0 for f in listed), "uncommitted": len(gitnet.dirty(repo)), "failed": failed}
 

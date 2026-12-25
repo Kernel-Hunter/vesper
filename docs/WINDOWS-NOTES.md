@@ -17,6 +17,7 @@ The Changes part of the side panel can commit chosen files, make a branch and op
 - [ ] New branch… in the commit form: the commit lands on the new branch and `main` stays where it was.
 - [ ] * Commit and push, then Pull request… with GitHub's `gh` signed in: the request opens on GitHub with your title and text, and shows up in the panel. Without `gh` installed the message says where to get it.
 - [ ] Write it for me fills in the message, for a commit and for a pull request.
+- [ ] A new `.env` starts unticked in the commit form. Tick it and commit: Vesper refuses and the form stays open.
 - [ ] A click on a file in the panel opens Review changes at that file, under Uncommitted. Switch to This chat: the same file stays selected.
 
 ## 0.62.0

@@ -47,6 +47,8 @@ MAX_AUDIO_BYTES = 8 * 1024 * 1024
 MAX_ATTACHMENTS = 20
 STOP_GRACE_S = 1.5  # after Stop, how long the answer may take to finish cleanly before it is cut
 STOP_WAIT_S = 95  # how long a new message waits for a stopped answer's model call to return: a silent one ends after providers.SILENCE_S
+WRITE_WAIT_S = 120  # how long a commit message may take; the user is looking at the form and can write it
+WRITE_WAIT_LOCAL_S = 300  # a local model may have to load first
 MAX_MODEL_LEN = 200
 MAX_KEY_LEN = 500
 AGENT_MODES = ("ask", "auto-edit", "yolo", "plan")
@@ -1040,11 +1042,22 @@ class Engine:
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
         asked = [SystemMessage(COMMIT_PROMPT if kind == "commit" else PULL_PROMPT), HumanMessage(what)]
-        try:
-            said = "".join(text_of(p.content) for p in _pieces(self.small_llm() or self.llm(), asked))
-        except Exception as exc:  # noqa: BLE001 - the user can still write it
-            raise HTTPException(502, friendly_error(exc, self.settings["provider"])) from exc
-        title, body = surroundings.clean_message(said)
+        got: dict = {}
+
+        def ask() -> None:
+            try:
+                got["text"] = "".join(text_of(p.content) for p in _pieces(self.small_llm() or self.llm(), asked))
+            except Exception as exc:  # noqa: BLE001 - the user can still write it
+                got["error"] = exc
+        worker = threading.Thread(target=ask, daemon=True)
+        worker.start()
+        provider = self.settings["small_provider"] or self.settings["provider"]
+        worker.join(WRITE_WAIT_LOCAL_S if prov.PROVIDERS[provider].local else WRITE_WAIT_S)
+        if not got:
+            raise HTTPException(504, "The model took too long. Write it yourself, or try again.")
+        if "error" in got:
+            raise HTTPException(502, friendly_error(got["error"], provider)) from got["error"]
+        title, body = surroundings.clean_message(got["text"])
         if not title:
             raise HTTPException(502, "The model gave no text. Write it yourself, or try again.")
         return {"title": title, "body": body}

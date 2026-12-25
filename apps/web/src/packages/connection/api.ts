@@ -213,7 +213,7 @@ export interface Usage {
 export interface ChangedFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number; del: number; diff: string; binary: boolean }
 export interface Checkpoint { turn: string; text: string; time: number; files: Omit<ChangedFile, 'diff' | 'binary'>[] }
 export interface CheckState { folder: string; command: string; suggestion: string }
-export interface GitFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number | null; del: number | null; committed?: boolean }
+export interface GitFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number | null; del: number | null; committed?: boolean; secret?: boolean }
 /** Git beside a chat. `changes` is what differs from the last commit, whoever changed it (in a separate copy: from
  *  the branch it started on). `lost` is [uncommitted files, unmerged commits], `own` the commits the default branch does not have. */
 export interface GitState {

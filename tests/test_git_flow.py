@@ -49,6 +49,13 @@ def test_a_secret_stops_the_commit_only_when_it_is_chosen(repo):  # noqa: F811
     assert "Committed 1 file" in sur.commit_all(repo, "x", ["a.txt"])
 
 
+def test_files_with_secrets_are_marked(repo):  # noqa: F811
+    (repo / ".env").write_text("KEY=1\n")
+    (repo / "b.txt").write_text("b\n")
+    (repo / "a.txt").write_text("new\n")
+    assert {f["path"]: f["secret"] for f in sur.changes(repo)["files"]} == {".env": True, "b.txt": False, "a.txt": False}
+
+
 def test_a_commit_a_hook_refuses_leaves_the_index_alone(repo):  # noqa: F811
     hook = repo / ".git/hooks/pre-commit"
     hook.parent.mkdir(exist_ok=True)
@@ -389,3 +396,22 @@ def test_a_commit_never_lands_in_another_folder(make_client, server, repo, tmp_p
     assert r.status_code == 200 and head_files(repo) == ["a.txt"] and state(other) == ["?? theirs.txt"]
     r = client.post("/api/chats/c1/git", json={"action": "commit", "name": "Mine", "folder": str(other)})
     assert r.status_code == 409 and "another folder" in r.json()["detail"] and state(other) == ["?? theirs.txt"]
+
+
+def test_a_model_that_stays_silent_is_given_up(make_client, server, repo, monkeypatch):  # noqa: F811
+    import threading
+
+    engine = server.Engine()
+    client = make_client(engine=engine)
+    (repo / "a.txt").write_text("new\n")
+    over = threading.Event()
+
+    def never(prompt):
+        over.wait(20)
+        yield from ()
+    monkeypatch.setattr(engine, "small_llm", lambda: SimpleNamespace(stream=never))
+    monkeypatch.setattr(server, "WRITE_WAIT_S", 0.2)
+    monkeypatch.setattr(server, "WRITE_WAIT_LOCAL_S", 0.2)
+    r = client.post("/api/git-message", json={"folder": str(repo), "kind": "commit", "files": ["a.txt"]})
+    over.set()
+    assert r.status_code == 504 and "took too long" in r.json()["detail"]
