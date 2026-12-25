@@ -43,6 +43,8 @@ x86_64 Linux and Windows. For the command alone, or pip, see [Install and update
 
 ## The desktop app
 
+<img src="docs/images/desktop.png" alt="The desktop app after a task: chats grouped by project on the left, the answer with its finished task list and edited files, and a side panel with the branch, the changes and the tasks" width="880">
+
 <table>
 <tr>
 <td width="50%"><a href="docs/images/approve.png"><img src="docs/images/approve-close.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny, and the task list beside it"></a><br><b>You see every change first.</b> Allow it, deny it, or allow all edits. The task list shows what is left.</td>
@@ -75,14 +77,14 @@ Both apps share your keys, settings and chats. Start in one and go on in the oth
 
 ## What it does
 
-- **Goes on when a model stops.** If one runs out of credits, the next one repeats the step.
-- **Undoes commands too.** In a git repository, undo also brings back what an `rm` or a formatter changed.
-- **Asks before it acts.** Set [rules](docs/safety.md) for what never needs a question and what is never allowed. In
-  `auto-edit` mode, commands run in a sandbox on macOS and on Linux with bubblewrap.
-- **Checks its work.** Give it your test command once: it runs after each change, and Vesper fixes what fails.
-- **Uses few tokens.** The prompt and all tools take about 2,600, and what the provider has cached is
+- When a model runs out of credits, the next one repeats the step and the work goes on.
+- Undo covers commands too. In a git repository it brings back what an `rm` or a formatter changed.
+- [Rules](docs/safety.md) say what never needs a question and what is never allowed. In `auto-edit` mode, commands run
+  in a sandbox on macOS, and on Linux with bubblewrap.
+- Give it your test command once. It runs after each change, and Vesper fixes what fails.
+- The prompt and all tools take about 2,600 tokens, and what the provider has cached is
   [used again](docs/models.md#token-use).
-- **Works elsewhere.** Use it [in your editor, from Telegram, on a schedule or to review pull requests](docs/elsewhere.md).
+- You can also use it [in your editor, from Telegram, on a schedule or to review pull requests](docs/elsewhere.md).
 
 ## Models
 
