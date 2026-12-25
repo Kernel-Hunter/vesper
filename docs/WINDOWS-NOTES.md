@@ -7,6 +7,11 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## After 0.63.0: redirects that write no file
+
+- [ ] Save the rule `git fetch` with "always", then have Vesper run `git fetch 2>&1` and `git fetch 2>nul`.
+      Neither asks. `git fetch > out.txt` asks, and so does `git fetch 2>/dev/null`, which names a file in cmd.
+
 ## 0.63.0
 
 The Changes part of the side panel can commit chosen files, make a branch and open a pull request
