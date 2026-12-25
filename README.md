@@ -736,7 +736,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.62.0
+      - uses: Kernel-Hunter/vesper@v0.63.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}
@@ -901,9 +901,15 @@ instruction file, note, skill and tool with its size.
 The panel beside the chat shows what it works on. Environment has the folder, the branch and
 what is left to push, the separate copy, the instructions, the memory and the checks. Tool
 servers says how many work. Changes lists what git sees since the last commit, whether
-Vesper, a command or you changed it; there you review, commit with your own message, push and
-open a pull request, and see its CI checks when the `gh` command is signed in. Tasks has the
-task list, and Background tasks the commands still running, each with a stop button.
+Vesper, a command or you changed it. Tasks has the task list, and Background tasks the commands
+still running, each with a stop button.
+
+You can go from a change to a pull request in that panel. Click a file to read its diff. Press
+Commit…, tick the files that belong together, and commit them here or on a new branch. Pull
+request… pushes the branch and opens the request with GitHub's
+[`gh`](https://cli.github.com), and the panel then shows its CI checks. "Write it for me" has
+your small model, or the chat's own, write the commit message or the description. The diff goes
+to a model only when you press that button, without files that hold secrets. No credit line is added.
 
 Type `/` in the message box for commands such as
 `/rename`, `/delete`, `/model`, `/undo` and `/compact`. The Transcript button in the top bar (`Cmd+O` or `Ctrl+O`) opens every

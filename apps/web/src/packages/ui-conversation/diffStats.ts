@@ -49,7 +49,18 @@ export function changedFiles(step: ToolStep): boolean {
 /** The change an edit asked for, when no diff came with it (a conversation loaded from history). */
 export function argsDiff(step: ToolStep): string {
   const lines = (value: unknown, sign: string): string[] => (typeof value === 'string' && value ? value.replace(/\r?\n$/, '').split('\n').map(l => sign + l) : [])
-  if (step.name === 'edit_file') return [...lines(step.args.old_string, '-'), ...lines(step.args.new_string, '+')].join('\n')
+  if (step.name === 'edit_file') {
+    const old = lines(step.args.old_string, '')
+    const now = lines(step.args.new_string, '')
+    const least = Math.min(old.length, now.length)
+    let start = 0
+    while (start < least && old[start] === now[start]) start++
+    let end = 0
+    while (end < least - start && old[old.length - 1 - end] === now[now.length - 1 - end]) end++
+    const mark = (part: string[], sign: string): string[] => part.map(l => sign + l)
+    return [...mark(old.slice(0, start), ' '), ...mark(old.slice(start, old.length - end), '-'), ...mark(now.slice(start, now.length - end), '+'),
+      ...mark(old.slice(old.length - end), ' ')].join('\n')
+  }
   if (step.name === 'write_file') return lines(step.args.content, '+').slice(0, 400).join('\n')
   return ''
 }

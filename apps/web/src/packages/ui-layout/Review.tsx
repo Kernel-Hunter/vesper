@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type ChangedFile, type Checkpoint } from '../connection/api'
 import { currentBusy, currentChat, noteUndone, setDraft, toast, useStore } from '../store/store'
 import { Icon } from '../ui-primitives/Icon'
@@ -61,25 +61,46 @@ function Timeline({ chatId, sessionId, busy, onRestored }: {
   </ol>
 }
 
-/** Every file the current chat changed, compared with what it held before the chat touched it. */
-export function Review({ onClose }: { onClose: () => void }) {
+/** Git names a file from its repository, a chat by its full path. */
+export const samePath = (a: string, b: string): boolean => {
+  const [x, y] = [a, b].map(p => p.replaceAll('\\', '/')) as [string, string]
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`)
+}
+
+/** Where the pane opens: on what this chat changed, or on everything git has not in a commit yet. */
+export interface ReviewAt { view?: 'chat' | 'git'; path?: string }
+
+/** Changes to read, comment on and take back: the chat's own, compared with what each file held before the chat
+ *  touched it, and every uncommitted one, whoever made it. */
+export function Review({ at, onClose }: { at: ReviewAt; onClose: () => void }) {
   const chat = useStore(currentChat)
   const busy = useStore(currentBusy)
   const [files, setFiles] = useState<ChangedFile[] | null>(null)
-  const [selected, setSelected] = useState('')
+  const [selected, setSelected] = useState(at.path ?? '')
   const [comment, setComment] = useState<{ row: number; text: string } | null>(null)
   const [confirm, setConfirm] = useState(false)
   const [error, setError] = useState('')
-  const [view, setView] = useState<'files' | 'timeline'>('files')
+  const inGit = useStore(s => !!s.around?.git.repo)
+  const inCopy = useStore(s => !!s.around?.git.repo && !!s.around.git.worktree)
+  const [view, setView] = useState<'chat' | 'git' | 'timeline'>(at.view ?? 'chat')
+  const turn = useRef(0)
+  const chosen = useRef(!!at.view) // until a view is chosen, one with something to show wins
   const chatId = chat?.id
   const folder = useStore(s => currentChat(s)?.cwd ?? s.server?.settings.workspace ?? '')
   const sessionId = chat?.sessionId
 
   const load = useCallback((): void => {
-    if (!chatId) { setFiles([]); return }
-    api.changes(chatId, sessionId).then(list => { setFiles(list); setError('') },
-      e => { setFiles([]); setError(e instanceof Error ? e.message : 'Could not load the changes.') })
-  }, [chatId, sessionId])
+    const mine = ++turn.current // the other view may answer later than this one
+    const got = view === 'git' ? api.gitDiff(folder) : (chatId ? api.changes(chatId, sessionId) : Promise.resolve([])).then(list => ({ files: list, failed: false }))
+    got.then(({ files: list, failed }) => {
+      if (mine !== turn.current) return
+      if (view === 'chat' && !list.length && inGit && !chosen.current) { chosen.current = true; setView('git'); return }
+      chosen.current = true
+      setFiles(list)
+      setError(failed ? 'Git could not list the changes of this repository in time.' : '')
+    },
+      e => { if (mine === turn.current) { setFiles([]); setError(e instanceof Error ? e.message : 'Could not load the changes.') } })
+  }, [chatId, sessionId, view, folder, inGit])
 
   useEffect(load, [busy, load]) // on opening, also during an answer, and again when it ends
   useEffect(() => {
@@ -88,11 +109,17 @@ export function Review({ onClose }: { onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [onClose])
 
-  const file = files?.find(f => f.path === selected) ?? files?.[0]
+  const file = files?.find(f => f.path === selected) ?? files?.find(f => !!selected && samePath(f.path, selected)) ?? (view === 'git' && selected ? undefined : files?.[0]) // never another file than the one asked for
   const rows = useMemo(() => (file ? diffRows(file.diff) : []), [file])
   const blocks = useMemo(() => (file ? diffBlocks(file.diff) : []), [file])
   const [reverting, setReverting] = useState(false)
   useEffect(() => { setComment(null); setConfirm(false) }, [file?.path])
+  const show = (next: 'chat' | 'git' | 'timeline'): void => {
+    if (next === view) return
+    chosen.current = true
+    if (next !== 'timeline') setFiles(null)
+    setView(next)
+  }
   const totals = (files ?? []).reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 })
 
   const addComment = (): void => {
@@ -128,23 +155,24 @@ export function Review({ onClose }: { onClose: () => void }) {
   return (
     <div className="review-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
       <section className="review" role="dialog" aria-modal="true" aria-label="Review changes">
-        <header className="review-head">
+        <div className="review-head">
           <strong>Review changes</strong>
           <span className="review-tabs" role="tablist">
-            <button type="button" role="tab" aria-selected={view === 'files'} onClick={() => setView('files')}>Files</button>
-            <button type="button" role="tab" aria-selected={view === 'timeline'} onClick={() => setView('timeline')}>Timeline</button>
+            <button type="button" role="tab" aria-selected={view === 'chat'} onClick={() => show('chat')}>This chat</button>
+            {inGit && <button type="button" role="tab" aria-selected={view === 'git'} onClick={() => show('git')}>{inCopy ? 'All changes' : 'Uncommitted'}</button>}
+            <button type="button" role="tab" aria-selected={view === 'timeline'} onClick={() => show('timeline')}>Timeline</button>
           </span>
-          {view === 'files' && files && files.length > 0 && <span className="review-stat">
+          {view !== 'timeline' && files && files.length > 0 && <span className="review-stat">
             {files.length} {files.length === 1 ? 'file' : 'files'} · <span className="stat-add">+{totals.add}</span> <span className="stat-del">−{totals.del}</span>
           </span>}
           <span className="review-spacer" />
           <button type="button" className="icon-btn sm" onClick={load} aria-label="Refresh" title="Refresh"><Icon name="retry" size={15} /></button>
           <button type="button" className="icon-btn sm" onClick={onClose} aria-label="Close review"><Icon name="close" size={15} /></button>
-        </header>
+        </div>
         {view === 'timeline' ? (chatId ? <Timeline chatId={chatId} sessionId={sessionId} busy={busy} onRestored={load} />
           : <div className="review-empty">No checkpoints yet.</div>)
           : files === null ? <div className="review-empty">Loading…</div>
-          : !files.length ? <div className="review-empty">{error || 'No changes: every file is as it was before this conversation.'}</div>
+          : !files.length ? <div className="review-empty">{error || (view === 'git' ? (inCopy ? 'Nothing differs from the branch this copy started on.' : 'Everything is committed.') : 'No changes: every file is as it was before this conversation.')}</div>
           : <div className="review-body">
             <ul className="review-files">
               {files.map(f => <li key={f.path}>
@@ -155,10 +183,11 @@ export function Review({ onClose }: { onClose: () => void }) {
                 </button>
               </li>)}
             </ul>
+            {!file && <div className="review-empty">{baseName(selected)} has no change here any more.</div>}
             {file && <div className="review-diff">
               <div className="review-file-head">
                 <code title={file.path}>{file.path}</code>
-                {confirm ? <span className="review-confirm">Restore the file as it was before this chat?
+                {view === 'git' ? null : confirm ? <span className="review-confirm">Restore the file as it was before this chat?
                   <button type="button" onClick={() => void revert()}>Yes</button>
                   <button type="button" onClick={() => setConfirm(false)}>No</button>
                 </span> : <button type="button" className="review-revert" disabled={busy} onClick={() => setConfirm(true)}
@@ -168,14 +197,14 @@ export function Review({ onClose }: { onClose: () => void }) {
               </div>
               {file.binary ? <div className="review-empty">Binary file: no text diff.</div>
                 : !rows.length ? <div className="review-empty">{file.status === 'deleted' ? 'Empty file deleted.' : 'No text changes.'}</div>
-                : <div className="review-lines" role="table">
+                : <div className="review-lines" role="group" aria-label={`Lines of ${baseName(file.path)}`}>
                   {rows.map((r, i) => { const block = r.kind === 'hunk' ? blocks[rows.slice(0, i).filter(x => x.kind === 'hunk').length] : ''; return <div key={i}>
-                    <div className={`rl ${r.kind}`} role="row">
+                    <div className={`rl ${r.kind}`}>
                       <span className="rl-num">{r.old ?? ''}</span>
                       <span className="rl-num">{r.now ?? ''}</span>
                       <span className="rl-sign">{r.kind === 'add' ? '+' : r.kind === 'del' ? '−' : ''}</span>
                       <span className="rl-text">{r.text || ' '}</span>
-                      {r.kind === 'hunk' && block && <button type="button" className="rl-revert" disabled={busy || reverting} onClick={() => void revert(block)}
+                      {r.kind === 'hunk' && block && view === 'chat' && <button type="button" className="rl-revert" disabled={busy || reverting} onClick={() => void revert(block)}
                         aria-label={`Revert the block at line ${r.text.match(/\+(\d+)/)?.[1] ?? ''}`}
                         title={busy ? 'Wait for Vesper to finish' : 'Put these lines back as they were, and keep the other changes'}>
                         <Icon name="undo" size={12} />Revert block

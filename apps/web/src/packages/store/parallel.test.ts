@@ -247,6 +247,13 @@ describe('parallel conversations', () => {
     expect(store.currentChat(store.getState())).toMatchObject({ cwd: '/copies/first', project: '/first' })
     const title = (): string | undefined => store.currentChat(store.getState())?.title
     expect(title()).toBe('New chat')
+    const id = store.gitChat()
+    expect(id).toBe(store.currentChat(store.getState())!.id)
+    store.newChat()
+    await store.gitAction('commit', 'Mine', undefined, id) // the next step for that chat, with another one open
+    expect(vi.mocked(api.gitAction).mock.calls.at(-1)).toMatchObject([id, undefined, 'commit', 'Mine', { folder: '/copies/first' }])
+    expect(store.currentChat(store.getState())?.id).not.toBe(id)
+    store.selectChat(id)
     await store.send('fix the bug')
     expect(store.getState().chats).toHaveLength(1)
     expect(title()).toBe('fix the bug')

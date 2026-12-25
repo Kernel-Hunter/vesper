@@ -8,7 +8,7 @@ import { Sidebar } from './packages/ui-layout/Sidebar'
 import { Topbar } from './packages/ui-layout/Topbar'
 import { Environment } from './packages/ui-layout/Environment'
 import { useWatchAround } from './packages/ui-layout/useAround'
-import { Review } from './packages/ui-layout/Review'
+import { Review, type ReviewAt } from './packages/ui-layout/Review'
 import { Thread } from './packages/ui-conversation/Thread'
 import { Presence } from './packages/ui-primitives/Motion'
 import { Settings } from './packages/ui-settings/Settings'
@@ -43,11 +43,11 @@ export function App() {
     return !open
   })
   useWatchAround(environment)
-  const [review, setReview] = useState(false)
+  const [review, setReview] = useState<ReviewAt | null>(null)
   const depth = useRef(0)
 
   useEffect(() => {
-    const open = (): void => setReview(true)
+    const open = (e: Event): void => setReview((e as CustomEvent<ReviewAt | null>).detail ?? {})
     window.addEventListener('vesper:review', open)
     return () => window.removeEventListener('vesper:review', open)
   }, [])
@@ -75,7 +75,7 @@ export function App() {
         if (!getState().sidebar) toggleSidebar()
         requestAnimationFrame(() => (document.querySelector('.side-search input') as HTMLInputElement | null)?.focus())
       }
-      else if (mod && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); setReview(open => !open) }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'd') { e.preventDefault(); setReview(open => open ? null : {}) }
       else if (e.key === 'Escape' && currentBusy(getState()) && !getState().settings.open) stop()
     }
     window.addEventListener('keydown', onKey)
@@ -125,7 +125,7 @@ export function App() {
           </div>
         </div>
       </div>
-      <Presence open={review}><Review onClose={() => setReview(false)} /></Presence>
+      <Presence open={!!review}><Review at={review ?? {}} onClose={() => setReview(null)} /></Presence>
       <Presence open={settingsOpen}><Settings /></Presence>
       <Presence open={labsOpen}><LabsModal /></Presence>
       {dragging && (
