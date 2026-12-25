@@ -7,6 +7,13 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.62.0
+
+Only the engine changed (what is sent to the model), and CI runs those tests on Windows.
+
+- [ ] In a chat where Vesper wrote two or three long files, change the model, then ask for another change in one of the first files: it reads the file again and edits it correctly.
+- [ ] Settings, Context: with several skills installed the list of skills is complete.
+
 ## 0.61.0
 
 Notifications come from the desktop app now (`apps/desktop/src/notices.ts` and `main.ts`), not from the page.

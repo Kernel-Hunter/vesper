@@ -529,10 +529,17 @@ you can press are drawn as keys.
 
 Vesper is built to spend few tokens per step:
 
-- The system prompt and the twelve tool descriptions together stay under 2,000 tokens.
-- With Claude models the prompt, the tools and the earlier conversation are cached, so
-  each step re-reads them at a fraction of the price. The answer footer shows it:
-  `4.1k in (3.6k cached)`.
+- The system prompt and the sixteen tool descriptions together are about 2,600 tokens. A long list of
+  skills shares a fixed budget, so installing more of them does not make every request bigger.
+- The prompt, the tools and the earlier conversation are read from the provider's cache, at a tenth of
+  the price or less with most of them. Vesper keeps the start of a chat the same from step to step, gives each chat its own
+  cache key (OpenAI, OpenRouter) and asks for caching where a model needs that (Claude, also through
+  OpenRouter). The answer footer shows it: `4.1k in (3.6k cached)`, and the cost counts it.
+- When the cache is gone anyway, because you took a break, changed the model or use a provider without one,
+  the output of old tool calls and the text of files written long ago are no longer sent. In a chat of six
+  file rewrites that halves the tokens (883,000 to 445,000). The saved conversation keeps every word.
+- In a window of a million tokens, old tool output is cleared from 200,000 on, where many providers start to
+  charge double.
 - Tool output is capped (long command output keeps its start and end, a file is read 400
   lines at a time, a web page 12,000 characters at a time).
 - Asking again for something it already has costs one short line, because the same read
@@ -729,7 +736,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || (github.event.issue.pull_request && format('refs/pull/{0}/head', github.event.issue.number)) || '' }}
-      - uses: Kernel-Hunter/vesper@v0.61.0
+      - uses: Kernel-Hunter/vesper@v0.62.0
         with:
           model: google/gemini-2.5-flash
           api_key: ${{ secrets.GEMINI_API_KEY }}

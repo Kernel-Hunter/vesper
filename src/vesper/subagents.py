@@ -169,10 +169,16 @@ def build(session: Session, child: Workspace, agent: dict | None = None):
         if request.model is not session._llm:
             request = request.override(model=session._llm)
         for tries in range(len(fallback.WAITS) + 1):
+            keyed = {} if session._no_cache_key else prov.cache_settings(session.provider, session.model, f"{session.id}-helper")
+            if keyed != (getattr(request, "model_settings", None) or {}):
+                request = request.override(model_settings=keyed)
             try:
                 response = handler(request)
                 break
             except Exception as exc:  # noqa: BLE001 - re-raised unless it may pass by itself
+                if keyed and tries < len(fallback.WAITS) and prov.refuses_cache_settings(exc):
+                    session._no_cache_key = True
+                    continue
                 if (tries == len(fallback.WAITS) or not (session._may_pass(exc) or fallback.classify(exc) == "rate")
                         or not fallback.wait(tries, lambda: child.halted)):
                     raise

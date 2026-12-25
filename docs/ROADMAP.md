@@ -86,6 +86,7 @@ Amp, Warp, GitHub Copilot and Continue.
 - **Custom commands and skills** (0.10.1), in the `.claude/commands` and `SKILL.md` formats.
 - **Notifications** (0.10.1) when an answer ends or waits for approval in the background.
 - **Notifications that find you** (0.61.0): also with every window closed, not for the chat you are looking at, gone once
+- **Fewer tokens** (0.62.0): Claude through OpenRouter is cached, every chat has its own cache key, old tool output and file text are left out once the cache is gone, task updates ride along with real work, long skill lists have a budget, and the cost shown counts cached tokens at their own price. A chat of six file rewrites with breaks in between: 883,000 tokens before, 445,000 after.
   you answered, and a click opens the right conversation. The app's icon shows how many chats wait.
 - **JSON mode** (0.11.0): `vesper --json "task"` streams events for scripts and CI.
 - **Quiet conversation view** (0.11.0): tool calls in a row fold into one line ("Read 3 files,

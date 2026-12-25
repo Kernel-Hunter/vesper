@@ -68,7 +68,12 @@ KEEP_TURNS = 2                   # latest turns kept word for word when older on
 CLEAR_AT = 0.8                   # share of the history budget at which older tool output is cleared
 CLEAR_TO = 0.5                   # ... and how far down it goes when it does
 CLEAR_MIN_CHARS = 300            # tool output shorter than this is kept when clearing
+FILE_TEXT_TOOLS = ("write_file", "edit_file")  # their calls hold text that is in the file afterwards
+WRITTEN = re.compile(r"(Created|Wrote|Edited) .+ \(\d+ (lines|change)")  # how the results of those calls start
 CLEARED = "[Older tool output cleared to save context. Run the tool again if you need it.]"
+TIDY_TOKENS = 200_000            # older tool output is cleared from here on however large the window is: many providers
+                                 # charge double for longer requests, and every step sends all of it again
+UNUSED_MIN_CHARS = 14_000        # text left out between messages (`_drop_unused`) must be at least this much
 MAX_SUMMARY_INPUT_CHARS = 60_000
 MAX_CHECKPOINT_BYTES = 5_000_000  # larger files are changed without an undo copy
 INTERRUPTED = "Interrupted by the user before this finished."
@@ -378,8 +383,7 @@ def context_items(workspace: Workspace) -> dict[str, list[dict]]:
     root = workspace.root
     items = {"instructions": [{"name": name, "chars": len(text)} for name, text in instructions.collect(root, workspace.confined)],
              "memory": [{"name": text, "chars": len(text)} for _scope, text in memory.listing(root)],
-             "skills": [] if workspace.confined else [{"name": s["name"], "chars": len(s["name"]) + len(s["description"]) + len(str(s["path"]))}
-                                                      for s in commands.find_skills(root)],
+             "skills": [] if workspace.confined else [{"name": name, "chars": len(row)} for name, row, _folder in commands.skill_rows(root)],
              "agents": [] if workspace.confined else [{"name": a["name"], "chars": len(line)} for a, line in agents.listed(root)],
              "mcp_tools": [], "tools": []}
     for t in [*workspace.tools(), make_tool(None)]:
@@ -492,6 +496,49 @@ def _pieces(llm, prompt: list[BaseMessage], tries: int = 3) -> Iterator[BaseMess
 
 def _shorter(m: ToolMessage, body: str) -> ToolMessage:
     return ToolMessage(content=body, tool_call_id=m.tool_call_id, name=m.name, id=m.id, status=m.status)
+
+
+def left_out(text: str, in_file: bool = True) -> str:
+    """Stands for a long text in an old call; the file tools refuse it (`workspace.LEFT_OUT`)."""
+    return f"[{len(text):,} characters left out to save tokens{'; read the file to see them' if in_file else ''}.]"
+
+
+def without_file_text(m: AIMessage, ids: set[str]) -> AIMessage:
+    """A copy of an old reply whose calls `ids` no longer carry the text they wrote to files. Providers keep
+    the same call in different places, so every place is changed."""
+    def slim(args) -> dict:
+        return {k: left_out(v, k != "old_string") if isinstance(v, str) and len(v) > CLEAR_MIN_CHARS else v for k, v in args.items()}
+
+    calls = {c["id"]: slim(c["args"]) for c in m.tool_calls if c.get("id") in ids and c["name"] in FILE_TEXT_TOOLS}
+    if not calls:
+        return m
+    content = m.content
+    if isinstance(content, list):
+        content = [b if not isinstance(b, dict) else
+                   {**b, "arguments": json.dumps(calls[b["call_id"]], ensure_ascii=False)} if b.get("type") == "function_call" and b.get("call_id") in calls else
+                   {**b, "input": calls[b["id"]]} if b.get("type") == "tool_use" and b.get("id") in calls else b for b in content]
+        content = [{k: v for k, v in b.items() if k != "partial_json"} if isinstance(b, dict) and b.get("id") in calls else b for b in content]
+    extra = {k: v for k, v in m.additional_kwargs.items() if k != "tool_calls"}  # a second copy of `tool_calls`
+    return m.model_copy(update={"content": content, "additional_kwargs": extra, "tool_calls": [
+        {**c, "args": calls[c["id"]]} if c.get("id") in calls else c for c in m.tool_calls]})
+
+
+def _clearable(messages: list[BaseMessage], undone: set[str] = frozenset()) -> dict[str, int]:
+    """Tool calls whose output or file text can be left out, with the characters that saves. The text of a
+    call that failed or was declined is nowhere else, nor is that of a change the user undid (`undone`: file names)."""
+    out: dict[str, int] = {}
+    written = {m.tool_call_id for m in messages if isinstance(m, ToolMessage) and WRITTEN.match(text_of(m.content))}
+    for m in messages:
+        if isinstance(m, ToolMessage):
+            sizes = [(m.tool_call_id, len(text_of(m.content)))]
+        else:
+            sizes = [(c.get("id"), len(v)) for c in getattr(m, "tool_calls", None) or []
+                     if c["name"] in FILE_TEXT_TOOLS and c.get("id") in written and Path(str(c["args"].get("path", ""))).name not in undone
+                     for v in c["args"].values() if isinstance(v, str)]
+        for call, size in sizes:
+            if call and size > CLEAR_MIN_CHARS:
+                out[call] = out.get(call, 0) + size
+    return out
 
 
 def _clip_output(m: BaseMessage, limit: int = OLD_OUTPUT_CHARS) -> BaseMessage:
@@ -714,7 +761,8 @@ class Spent:
         wrote = used.get("output_tokens") or _size(reply) / CHARS_PER_TOKEN
         with self.session._helper_lock:  # helpers are added to the turn's total when it ends
             read, wrote = read + self._helped("input"), wrote + self._helped("output")
-        self.cost += (read * price["input"] + wrote * price["output"]) / 1_000_000
+            cached = ((used.get("input_token_details") or {}).get("cache_read") or 0) + self._helped("cached")
+        self.cost += prov.cost_of(price, read, wrote, cached)
 
     def _helped(self, kind: str) -> int:
         """Tokens helpers used since the last look."""
@@ -790,7 +838,10 @@ class Session:
         self._undone: list[str] = []                # files put back by undo, to tell the model next turn
         self.extra_mcp: list[dict] = []             # MCP servers a client handed over ({"name", "spec"}), see acp.py
         self._told_trimmed = False                  # the "shortened copy" notice is shown once per session
-        self._cleared: set[str] = set()             # tool call ids whose output the model no longer sees
+        self._cleared: set[str] = set()             # tool call ids whose output and file text the model no longer sees
+        self._undone_files: set[str] = set()            # names of files whose changes were ever undone
+        self._last_used = 0.0                       # when the model was last called, to know what the provider still has cached
+        self._no_cache_key = False                  # the provider refused `cache_settings`
         self._told_mcp: set[str] = set()            # MCP problems already shown in this session
         self._steer: list[str] = []                 # messages sent during a turn, joined at its next step
         self._steer_lock = threading.Lock()
@@ -817,6 +868,7 @@ class Session:
                 self.id, self.title, self._saved = row["id"], row["title"], True
                 self.history = repair_history(store.load_messages(self.id))
                 self._basis = (store.last_usage(self.id) or {}).get("basis")
+                self._last_used, self._cleared, self._undone_files = store.token_state(self.id)
 
     # ---------------------------------------------------------------- setup
     def set_llm(self, llm, provider: str = "", model: str = "", context_tokens: int | None = None) -> None:
@@ -904,6 +956,11 @@ class Session:
             return self._budget()
         return compact_chars(self.context_tokens, limit, sum(self._sizes().values()), _basis_for(self._basis, self.provider, self.model))
 
+    def _tidy_chars(self) -> int:
+        """Characters of conversation at which older tool output is cleared: before the window or the user's limit asks for it when both are huge."""
+        return min(self._compact_chars(), compact_chars(self.context_tokens, TIDY_TOKENS, sum(self._sizes().values()),
+                                                        _basis_for(self._basis, self.provider, self.model)))
+
     def _middleware(self) -> list:
         """What happens around every model call inside a turn."""
         from vesper import fallback
@@ -929,6 +986,9 @@ class Session:
             while True:
                 if request.model is not session._llm:  # a setting was dropped, or the model switched
                     request = request.override(model=session._llm)
+                keyed = {} if session._no_cache_key else prov.cache_settings(session.provider, session.model, session.id)
+                if keyed != (getattr(request, "model_settings", None) or {}):
+                    request = request.override(model_settings=keyed)
                 if (asked is None and (session.provider, session.model) in session._blind
                         and any(for_blind_model(m.content) is not m.content for m in request.messages)):
                     asked = request.messages
@@ -944,6 +1004,10 @@ class Session:
                 except Exception as exc:  # noqa: BLE001 - re-raised unless a refused setting or a switch explains it
                     if session.workspace.stopped:
                         raise Halted from exc  # nobody waits for this answer: ask no other model
+                    if keyed and prov.refuses_cache_settings(exc):
+                        session._no_cache_key = True
+                        tell(request, "again")
+                        continue
                     if (asked is None and fallback.no_pictures(exc)
                             and any(for_blind_model(m.content) is not m.content for m in request.messages)):
                         session._blind.add((session.provider, session.model))
@@ -978,6 +1042,7 @@ class Session:
                             continue
                         raise Halted from exc
                     raise
+            session._last_used = time.time()
             session._sent = sum(map(_size, request.messages))  # once answered, so it belongs to the count that came with it
             example_retry = False
             for _attempt in range(2):
@@ -1252,12 +1317,17 @@ class Session:
 
     # ---------------------------------------------------------------- context
     def _sent_view(self) -> list[BaseMessage]:
-        """The history as the model gets it: cleared tool output replaced by a fixed note.
-        The saved history keeps every output."""
+        """The history as the model gets it: cleared tool output, and the text older calls wrote to
+        files, replaced by a fixed note. The saved history keeps every word."""
         if not self._cleared:
             return list(self.history)
-        return [_shorter(m, CLEARED) if isinstance(m, ToolMessage) and m.tool_call_id in self._cleared else m
-                for m in self.history]
+
+        def view(m: BaseMessage) -> BaseMessage:
+            if isinstance(m, ToolMessage) and m.tool_call_id in self._cleared and len(text_of(m.content)) > CLEAR_MIN_CHARS:
+                return _shorter(m, CLEARED)
+            return without_file_text(m, self._cleared) if isinstance(m, AIMessage) and m.tool_calls else m
+
+        return [view(m) for m in self.history]
 
     def _sizes(self) -> dict[str, int]:
         """What every call carries, measured once per agent: its prompt and tools are fixed when it is built."""
@@ -1301,16 +1371,59 @@ class Session:
     def _clear_old(self) -> bool:
         """Stop sending older tool output: that of turns before the latest KEEP_TURNS, and of more
         recent ones too until what is sent is at most CLEAR_TO of the budget, so one clearing
-        leaves room for several turns. Returns whether any output was cleared."""
+        leaves room for several turns. Returns whether any output was cleared.
+
+        Below the window's own limit this only saves money, so the latest turn stays, and nothing is
+        cleared when that would not be enough: the next message would have to clear again."""
         starts = [i for i, m in enumerate(self.history) if isinstance(m, HumanMessage)]
-        before = len(self._cleared)
-        for keep in range(min(KEEP_TURNS, len(starts)), -1, -1):
+        before = set(self._cleared)
+        full = sum(map(_size, self._sent_view())) > CLEAR_AT * self._compact_chars()
+        for keep in range(min(KEEP_TURNS, len(starts)), -1 if full else 0, -1):
             cut = starts[-keep] if keep else len(self.history)
-            self._cleared |= {m.tool_call_id for m in self.history[:cut]
-                              if isinstance(m, ToolMessage) and len(text_of(m.content)) > CLEAR_MIN_CHARS}
-            if sum(map(_size, self._sent_view())) <= CLEAR_TO * self._compact_chars():
+            self._cleared |= set(_clearable(self.history[:cut], self._undone_files))
+            if sum(map(_size, self._sent_view())) <= CLEAR_TO * self._tidy_chars():
                 break
-        return len(self._cleared) > before
+        if not full and sum(map(_size, self._sent_view())) > CLEAR_AT * self._tidy_chars():
+            self._cleared = before
+        return self._note_cleared(before)
+
+    def _note_cleared(self, before: set[str]) -> bool:
+        """Remembers what was cleared for when the chat is opened again. Whether that was anything."""
+        new = sorted(self._cleared - before)
+        if new:
+            self._log("clear", detail={"calls": new})
+            self.workspace.forget_reads()  # what a folder's AGENTS.md said may be gone with the output it came in
+        return bool(new)
+
+    def _cache_is_gone(self) -> bool:
+        """Whether the provider has to read this chat from the start anyway: it was left too long, another
+        model takes over, or this provider keeps no cache."""
+        from vesper import providers as prov
+
+        keeps = prov.cache_seconds(self.provider, self.model)
+        if keeps is None:
+            return False
+        about = self._basis or {}
+        if about and (about.get("provider"), about.get("model")) != (self.provider, self.model):
+            return True
+        if self._last_used and time.time() - self._last_used > keeps:
+            return True
+        start = (self.user_turns() or [0])[-1]
+        used = [m.usage_metadata for m in self.history[start:] if isinstance(m, AIMessage) and m.usage_metadata]
+        return len(used) > 1 and not any((u.get("input_token_details") or {}).get("cache_read") for u in used)
+
+    def _drop_unused(self) -> bool:
+        """Between two messages, when nothing cached is lost by it: stop sending the tool output and file
+        text of every answer but the latest. What was said, and which files were read or changed, stays."""
+        starts = [i for i in self.user_turns() if STEER_KEY not in self.history[i].additional_kwargs]
+        if len(starts) < 2 or not self._cache_is_gone():
+            return False
+        unused = {k: n for k, n in _clearable(self.history[:starts[-1]], self._undone_files).items() if k not in self._cleared}
+        if sum(unused.values()) < UNUSED_MIN_CHARS:
+            return False
+        before = set(self._cleared)
+        self._cleared |= set(unused)
+        return self._note_cleared(before)
 
     @staticmethod
     def _turns_to_keep(view: list[BaseMessage], room: int) -> int:
@@ -1764,6 +1877,7 @@ class Session:
         detail = {"paths": paths, "turns": sorted(done), "held": sorted(held),
                   "since": min((owner(r[0]) or r[0] for r in rows), default=0), **detail}
         note_undo(self._gone, detail)
+        self._undone_files |= {Path(p).name for p in paths}
         self._log("undo", detail=detail)
 
     def undone(self) -> dict[str, bool]:
@@ -2196,7 +2310,9 @@ class Session:
         # so the provider's prompt cache (or Ollama's) still holds it.
         view = self._sent_view()
         room = self._compact_chars()
-        if sum(map(_size, view)) > CLEAR_AT * room and self._clear_old():
+        if self._drop_unused():
+            view = self._sent_view()
+        if sum(map(_size, view)) > CLEAR_AT * self._tidy_chars() and self._clear_old():
             view = self._sent_view()
         # A single long turn stays as it is while the window has room for it: a summary would shorten it.
         full = self._budget() if sum(isinstance(m, HumanMessage) for m in view) < 2 else room
@@ -2446,10 +2562,10 @@ class Session:
             from vesper import providers as prov
 
             price = prov.known_price(self.provider, self.model)
+            cost = None if price is None else round(prov.cost_of(price, inp, out, cached), 6)
         except Exception:  # noqa: BLE001 - a cost is a nicety
-            price = None
-        if price is not None:  # list prices; cached input is often cheaper, so this errs high
-            cost = round((inp * price["input"] + out * price["output"]) / 1_000_000, 6)
+            cost = None
+        if cost is not None:  # list prices; where the price of cached input is not known, this errs high
             self.tokens["cost"] = round(self.tokens.get("cost", 0.0) + cost, 6)
         return {"input": inp, "output": out, "cached": cached, "context": report["used"], "estimated": estimated,
                 "cost": cost, "total_cost": self.tokens.get("cost") if cost is not None else None,

@@ -64,6 +64,7 @@ READ_ONLY = {"list_files", "read_file", "glob", "grep"}          # same call, sa
 CHANGES_THINGS = {"write_file", "edit_file", "run_command", "change_directory", "call_mcp"}  # after these, read again
 CIRCLE_NUDGE = ("\n[You made the same call again and got the same result. Repeating it will not change that: try "
                 "something else, or tell the user what blocks you.]")
+LEFT_OUT = re.compile(r"\[[\d,]+ characters left out to save tokens(; read the file to see them)?\.\]")
 REPEATED = ("You already made this exact call in this turn and nothing has changed since. "
             "Use the result you have; do not call it again.")
 PLAN_REFUSAL = ("Plan mode is on: files are not changed and commands are not run yet. "
@@ -159,6 +160,13 @@ def _refuse_hidden(new: str, old: str) -> None:
         raise ToolError(f"{HIDDEN} stands for an API key of the user that is hidden from you, so writing it would "
                         "destroy or break the key. Change only the other lines with edit_file, or read the key from "
                         "an environment variable.")
+
+
+def _refuse_note(new: str, old: str) -> None:
+    """A model sometimes copies the note that stands for a file's text in an old call (`coder.left_out`)."""
+    if len(LEFT_OUT.findall(new)) > len(LEFT_OUT.findall(old)):
+        raise ToolError("That text is only a note for text left out of this conversation, not the text itself. "
+                        "Read the file, then send the real text.")
 
 
 _MARKS = {"done": "x", "completed": "x", "complete": "x", "active": ">", "in_progress": ">", "in-progress": ">", "doing": ">"}
@@ -642,6 +650,7 @@ class Workspace:
         existed = p.exists()
         old = _read_text(p) if existed else None
         _refuse_hidden(content, old or "")
+        _refuse_note(content, old or "")
         if old is not None and _is_crlf(old) and "\r\n" not in content:
             content = content.replace("\n", "\r\n")  # keep the file's line endings
         if old is not None and old == content:
@@ -706,6 +715,7 @@ class Workspace:
             new_text = text[:start] + _fit_block(text[start:end], old_string, new_string) + text[end:]
             hits, how = 1, "; matched ignoring indentation"
         _refuse_hidden(new_text, text)
+        _refuse_note(new_text, text)
         check = diagnostics.start(p, original) if self.mode != "plan" else None
         self._gate("edit", {"tool": "edit_file", "path": self.rel(p), "diff": _diff(self.rel(p), text, new_text)},
                    strict=self._is_credential_path(p) or self._is_settings(p))
@@ -1182,7 +1192,7 @@ class Workspace:
 
         @tool
         def update_tasks(tasks: Lines) -> str:
-            """Show the user your task list. One task per line: '[x] done', '[>] in progress', '[ ] to do'. Send the whole list each time."""
+            """Show the user your task list. One task per line: '[x] done', '[>] in progress', '[ ] to do'. Send the whole list each time, in the same step as the work it announces."""
             return safe(ws.update_tasks, tasks)
 
         @tool
