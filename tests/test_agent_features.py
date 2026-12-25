@@ -213,6 +213,8 @@ def test_task_list_tool(proj):
                         ("['Don\\'t break', 'B']", "Don't break"), ("['broken", "['broken"), ("['a', open('x')]", "['a', open('x')]")):
         ws.update_tasks(sent)
         assert ws.tasks[0]["text"] == first  # never an empty list
+    ws.update_tasks(">] fix\nx] read\n> quoted")  # a bracket some models drop
+    assert [(t["text"], t["status"]) for t in ws.tasks] == [("fix", "active"), ("read", "done"), ("> quoted", "pending")]
     ws.update_tasks("[ ] keep [brackets] as they are")
     assert ws.tasks[0]["text"] == "keep [brackets] as they are"
     s = Session(fake(call("update_tasks", tasks="[>] one\n[ ] two"), AIMessage("ok")), Workspace(proj))
