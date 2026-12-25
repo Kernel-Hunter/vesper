@@ -77,12 +77,13 @@ export function Changes({ folder, git, chatFiles, pull, busy, title, uncertain }
   const close = (): void => { setForm(null); setBranch(null); setLeft(new Set()) }
   const pushable = !!git?.remote && !!git.branch && (!git.upstream || git.ahead > 0) && !git.worktree
   const off = busy || !!working
+  const byChat = chatFiles.map(f => f.path)
 
   /** Takes a file out of the commit or puts it back; a message nobody touched keeps naming the right files. */
   const take = (path: string): void => {
     const next = new Set(left)
     if (!next.delete(path)) next.add(path)
-    const words = (out: Set<string>): string => suggestMessage(open.filter(f => !out.has(f.path)), title)
+    const words = (out: Set<string>): string => suggestMessage(open.filter(f => !out.has(f.path)), title, byChat)
     if (message === words(left) || !message) setMessage(words(next))
     setLeft(next)
   }
@@ -117,7 +118,7 @@ export function Changes({ folder, git, chatFiles, pull, busy, title, uncertain }
           onClick={() => {
             const secret = open.filter(f => f.secret).map(f => f.path)
             setLeft(new Set(secret))
-            setMessage(suggestMessage(open.filter(f => !f.secret), title))
+            setMessage(suggestMessage(open.filter(f => !f.secret), title, byChat))
             setForm('commit')
           }}>Commit…</button>}
         {pushable && <button type="button" className="btn sm ghost" disabled={off} title={`Send ${git!.branch} to ${git!.web || 'origin'}`}

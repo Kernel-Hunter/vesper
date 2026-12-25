@@ -21,7 +21,7 @@ let root: Root
 const show = async (git: GitState, title = 'Fix the login'): Promise<void> => {
   const { Changes } = await import('./GitChanges')
   root = createRoot(document.body.appendChild(document.createElement('div')))
-  await act(async () => { root.render(createElement(Changes, { folder: '/r', git, chatFiles: [], pull: null, busy: false, title, uncertain: false })) })
+  await act(async () => { root.render(createElement(Changes, { folder: '/r', git, chatFiles: git.changes.files, pull: null, busy: false, title, uncertain: false })) })
 }
 const button = (text: string): HTMLButtonElement => [...document.querySelectorAll('button')].find(b => b.textContent === text) as HTMLButtonElement
 const click = (text: string): Promise<void> => act(async () => { button(text).click() })

@@ -46,9 +46,10 @@ export function newPullUrl(git: GitState): string {
   return `${git.web}/compare/${git.branch.split('/').map(encodeURIComponent).join('/')}?expand=1`
 }
 
-/** A first commit message from what changed, for the user to edit. */
-export function suggestMessage(files: GitFile[], title: string): string {
-  const said = title.trim().split('\n')[0] ?? ''
+/** A first commit message for the user to edit: what the chat is about if it changed one of the files, else their names. */
+export function suggestMessage(files: GitFile[], title: string, byChat: string[] = []): string {
+  const mine = (path: string): boolean => byChat.some(b => { const c = b.replaceAll('\\', '/'); return c === path || c.endsWith(`/${path}`) || path.endsWith(`/${c}`) })
+  const said = files.length && !files.some(f => mine(f.path)) ? '' : title.trim().split('\n')[0] ?? ''
   if (said && said !== 'New chat') return said.length > 68 ? `${said.slice(0, 67).trimEnd()}…` : said
   const names = files.map(f => splitPath(f.path)[0])
   return names.length === 1 ? `Update ${names[0]}` : names.length ? `Update ${names[0]} and ${names.length - 1} more` : ''

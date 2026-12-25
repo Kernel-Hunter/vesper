@@ -41,6 +41,10 @@ describe('the cards beside a chat', () => {
     expect(suggestMessage([file('a/x.ts')], 'New chat')).toBe('Update x.ts')
     expect(suggestMessage([file('x.ts'), file('y.ts')], '')).toBe('Update x.ts and 1 more')
     expect(suggestMessage([], 'Fix the login\nplease')).toBe('Fix the login')
+    expect(suggestMessage([file('app/x.ts')], 'Fix the login', ['x.ts'])).toBe('Fix the login') // the chat's folder may be inside the repository
+    expect(suggestMessage([file('x.ts')], 'Fix the login', ['/r/x.ts'])).toBe('Fix the login')
+    expect(suggestMessage([file('max.ts')], 'Fix the login', ['x.ts'])).toBe('Update max.ts') // the chat did not change it
+    expect(suggestMessage([file('x.ts')], 'hi', [])).toBe('Update x.ts')
     expect(suggestMessage([], 'a'.repeat(90))).toHaveLength(68)
     expect([5, 65, 3700].map(since)).toEqual(['5s', '1m', '1h 1m'])
   })
