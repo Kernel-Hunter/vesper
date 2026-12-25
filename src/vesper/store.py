@@ -380,6 +380,23 @@ class Store:
                 continue
         return False
 
+    def token_state(self, session_id: str) -> tuple[float, set[str], set[str]]:
+        """What `Session` needs to send a reopened chat the way it was: when it was last used, the tool calls
+        it had stopped sending, and the names of files whose changes were ever undone."""
+        with self._lock:
+            last = self._db.execute("SELECT MAX(ts) FROM events WHERE session_id = ?", (session_id,)).fetchone()[0]
+            rows = self._db.execute("SELECT kind, detail FROM events WHERE session_id = ? AND kind IN ('clear', 'undo') ORDER BY id",
+                                    (session_id,)).fetchall()
+        cleared, undone = set(), set()
+        for row in rows:
+            try:
+                detail = json.loads(row["detail"])
+                cleared |= set(detail.get("calls") or []) if row["kind"] == "clear" else set()
+                undone |= {Path(p).name for p in detail.get("paths") or []} if row["kind"] == "undo" else set()
+            except (ValueError, AttributeError, TypeError):
+                continue
+        return last or 0.0, cleared, undone
+
     def undone_turns(self, session_id: str) -> tuple[set[int], set[tuple[int, str]]]:
         """User messages, by turn number: those with nothing left to undo, and (message, path) of files undo left alone."""
         with self._lock:

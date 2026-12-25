@@ -557,6 +557,38 @@ NOT_CHAT = ("embedding", "embed-", "tts", "whisper", "image", "audio", "realtime
             "dall-e", "sora", "rerank", "guard")
 
 
+def _is_claude(provider: str, model: str) -> bool:
+    return provider == "anthropic" or model.lstrip("~").startswith("anthropic/")
+
+
+def cache_settings(provider: str, model: str, chat: str) -> dict:
+    """What to send with a request so that the provider finds the start of this chat in its cache.
+    OpenAI and OpenRouter send requests with the same key to the same machine. Claude caches only
+    when asked: `agent_middleware` does that at Anthropic, one field does it through OpenRouter."""
+    if provider == "openai":
+        return {"prompt_cache_key": chat}
+    if provider == "openrouter":
+        return {"extra_body": {"session_id": chat, **({"cache_control": {"type": "ephemeral"}} if _is_claude(provider, model) else {})}}
+    return {}
+
+
+def refuses_cache_settings(exc: BaseException) -> bool:
+    return any(word in str(exc).lower() for word in ("prompt_cache_key", "session_id", "cache_control"))
+
+
+def cache_seconds(provider: str, model: str) -> int | None:
+    """How long after the last request a provider may still hold a chat in its cache, on the long
+    side. None: always, because a local server keeps the chat it read last."""
+    p = PROVIDERS.get(provider)
+    if p is None or p.local or p.id == "custom":
+        return None
+    if _is_claude(provider, model):
+        return 6 * 60  # five minutes
+    if "deepseek" in f"{provider}/{model}":
+        return 24 * 3600  # "a few hours to a few days"
+    return 3600
+
+
 def agent_middleware(llm) -> list:
     """Provider-specific helpers for the agent loop. For Claude: prompt caching, so the system
     prompt, the tool list and the earlier conversation are billed at a fraction on every step."""
@@ -608,7 +640,8 @@ def _from_openrouter(item: dict) -> dict | None:
     sizes = [n for n in (item.get("context_length"), (item.get("top_provider") or {}).get("context_length")) if n]
     return {"id": item["id"], "name": item.get("name") or "", "context": min(sizes, default=None),
             "tools": None if params is None else "tools" in params,
-            **_price_fields(pricing.get("prompt"), pricing.get("completion")), "price_source": "provider"}
+            **_price_fields(pricing.get("prompt"), pricing.get("completion")), "price_source": "provider",
+            "cached": _per_million(pricing.get("input_cache_read")), "write": _per_million(pricing.get("input_cache_write"))}
 
 
 def _from_together(item: dict) -> dict | None:
@@ -727,7 +760,7 @@ def _public_prices(timeout: float) -> dict[str, dict]:
                 entry = _from_openrouter(item)
                 if entry and entry["input"] is not None and "/" in entry["id"]:
                     vendor = entry["id"].split("/")[0]
-                    prices[f"{vendor}/{_model_key(entry['id'])}"] = {k: entry[k] for k in ("input", "output", "free", "context")}
+                    prices[f"{vendor}/{_model_key(entry['id'])}"] = {k: entry[k] for k in ("input", "output", "free", "context", "cached", "write")}
             cached = {"at": time.time(), "prices": prices}
             _write_json(path, cached)
         except Exception:
@@ -756,7 +789,8 @@ def _add_list_prices(p: Provider, models: list[dict], timeout: float) -> None:
     for m in models:
         found = prices.get(f"{vendor}/{_model_key(m['id'])}")
         if found and m["input"] is None:
-            m.update(input=found["input"], output=found["output"], free=found["free"], price_source="openrouter")
+            m.update(input=found["input"], output=found["output"], free=found["free"], price_source="openrouter",
+                     cached=found.get("cached"), write=found.get("write"))
             m["context"] = m["context"] or found.get("context")
 
 
@@ -824,7 +858,8 @@ def model_catalog(provider: str, timeout: float = CATALOG_TIMEOUT) -> dict:
 
 
 def known_price(provider: str, model: str) -> dict | None:
-    """{"input", "output"} in dollars per million tokens from the saved lists, or None.
+    """{"input", "output"} in dollars per million tokens from the saved lists, or None. Also
+    "cached" and "write", the prices of input read from the provider's cache and put into it, where the list has them.
 
     Never touches the network: it reads the provider's last model list and the saved public
     price list, so working out a cost cannot slow an answer down.
@@ -835,16 +870,28 @@ def known_price(provider: str, model: str) -> dict | None:
     if p.local:
         return {"input": 0.0, "output": 0.0}
     saved = _read_json(_cache_dir() / f"models-{p.id}.json")
-    for m in (saved or {}).get("models", []) if isinstance(saved, dict) else []:
-        if isinstance(m, dict) and m.get("id") == model and m.get("input") is not None and m.get("output") is not None:
-            return {"input": float(m["input"]), "output": float(m["output"])}
     vendor = PRICE_SOURCES.get(p.id)
     cached = _read_json(_cache_dir() / "openrouter-prices.json")
     prices = cached.get("prices", {}) if isinstance(cached, dict) else {}
     found = prices.get(f"{vendor}/{_model_key(model)}") if vendor else None
+    for m in (saved or {}).get("models", []) if isinstance(saved, dict) else []:
+        if isinstance(m, dict) and m.get("id") == model and m.get("input") is not None and m.get("output") is not None:
+            # a list saved before 0.62.0 has no cache prices
+            return {**(_price(found) if found and found.get("input") == m["input"] else {}), **_price(m)}
     if found and found.get("input") is not None and found.get("output") is not None:
-        return {"input": float(found["input"]), "output": float(found["output"])}
+        return _price(found)
     return None
+
+
+def _price(entry: dict) -> dict:
+    return {k: float(entry[k]) for k in ("input", "output", "cached", "write") if entry.get(k) is not None}
+
+
+def cost_of(price: dict, read: float, wrote: float, cached: float = 0) -> float:
+    """Dollars for `read` input tokens, `cached` of them from the provider's cache, and `wrote` output tokens.
+    Providers do not all say what they put into their cache, so new input counts as that: never too low."""
+    cached = min(cached, read)
+    return ((read - cached) * max(price["input"], price.get("write", 0)) + cached * price.get("cached", price["input"]) + wrote * price["output"]) / 1_000_000
 
 
 def list_models(provider: str, timeout: float = CATALOG_TIMEOUT) -> list[str]:

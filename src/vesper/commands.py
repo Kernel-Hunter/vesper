@@ -164,15 +164,35 @@ def find_skills(root: str | Path) -> list[dict]:
     return out
 
 
+SKILLS_CHARS = 4_000  # names and descriptions in the system prompt, all skills together
+
+
+def skill_rows(root: str | Path) -> list[tuple[str, str, str]]:
+    """(name, its line in the system prompt, the folder it is in) of every skill. The lines are sent with
+    every request, so a long list gets shorter descriptions."""
+    skills = find_skills(root)
+    room = max(60, (SKILLS_CHARS - sum(len(s["name"]) + 4 for s in skills)) // max(1, len(skills)))
+    rows = []
+    for s in skills:
+        file, about = Path(s["path"]), s["description"]
+        if len(about) > room:
+            about = about[:room].rsplit(" ", 1)[0].rstrip(" ,;:.") + "…"
+        elsewhere = "" if file.parent.name == s["name"] else f" (in {file.parent.name})"
+        rows.append((s["name"], f"- {s['name']}{elsewhere}: {about}", str(file.parent.parent)))
+    return rows
+
+
 def skills_prompt(root: str | Path) -> str:
     """The system prompt section that lists the skills, or "" when there are none."""
+    groups: dict[str, list[str]] = {}
     try:
-        skills = find_skills(root)
+        for _name, row, folder in skill_rows(root):
+            groups.setdefault(folder, []).append(row)
     except OSError:
         return ""
-    if not skills:
+    if not groups:
         return ""
-    lines = "\n".join(f"- {s['name']}: {s['description']} ({s['path']})" for s in skills)
+    lines = "\n".join(f"Each in its own folder in {folder}, as SKILL.md:\n" + "\n".join(rows) for folder, rows in groups.items())
     return ("\n\n# Skills\nWhen a task matches one of these skills, read its file with read_file first and "
             "follow it. Prefer a matching skill, and the specialized tools or commands it names, over doing "
             "the work by hand — use them whenever they could help, even a little. Files next to it hold more "
