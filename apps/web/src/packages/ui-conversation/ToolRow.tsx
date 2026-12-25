@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { ApprovalAnswer } from '../connection/api'
-import { respond, type ToolStep } from '../store/store'
+import { respond, useStore, type ToolStep } from '../store/store'
+import { fromHome } from '../ui-layout/rail'
 import { Presence } from '../ui-primitives/Motion'
 import { Icon, type IconName } from '../ui-primitives/Icon'
 import { argsDiff, diffStats, helperFiles, withoutChanged } from './diffStats'
@@ -128,6 +129,7 @@ function Question({ step, chatId, msgId }: { step: ToolStep; chatId: string; msg
 
 function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msgId: string }) {
   const a = step.approval!
+  const home = useStore(s => s.server?.home ?? '')
   if (a.kind === 'question') return <Question step={step} chatId={chatId} msgId={msgId} />
   const answer = (value: ApprovalAnswer): void => { void respond(chatId, msgId, a.id, value) }
   const waiting = !a.answer
@@ -156,7 +158,7 @@ function Approval({ step, chatId, msgId }: { step: ToolStep; chatId: string; msg
         : a.kind === 'run'
         ? (
           <>
-            <div className="approval-title"><Icon name="terminal" size={14} />Run a command{a.cwd ? <span className="dim"> in {a.cwd}</span> : null}</div>
+            <div className="approval-title"><Icon name="terminal" size={14} />Run a command{a.cwd ? <span className="dim"> in {fromHome(a.cwd, home)}</span> : null}</div>
             <pre className="diff cmd">$ {a.command}</pre>
           </>
         )

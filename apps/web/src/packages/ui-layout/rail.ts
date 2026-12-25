@@ -1,13 +1,17 @@
 import type { GitFile, GitState, PullRequest } from '../connection/api'
 
+/** "~/app" for "/Users/ada/app". */
+export function fromHome(path: string, home: string): string {
+  const base = home.replace(/[\\/]+$/, '')
+  return base && (path === base || path.startsWith(`${base}/`) || path.startsWith(`${base}\\`)) ? `~${path.slice(base.length)}` : path
+}
+
 /** Where a folder is, without its own name: "~/Desktop" for "/Users/ada/Desktop/app". */
 export function parentOf(path: string, home: string): string {
   const clean = path.replace(/[\\/]+$/, '')
   const cut = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'))
   const parent = cut > 0 ? clean.slice(0, cut) : cut === 0 ? '/' : ''
-  const base = home.replace(/[\\/]+$/, '')
-  if (base && (parent === base || parent.startsWith(`${base}/`) || parent.startsWith(`${base}\\`))) return `~${parent.slice(base.length)}`
-  return parent
+  return fromHome(parent, home)
 }
 
 /** "src/app/main.ts" as name and folder, so the name is never what gets cut off. */

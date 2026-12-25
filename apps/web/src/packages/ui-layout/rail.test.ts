@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { GitState, PullRequest } from '../connection/api'
-import { canOpenPull, checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestBranch, suggestMessage, syncWords } from './rail'
+import { canOpenPull, checkWords, deleteQuestion, fromHome, newPullUrl, parentOf, since, splitPath, suggestBranch, suggestMessage, syncWords } from './rail'
 
 const git = (more: Partial<GitState> = {}): GitState => ({
   repo: '/r', branch: 'feat/a b', head: '', upstream: true, ahead: 0, behind: 0, remote: true, web: 'https://github.com/me/app', default_branch: 'main', own: 1, subject: '',
@@ -51,6 +51,12 @@ describe('the cards beside a chat', () => {
   it('offers a pull request only for a branch with commits of its own', () => {
     expect([git(), git({ upstream: false }), git({ own: 0 }), git({ branch: 'main' }), git({ web: '' }), git({ branch: '' })].map(canOpenPull)).toEqual([true, true, false, false, false, false])
   })
+  it('writes the home folder as ~', () => {
+    expect(['/Users/ada/app', '/Users/ada', '/Users/adam/app', '/srv/app'].map(p => fromHome(p, '/Users/ada/'))).toEqual(['~/app', '~', '/Users/adam/app', '/srv/app'])
+    expect(fromHome('C:\\Users\\ada\\app', 'C:\\Users\\ada')).toBe('~\\app')
+    expect(fromHome('/srv/app', '')).toBe('/srv/app')
+  })
+
   it('makes a branch name of a title', () => {
     expect(suggestBranch('Remove stale content, update text, and document add')).toBe('remove-stale-content-update-text-and') // whole words
     expect(['Fix the login (again)', 'New chat', 'Été à Paris', '日本', 'x'.repeat(60)].map(suggestBranch)).toEqual(['fix-the-login-again', '', 'ete-a-paris', '', 'x'.repeat(40)])

@@ -80,7 +80,7 @@ function Place({ workspace, home, info, busy: answering, title }: { workspace: s
     </div> : git.worktree ? <div className="rail-open flat">
       <p>A separate copy, started from {git.worktree.base || 'HEAD'}. The main folder and other chats stay as they are.</p>
       <div className="rail-actions">
-        <button type="button" className="btn sm ghost" disabled={busy} onClick={() => act('merge')}>Merge into {git.worktree.base || 'main folder'}</button>
+        <button type="button" className="btn sm ghost" disabled={busy} title={`Merge into ${git.worktree.base || 'main folder'}`} onClick={() => act('merge')}>Merge into {git.worktree.base || 'main folder'}</button>
         <button type="button" className="btn sm ghost danger" disabled={busy} onClick={() => setDeleting(git.worktree!.branch)}>Delete copy…</button>
       </div>
     </div> : <Switch on={false} disabled={busy} label="Work in a separate copy" title="A worktree on its own branch. Merge it back when the work is done."
