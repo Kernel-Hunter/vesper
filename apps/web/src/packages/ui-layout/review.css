@@ -77,13 +77,15 @@
 @media (max-width: 760px) {
   .review-backdrop { padding: 0; }
   .review { border-radius: 0; }
+  .review-head { padding-left: 12px; }
+  .review-head > strong, .review-stat { display: none; }
   .review-body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .review-files { max-height: 140px; border-right: 0; border-bottom: 1px solid var(--line); }
 }
 
 /* Tabs in the header and the checkpoint timeline. */
 .review-tabs { display: inline-flex; gap: 2px; padding: 2px; border-radius: var(--r-sm); background: color-mix(in srgb, var(--text) 6%, transparent); }
-.review-tabs button { padding: 3px 10px; border: 0; border-radius: calc(var(--r-sm) - 2px); background: transparent; color: var(--text-3); font: inherit; font-size: 12.5px; cursor: pointer; }
+.review-tabs button { white-space: nowrap; padding: 3px 10px; border: 0; border-radius: calc(var(--r-sm) - 2px); background: transparent; color: var(--text-3); font: inherit; font-size: 12.5px; cursor: pointer; }
 .review-tabs button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / .12); }
 .timeline { flex: 1; overflow: auto; list-style: none; margin: 0; padding: 14px 18px 28px 34px; }
 .tl-item { position: relative; padding: 10px 0 14px 18px; border-left: 1px solid var(--line-2); }

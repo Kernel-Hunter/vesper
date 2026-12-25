@@ -32,9 +32,13 @@ export function checkWords(pull: PullRequest): { text: string; tone: 'ok' | 'err
   return { text: pull.state === 'draft' ? 'Draft' : 'Open', tone: '' }
 }
 
+/** Whether this branch has something for a pull request. Opening it pushes the branch first. */
+export const canOpenPull = (git: GitState): boolean =>
+  /^https:\/\/github\.com\//.test(git.web) && !!git.branch && git.branch !== git.default_branch && git.own > 0
+
 /** GitHub's page that opens a pull request for this branch; "" when there is nothing to open. */
 export function newPullUrl(git: GitState): string {
-  if (!/^https:\/\/github\.com\//.test(git.web) || !git.branch || !git.upstream || git.branch === git.default_branch) return ''
+  if (!canOpenPull(git) || !git.upstream) return ''
   return `${git.web}/compare/${git.branch.split('/').map(encodeURIComponent).join('/')}?expand=1`
 }
 
@@ -44,6 +48,12 @@ export function suggestMessage(files: GitFile[], title: string): string {
   if (said && said !== 'New chat') return said.length > 68 ? `${said.slice(0, 67).trimEnd()}…` : said
   const names = files.map(f => splitPath(f.path)[0])
   return names.length === 1 ? `Update ${names[0]}` : names.length ? `Update ${names[0]} and ${names.length - 1} more` : ''
+}
+
+/** A branch name from what a chat is about: "Fix the login (again)" is "fix-the-login-again". */
+export function suggestBranch(title: string): string {
+  const said = title.trim() === 'New chat' ? '' : title
+  return said.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40).replace(/^-+|-+$/g, '')
 }
 
 /** What deleting a separate copy takes with it. `lost`: changed files and commits that are nowhere else. */

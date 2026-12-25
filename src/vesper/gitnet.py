@@ -59,11 +59,12 @@ def looking(repo: str | Path):
     rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line] if code == 0 else []
     names = {key.rpartition(".")[0] for scope, key in rows if scope in ("local", "worktree")}
     values = [("core.fsmonitor", "false"), ("core.hooksPath", os.devnull), ("diff.autoRefreshIndex", "false"),
-              ("diff.ignoreSubmodules", "dirty")]  # a repository inside this one has settings of its own
+              ("diff.ignoreSubmodules", "dirty"), ("diff.submodule", "short"),  # a repository inside this one has settings of its own
+              ("log.showSignature", "false")]  # or else gpg.program runs
     values += [pair for n in sorted(names) for pair in ((f"{n}.clean", ""), (f"{n}.smudge", ""), (f"{n}.process", ""), (f"{n}.required", "false"))]
     given = os.environ.get("GIT_CONFIG_COUNT", "")
     first = int(given) if given.isdigit() else 0  # after what the user's own environment sets
-    env = {"GIT_OPTIONAL_LOCKS": "0", "GIT_CONFIG_COUNT": str(first + len(values))}
+    env = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": str(first + len(values))}
     for i, (key, value) in enumerate(values, first):
         env |= {f"GIT_CONFIG_KEY_{i}": key, f"GIT_CONFIG_VALUE_{i}": value}
     token = _looking.set(env)
@@ -73,11 +74,16 @@ def looking(repo: str | Path):
         _looking.reset(token)
 
 
-def git(cwd: str | Path, *args: str, timeout: float = TIMEOUT_S, raw: bool = False) -> tuple[int, str]:
-    """Runs git; (exit code, output). Never raises: no git, a timeout or a bad folder give 127, 124 or 1."""
+def git(cwd: str | Path, *args: str, timeout: float = TIMEOUT_S, raw: bool = False, paths: list[str] | None = None) -> tuple[int, str]:
+    """Runs git; (exit code, output). `paths` are taken as they are, and through a pipe: a long list of them is
+    more than a command may hold on Windows. Never raises: no git, a timeout or a bad folder give 127, 124 or 1."""
     try:
+        given = {"stdin": subprocess.DEVNULL}
+        if paths is not None:
+            args = ("--literal-pathspecs", *args, "--pathspec-from-file=-", "--pathspec-file-nul")
+            given = {"input": "\0".join(paths)}
         proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8",
-                              timeout=timeout, stdin=subprocess.DEVNULL, errors="replace", env=child_env(**(_looking.get() or {})))
+                              timeout=timeout, **given, errors="replace", env=child_env(**(_looking.get() or {})))
     except FileNotFoundError:
         return 127, "git is not installed"
     except subprocess.TimeoutExpired:

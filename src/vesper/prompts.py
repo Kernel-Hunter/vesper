@@ -171,6 +171,20 @@ TITLE_PROMPT = (
     "below. Name the task, not the user. No quotes, no final period, no emoji. Reply with the title only."
 )
 
+COMMIT_PROMPT = (
+    "Write the message of a git commit for the change below. First line: what it does, in the imperative, at most "
+    "72 characters, in the style of the earlier subjects. Only when the reason is not obvious, add an empty line and "
+    "one to three short sentences on why. Describe only what the change shows. Plain words, no emoji, no list of "
+    "files, no credits. Reply with the message only."
+)
+PULL_PROMPT = (
+    "Write the title and the description of a pull request for the commits below. First line: the title, at most 72 "
+    "characters. Then an empty line and the description in Markdown: what changes for the user of this code and why, "
+    "in a few short sentences or bullets, and how it was tested only if the commits say so. Describe only what is "
+    "there. Plain words, no emoji, no headings, no credits. Reply with the text only."
+)
+
+
 def environment(cwd: Path) -> str:
     lines = [
         f"- Working directory: {cwd}",

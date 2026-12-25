@@ -213,9 +213,9 @@ export interface Usage {
 export interface ChangedFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number; del: number; diff: string; binary: boolean }
 export interface Checkpoint { turn: string; text: string; time: number; files: Omit<ChangedFile, 'diff' | 'binary'>[] }
 export interface CheckState { folder: string; command: string; suggestion: string }
-export interface GitFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number | null; del: number | null }
+export interface GitFile { path: string; status: 'added' | 'modified' | 'deleted'; add: number | null; del: number | null; committed?: boolean }
 /** Git beside a chat. `changes` is what differs from the last commit, whoever changed it (in a separate copy: from
- *  the branch it started on). `lost` is [uncommitted files, unmerged commits]. */
+ *  the branch it started on). `lost` is [uncommitted files, unmerged commits], `own` the commits the default branch does not have. */
 export interface GitState {
   repo: string | null
   branch: string
@@ -226,6 +226,8 @@ export interface GitState {
   remote: boolean
   web: string
   default_branch: string
+  own: number
+  subject: string
   auto: boolean
   blocked: string | null
   changes: { files: GitFile[]; count: number; add: number; del: number; uncommitted: number; failed: boolean }
@@ -247,8 +249,11 @@ export interface PullRequest {
   number: number; title: string; url: string; state: 'open' | 'draft' | 'merged' | 'closed'
   checks: { pass: number; fail: number; pending: number }
 }
-export type GitAction = 'auto_on' | 'auto_off' | 'worktree' | 'merge' | 'discard' | 'commit' | 'push'
-export interface GitResult { message: string; notes?: string[]; cwd?: string }
+export type GitAction = 'auto_on' | 'auto_off' | 'worktree' | 'merge' | 'discard' | 'commit' | 'push' | 'branch' | 'pull'
+/** What an action needs besides its name: the files of a commit (all when left out), the text and state of a pull
+ *  request, and the folder the user sees, so that nothing is done in another. */
+export interface GitDetails { files?: string[]; body?: string; draft?: boolean; folder?: string }
+export interface GitResult { message: string; notes?: string[]; cwd?: string; url?: string }
 
 export type StreamEvent =
   | { event: 'token'; data: { text: string } }
@@ -504,8 +509,15 @@ export const api = {
   stopJob: async (chatId: string, number: number): Promise<void> => {
     await request(`/api/chats/${encodeURIComponent(chatId)}/jobs/${number}/stop`, { method: 'POST' })
   },
-  gitAction: async (chatId: string, sessionId: string | undefined, action: GitAction, name?: string): Promise<GitResult> =>
-    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/git`, { method: 'POST', json: { session_id: sessionId, action, name } })).json()) as GitResult,
+  gitAction: async (chatId: string, sessionId: string | undefined, action: GitAction, name?: string, more: GitDetails = {}): Promise<GitResult> =>
+    (await (await request(`/api/chats/${encodeURIComponent(chatId)}/git`, { method: 'POST', json: { session_id: sessionId, action, name, ...more } })).json()) as GitResult,
+  /** Every uncommitted change of a folder's repository, whoever made it; in a separate copy, everything since its
+   *  branch began. Paths count from the repository. `failed`: git could not say. */
+  gitDiff: async (folder: string): Promise<{ files: ChangedFile[]; failed: boolean }> =>
+    (await (await request(`/api/git-diff?folder=${encodeURIComponent(folder)}`)).json()) as { files: ChangedFile[]; failed: boolean },
+  /** The words for a commit or a pull request, written by the small model. */
+  gitMessage: async (folder: string, kind: 'commit' | 'pull', files?: string[]): Promise<{ title: string; body: string }> =>
+    (await (await request('/api/git-message', { method: 'POST', json: { folder, kind, files } })).json()) as { title: string; body: string },
   /** Replaces the older turns of a chat with a summary. */
   compact: async (chatId: string, sessionId?: string): Promise<{ compacted: boolean; before: number; context: number; context_report?: ContextReport }> =>
     (await request(`/api/chats/${encodeURIComponent(chatId)}/compact`, { method: 'POST', json: { session_id: sessionId } })).json(),

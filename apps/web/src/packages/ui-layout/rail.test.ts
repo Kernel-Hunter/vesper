@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { GitState, PullRequest } from '../connection/api'
-import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
+import { canOpenPull, checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestBranch, suggestMessage, syncWords } from './rail'
 
 const git = (more: Partial<GitState> = {}): GitState => ({
-  repo: '/r', branch: 'feat/a b', head: '', upstream: true, ahead: 0, behind: 0, remote: true, web: 'https://github.com/me/app', default_branch: 'main',
+  repo: '/r', branch: 'feat/a b', head: '', upstream: true, ahead: 0, behind: 0, remote: true, web: 'https://github.com/me/app', default_branch: 'main', own: 1, subject: '',
   auto: false, blocked: null, changes: { files: [], count: 0, add: 0, del: 0, uncommitted: 0, failed: false }, worktree: null, ...more,
 })
 const pull = (checks: Partial<PullRequest['checks']>, state: PullRequest['state'] = 'open'): PullRequest =>
@@ -47,5 +47,11 @@ describe('the cards beside a chat', () => {
   it('says what deleting a copy loses', () => {
     expect(deleteQuestion({ branch: 'vesper/x', lost: [0, 0] })).toBe('Delete this copy and its branch vesper/x? This cannot be undone.')
     expect(deleteQuestion({ branch: 'vesper/x', lost: [1, 2] })).toBe('Delete this copy and its branch vesper/x, with 1 changed file and 2 unmerged commits? This cannot be undone.')
+  })
+  it('offers a pull request only for a branch with commits of its own', () => {
+    expect([git(), git({ upstream: false }), git({ own: 0 }), git({ branch: 'main' }), git({ web: '' }), git({ branch: '' })].map(canOpenPull)).toEqual([true, true, false, false, false, false])
+  })
+  it('makes a branch name of a title', () => {
+    expect(['Fix the login (again)', 'New chat', 'Été à Paris', '日本', 'x'.repeat(60)].map(suggestBranch)).toEqual(['fix-the-login-again', '', 'ete-a-paris', '', 'x'.repeat(40)])
   })
 })

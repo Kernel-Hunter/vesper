@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { api, type CheckState, type GitFile, type GitState, type PullRequest, type Surroundings } from '../connection/api'
+import { api, type CheckState, type GitFile, type GitState, type Surroundings } from '../connection/api'
 import {
   currentBusy, currentChat, folderName, gitAction, openSettings, setCheckCommand, setDraft, toast, useStore,
 } from '../store/store'
@@ -9,17 +9,9 @@ import { Switch } from '../ui-primitives/Menu'
 import { FolderMenu, useMenuAt } from './FolderMenu'
 import { useWorkspace } from './useAround'
 import { changeStats, conversationChanges } from './changes'
-import { checkWords, deleteQuestion, newPullUrl, parentOf, since, splitPath, suggestMessage, syncWords } from './rail'
+import { Changes, Section } from './GitChanges'
+import { deleteQuestion, parentOf, since, syncWords } from './rail'
 
-const SHOWN_FILES = 5
-const review = (): void => { window.dispatchEvent(new Event('vesper:review')) }
-
-function Section({ title, meta, children }: { title: string; meta?: ReactNode; children: ReactNode }) {
-  return <section className="rail-section" aria-label={title}>
-    <header><h2>{title}</h2>{meta && <span className="rail-meta">{meta}</span>}</header>
-    {children}
-  </section>
-}
 
 /** One fact with its value. With children it opens to show them. */
 function Fact({ icon, label, value, onClick, children, title }: {
@@ -33,11 +25,6 @@ function Fact({ icon, label, value, onClick, children, title }: {
     </button>
     {children && <Presence fold open={open}><div className="rail-open">{children}</div></Presence>}
   </>
-}
-
-function Lines({ add, del }: { add: number | null; del: number | null }) {
-  if (add === null || del === null) return <small className="rail-muted">binary</small>
-  return <small className="rail-lines">{add > 0 && <span className="stat-add">+{add.toLocaleString()}</span>} {del > 0 && <span className="stat-del">−{del.toLocaleString()}</span>}</small>
 }
 
 function Checks({ workspace }: { workspace: string }) {
@@ -123,56 +110,6 @@ function ServersLine({ servers }: { servers: Surroundings['servers'] }) {
   </button></section>
 }
 
-function Changes({ git, chatFiles, pull, busy, title, uncertain }: {
-  git: GitState | null; chatFiles: GitFile[]; pull: PullRequest | null; busy: boolean; title: string; uncertain: boolean
-}) {
-  const [all, setAll] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [working, setWorking] = useState(false)
-  const files = git ? git.changes.files : chatFiles
-  const count = git ? git.changes.count : files.length
-  const add = git ? git.changes.add : files.reduce((n, f) => n + (f.add ?? 0), 0)
-  const del = git ? git.changes.del : files.reduce((n, f) => n + (f.del ?? 0), 0)
-  const shown = all ? files : files.slice(0, SHOWN_FILES)
-  const act = async (action: 'commit' | 'push', text?: string): Promise<void> => {
-    setWorking(true)
-    if (await gitAction(action, text)) setMessage(null)
-    setWorking(false)
-  }
-  const pushable = !!git?.remote && !!git.branch && (!git.upstream || git.ahead > 0) && !git.worktree
-  const open = git && !pull ? newPullUrl(git) : ''
-  const state = pull && checkWords(pull)
-  const commit = !!git?.changes.uncommitted && <button type="button" className="btn sm ghost" disabled={busy || !!git.blocked}
-    onClick={() => setMessage(suggestMessage(files, title))}>Commit…</button>
-  const push = pushable && <button type="button" className="btn sm ghost" disabled={busy || working} title={`Send ${git!.branch} to ${git!.web || 'origin'}`} onClick={() => void act('push')}>{working ? 'Pushing…' : 'Push'}</button>
-  return <Section title="Changes">
-    {(count > 0 || pushable || open) && <div className="rail-row still rail-totals">
-      {count > 0 && <button type="button" className="rail-review" title="Review changes" onClick={review}><Icon name="diff" size={16} /><Lines add={add} del={del} /></button>}
-      {message === null && <span className="rail-next">{commit}{push}{open && <a className="btn sm ghost" href={open} target="_blank" rel="noreferrer">Open pull request</a>}</span>}
-    </div>}
-    {pull && state && <a className="rail-row rail-pull" href={pull.url} target="_blank" rel="noreferrer" title={pull.title}>
-      <Icon name="branch" size={16} /><span className="rail-label">#{pull.number} {pull.title}</span><span className={`rail-value tone-${state.tone}`}>{state.text}</span></a>}
-    {files.length ? <ul className="rail-files">{shown.map(f => {
-      const [name, folder] = splitPath(f.path)
-      return <li key={f.path}><button type="button" className="rail-row" title={`${f.path}\nReview changes`} onClick={review}>
-        <span className={`rail-status ${f.status}`} role="img" aria-label={f.status}>{f.status[0]!.toUpperCase()}</span>
-        <span className="rail-label">{name}{folder && <small>{folder}</small>}</span><Lines add={f.add} del={f.del} /></button></li>
-    })}</ul> : <p className="rail-empty">{uncertain ? 'Reading the folder…' : git?.changes.failed ? 'Git could not list the changes of this repository in time.' : git ? 'Nothing has changed since the last commit.' : 'No file edits in this chat yet.'}</p>}
-    {count > SHOWN_FILES && <button type="button" className="rail-more" onClick={() => setAll(!all)}>
-      {all ? 'Show fewer' : `Show ${Math.min(count, files.length) - SHOWN_FILES} more`}</button>}
-    {all && count > files.length && <p className="rail-empty">{count - files.length} more are not listed.</p>}
-    {!!git?.changes.uncommitted && git.blocked && <p className="rail-empty">Cannot commit now: {git.blocked}.</p>}
-    {message !== null ? <form className="rail-commit" onSubmit={e => { e.preventDefault(); void act('commit', message) }}>
-      <textarea className="input" autoFocus rows={3} maxLength={5000} aria-label="Commit message" value={message} onChange={e => setMessage(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setMessage(null) } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (message.trim()) void act('commit', message) } }} />
-      <div className="rail-actions">
-        <button type="submit" className="btn sm primary" disabled={!message.trim() || working || busy}>{working ? 'Committing…' : `Commit ${git?.changes.uncommitted ?? ''} file${git?.changes.uncommitted === 1 ? '' : 's'}`}</button>
-        <button type="button" className="btn sm ghost" onClick={() => setMessage(null)}>Cancel</button>
-      </div>
-    </form> : null}
-  </Section>
-}
-
 function Tasks({ tasks }: { tasks: { text: string; status: string }[] }) {
   return <Section title="Tasks" meta={`${tasks.filter(t => t.status === 'done').length} of ${tasks.length}`}>
     <ul className="rail-tasks">{tasks.map((t, i) => <li key={i} className={t.status}>
@@ -206,7 +143,7 @@ export function Environment() {
   return <aside className="environment" aria-label="Chat details">
     <Place workspace={workspace} home={home} info={info} busy={busy} title={chat?.title ?? ''} />
     {info && <ServersLine servers={info.servers} />}
-    <Changes key={`${chatId} ${workspace}`} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
+    <Changes key={`${chatId} ${workspace}`} folder={workspace} git={git} chatFiles={chatFiles} pull={pull} busy={busy} title={chat?.title ?? ''} uncertain={!info} />
     {tasks.length > 0 && <Tasks tasks={tasks} />}
     {!!info?.running.length && <Background chatId={chatId} running={info.running} reload={() => window.dispatchEvent(new Event('vesper:git-changed'))} />}
   </aside>

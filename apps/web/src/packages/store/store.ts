@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { tokenCount } from '../ui-layout/context'
 import { type PullRequest, type Surroundings,
   api, ApiError, type AgentMode, type ApprovalAnswer, type ApprovalRequest, type ImageUpload, type SavedSession, type Undone,
-  type ContextReport, type GitAction, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
+  type ContextReport, type GitAction, type GitDetails, type ServerState, type SidebarChanges, type StreamEvent, type Task, type Usage,
 } from '../connection/api'
 import { APPEARANCE_KEY, applyAppearance, loadAppearance, saveAppearance, type Appearance } from '../ui-theme/appearance'
 import { stepOf } from './helperSteps'
@@ -1181,19 +1181,25 @@ export const COMMANDS: { name: string; hint: string }[] = [
   { name: '/check', hint: 'tests or lint after edits: /check npm test, /check off' },
 ]
 
-/** /git auto on|off, a separate copy (worktree) for this chat, and merging or discarding it. */
-export async function gitAction(action: GitAction, name?: string): Promise<boolean> {
-  let chat = currentChat(state)
-  if (!chat) { // the start screen: make the chat now, so the copy belongs to it
-    const created: Chat = { id: uid(), title: NEW_CHAT, updated: Date.now(), messages: [],
-      cwd: state.server?.settings.workspace || state.server?.home || '' }
-    draftAliases.set(draftKey(state), created.id)
-    set(st => ({ chats: [created, ...st.chats], currentId: created.id }))
-    chat = created
-  }
+/** The open chat, for git actions. On the start screen it makes the chat now, so a separate copy belongs to it. */
+export function gitChat(): string {
+  const chat = currentChat(state)
+  if (chat) return chat.id
+  const created: Chat = { id: uid(), title: NEW_CHAT, updated: Date.now(), messages: [],
+    cwd: state.server?.settings.workspace || state.server?.home || '' }
+  draftAliases.set(draftKey(state), created.id)
+  set(st => ({ chats: [created, ...st.chats], currentId: created.id }))
+  return created.id
+}
+
+/** Commit, push, branches and pull requests, /git auto on|off, and a separate copy (worktree) for a chat. Steps that
+ *  belong together name their chat (`gitChat`): the user may open another one between them. */
+export async function gitAction(action: GitAction, name?: string, more?: GitDetails, chatId = gitChat()): Promise<boolean> {
+  const chat = state.chats.find(c => c.id === chatId)
+  if (!chat) return false
   if (state.streamingIds.includes(chat.id)) { toast('Wait for this chat to finish, or stop it first.'); return false }
   try {
-    const r = await api.gitAction(chat.id, chat.sessionId, action, name)
+    const r = await api.gitAction(chat.id, chat.sessionId, action, name, { folder: chat.cwd, ...more })
     if (r.cwd) { const cwd = r.cwd; set(st => ({ chats: st.chats.map(c => c.id === chat.id ? { ...c, cwd, project: action === 'worktree' ? c.cwd : undefined } : c) })) }
     window.dispatchEvent(new Event('vesper:git-changed'))
     toast([r.message, ...(r.notes ?? [])].join(' '))

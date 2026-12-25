@@ -7,6 +7,18 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.63.0
+
+The Changes part of the side panel can commit chosen files, make a branch and open a pull request
+(`src/vesper/surroundings.py`, `apps/web/src/packages/ui-layout/GitChanges.tsx`).
+
+- [ ] * Change three files, press Commit…, take one out, commit: `git show --stat` lists the other two. The third is still changed.
+- [ ] The same with a file in a folder, a name with a space and an accent, a deleted file, and a file with CRLF line ends.
+- [ ] New branch… in the commit form: the commit lands on the new branch and `main` stays where it was.
+- [ ] * Commit and push, then Pull request… with GitHub's `gh` signed in: the request opens on GitHub with your title and text, and shows up in the panel. Without `gh` installed the message says where to get it.
+- [ ] Write it for me fills in the message, for a commit and for a pull request.
+- [ ] A click on a file in the panel opens Review changes at that file, under Uncommitted. Switch to This chat: the same file stays selected.
+
 ## 0.62.0
 
 Only the engine changed (what is sent to the model), and CI runs those tests on Windows.

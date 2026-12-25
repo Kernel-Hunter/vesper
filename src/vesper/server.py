@@ -951,13 +951,13 @@ class Engine:
             slot["event"].set()
         return True
 
-    def _idle_session(self, chat_id: str, session_id: str | None):
+    def _idle_session(self, chat_id: str, session_id: str | None, workspace: str | None = None):
         """(entry, session) of a chat that is not answering right now, with its lock held."""
         if not self.settings["workspace"]:
             raise HTTPException(409, "Open a folder first.")
         try:
             with self._sessions_lock:
-                entry = self._folder_session(chat_id, [], session_id)
+                entry = self._folder_session(chat_id, [], session_id, workspace)
                 acquired = entry["lock"].acquire(blocking=False)
         except Exception as exc:
             raise HTTPException(409, friendly_error(exc, self.settings["provider"])) from exc
@@ -1024,28 +1024,60 @@ class Engine:
         ws.jobs[number].stop()
         return True
 
-    def git_action(self, chat_id: str, session_id: str | None, action: str, name: str = "") -> dict:
-        """auto_on / auto_off for the chat's folder; worktree / merge / discard move the chat."""
+    def write_message(self, folder: Path, kind: str, files: list[str] | None) -> dict:
+        """The words for a commit or a pull request, written by the small model or else the chat's own."""
+        from langchain_core.messages import HumanMessage, SystemMessage
+
+        from vesper import gitnet, surroundings
+        from vesper.coder import _pieces, text_of
+        from vesper.prompts import COMMIT_PROMPT, PULL_PROMPT
+
+        repo = gitnet.repo_root(folder)
+        if repo is None:
+            raise HTTPException(409, "This folder is not in a git repository.")
+        try:
+            what = surroundings.for_message(repo, files) if kind == "commit" else surroundings.for_pull(repo, surroundings.default_branch(repo))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        asked = [SystemMessage(COMMIT_PROMPT if kind == "commit" else PULL_PROMPT), HumanMessage(what)]
+        try:
+            said = "".join(text_of(p.content) for p in _pieces(self.small_llm() or self.llm(), asked))
+        except Exception as exc:  # noqa: BLE001 - the user can still write it
+            raise HTTPException(502, friendly_error(exc, self.settings["provider"])) from exc
+        title, body = surroundings.clean_message(said)
+        if not title:
+            raise HTTPException(502, "The model gave no text. Write it yourself, or try again.")
+        return {"title": title, "body": body}
+
+    def git_action(self, chat_id: str, session_id: str | None, action: str, name: str = "", files: list[str] | None = None,
+                   body: str = "", draft: bool = False, folder: str = "") -> dict:
+        """auto_on / auto_off for the chat's folder; commit / push / branch / pull for its repository;
+        worktree / merge / discard move the chat. `folder` is the one the user sees: nothing is done in another."""
         from vesper import gitnet
 
-        entry, session = self._idle_session(chat_id, session_id)
+        entry, session = self._idle_session(chat_id, session_id, folder or None)
         try:
             ws = session.workspace
             if action in ("auto_on", "auto_off"):
                 gitnet.set_enabled(ws.root, action == "auto_on")
                 return {"message": "Auto-commit is on for this folder." if action == "auto_on" else "Auto-commit is off."}
-            if action in ("commit", "push"):
+            if action in ("commit", "push", "branch", "pull"):
                 from vesper import surroundings
 
+                if folder and Path(folder).expanduser().resolve() != Path(ws.root).resolve():
+                    raise HTTPException(409, f"This chat works in another folder now: {ws.root}. Look at its changes, then try again.")
                 repo = gitnet.repo_root(ws.root)
                 if repo is None:
                     raise HTTPException(409, "This folder is not in a git repository.")
-                if action == "commit" and any(
+                if action in ("commit", "branch") and any(
                         e["lock"].locked() and not e.get("stopping") and Path(e["session"].workspace.root).resolve().is_relative_to(repo)
                         for e in list(self._sessions.values()) if e is not entry):
-                    raise HTTPException(409, "Another chat is working in this folder. Wait for it, then commit.")
+                    raise HTTPException(409, f"Another chat is working in this folder. Wait for it, then {'commit' if action == 'commit' else 'change the branch'}.")
                 try:
-                    return {"message": surroundings.commit_all(repo, name) if action == "commit" else surroundings.push(repo)}
+                    if action == "pull":
+                        return surroundings.open_pull(repo, name, body, draft)
+                    return {"message": surroundings.commit_all(repo, name, files) if action == "commit" else
+                            surroundings.new_branch(repo, name) if action == "branch" else surroundings.push(repo)}
                 except ValueError as exc:
                     raise HTTPException(409, str(exc)) from None
             info = gitnet.worktree_of(ws.root)
@@ -1427,10 +1459,35 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         if session_id is not None and not (isinstance(session_id, str) and SESSION_ID.match(session_id)):
             raise HTTPException(400, "session_id is not a session id.")
         action = body.get("action") if isinstance(body, dict) else None
-        if action not in ("auto_on", "auto_off", "worktree", "merge", "discard", "commit", "push"):
-            raise HTTPException(400, 'Send {"action": "auto_on" | "auto_off" | "worktree" | "merge" | "discard" | "commit" | "push"}.')
+        if action not in ("auto_on", "auto_off", "worktree", "merge", "discard", "commit", "push", "branch", "pull"):
+            raise HTTPException(400, 'Send {"action": "auto_on" | "auto_off" | "worktree" | "merge" | "discard" | "commit" | "push" | "branch" | "pull"}.')
+        files = check_paths(body.get("files"))
         name = body.get("name") if isinstance(body.get("name"), str) else ""  # body is a dict: action was checked
-        return await run_in_threadpool(engine.git_action, chat_id, session_id, action, name[:5000 if action == "commit" else 60])
+        return await run_in_threadpool(engine.git_action, chat_id, session_id, action, name[:{"commit": 5000, "pull": 250, "branch": 200}.get(action, 60)],
+                                       files, text[:60_000] if isinstance(text := body.get("body"), str) else "", body.get("draft") is True,
+                                       str(check_folder(where)) if isinstance(where := body.get("folder"), str) and where else "")
+
+    def check_paths(files) -> list[str] | None:
+        if files is not None and not (isinstance(files, list) and len(files) <= 2000 and all(isinstance(f, str) and 0 < len(f) <= 4096 for f in files)):
+            raise HTTPException(400, "files must be a list of paths.")
+        return files
+
+    @app.get("/api/git-diff", dependencies=[Depends(auth)])
+    def get_git_diff(folder: str = ""):
+        """Every uncommitted change of the folder's repository, whoever made it, with its text. In a separate
+        copy, everything since the branch it started on."""
+        from vesper import gitnet, surroundings
+
+        root = check_folder(folder)
+        repo, copy = gitnet.repo_root(root), gitnet.worktree_of(root)
+        return surroundings.diffs(repo, copy["base"] if copy else "") if repo is not None else {"files": [], "failed": False}
+
+    @app.post("/api/git-message", dependencies=[Depends(auth)])
+    async def write_git_message(request: Request):
+        body = await json_body(request)
+        if not isinstance(body, dict) or body.get("kind") not in ("commit", "pull"):
+            raise HTTPException(400, 'Send {"folder": path, "kind": "commit" | "pull", "files": [paths]}.')
+        return await run_in_threadpool(engine.write_message, check_folder(body.get("folder")), body["kind"], check_paths(body.get("files")))
 
     @app.get("/api/chats/{chat_id}/changes", dependencies=[Depends(auth)])
     def chat_changes(chat_id: str, session_id: str = ""):
