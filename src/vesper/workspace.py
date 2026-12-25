@@ -768,7 +768,7 @@ class Workspace:
     def update_tasks(self, tasks: str) -> str:
         items = []
         for line in as_lines(tasks).splitlines():
-            m = re.match(r"\s*(?:[-*]\s*|\d+[.)]\s*)?(?:\[(?=.?\])|(?=[xX>~]\]))(.?)\]\s*(.+)", line)
+            m = re.match(r"\s*(?:[-*]\s*|\d+[.)]\s*)?(?:\[(?=.?\])|(?=[xX>~ ]?\]))(.?)\]\s*(.+)", line)
             mark, text = (m.group(1).lower(), m.group(2)) if m else (" ", line.strip(" \t-*"))
             if text.strip():
                 status = "done" if mark == "x" else "active" if mark in (">", "~") else "pending"

@@ -11,7 +11,8 @@ Checked in `Workspace._gate`, the first that applies counts:
 
 A rule is a command prefix and matches whole words: "npm test" allows `npm test -- -t x`
 but not `npm testx`. A command joined with `&&`, `||`, `;` or `|` runs without asking only when
-every part of it would. One that redirects or substitutes (`>`, `$(...)`) always asks.
+every part of it would. One that redirects or substitutes (`>`, `$(...)`) always asks,
+except for `2>&1` and `/dev/null`, which write no file.
 
 "never" and "always ask" rules are looked for anywhere in a command, also behind `sudo` or in
 `bash -c "..."`. They keep the agent from doing what the user does not want; a script that hides
@@ -54,7 +55,15 @@ SAFE_COMMANDS = (
 EXACT = {"git remote -v", "git branch --show-current"}  # another word after these can change the repository
 WRITES_A_FILE = re.compile(r"(^|\s)(-o|--o(u(t(p(u(t)?)?)?)?)?)(\s|=|$)")  # `git diff --output=file`, or shorter
 OPERATORS = re.compile(r"[;&|<>`\n]|\$\(|\$\{")
+# Redirects that write no file. In cmd, /dev/null would be a file and NUL is the name for nothing.
+QUIET = re.compile(r"[ \t]+(2>&1|[12]?>[ \t]*/dev/null)(?=[ \t;|]|$)")
+QUIET_WINDOWS = re.compile(r"[ \t]+(2>&1|[12]?>[ \t]*nul)(?=[ \t;|]|$)", re.I)
 MAX_RULES = 200
+
+
+def without_quiet(command: str, windows: bool = os.name == "nt") -> str:
+    """The command without the redirects that write no file. Only to compare it with rules, never to run it."""
+    return (QUIET_WINDOWS if windows else QUIET).sub(" ", command)
 
 
 def is_simple(command: str) -> bool:
@@ -70,6 +79,7 @@ def _is_vesper(words: list[str]) -> bool:
 
 def command_prefix(command: str) -> str | None:
     """The rule an "always" answer saves for this command, or None when no rule is safe to offer."""
+    command = without_quiet(command)
     if not is_simple(command):
         return None
     try:
@@ -126,6 +136,7 @@ def parts(command: str, windows: bool = os.name == "nt") -> list[str] | None:
 
 
 def _every_part(command: str, fine, windows: bool) -> bool:
+    command = without_quiet(command, windows)
     if is_simple(command):
         return fine(command)
     found = parts(command, windows) or []
