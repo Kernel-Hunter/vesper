@@ -52,6 +52,8 @@ drawn until you scroll up, and each step saves only what changed.
 
 ## Review changes
 
+<img src="images/review.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green" width="760">
+
 The Review button in the top bar (`Shift+Cmd+D` or `Ctrl+Shift+D`) lists every file the
 conversation changed, each compared with what it held before the conversation first touched
 it. Click a file for its diff with line numbers. Hover a line and click `+` to write a
@@ -100,8 +102,6 @@ what is left to push, the separate copy, the instructions, the memory and the ch
 servers says how many work. Changes lists what git sees since the last commit, whether
 Vesper, a command or you changed it. Tasks has the task list, and Background tasks the commands
 still running, each with a stop button.
-
-<img src="images/review.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green" width="760">
 
 ## From a change to a pull request
 
