@@ -15,11 +15,11 @@ Vesper はファイルの読み取り、検索、編集を行い、許可すれ�
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+<img src="docs/images/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
-> 抜粋版の翻訳です。英語版の [README.md](README.md) が完全で正式なバージョンです。Vesper は beta 版です。
+> 抜粋版の翻訳です。英語版の [README.md](README.md) + [docs](docs/README.md) が完全で正式なバージョンです。Vesper は beta 版です。
 
 ## インストール
 
@@ -149,7 +149,7 @@ vesper logs --json        # one JSON object per event, for scripts
 
 ## デスクトップアプリ
 
-<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
+<img src="docs/images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 デスクトップアプリは同じ作業をウィンドウの中で行います。ホームフォルダで起動するので、上部バーのフォルダボタンでプロジェクトを選びます。ツール呼び出しはすべてインラインで表示され、変更の前には色付きの diff と Allow、Always allow、Deny のボタンが出ます。上部バーの Review ボタンは、会話が変更したすべてのファイルを、会話が最初に触れる前の内容と比較して一覧表示し、Revert file で 1 ファイルを元に戻せます。複数の会話をそれぞれ別のフォルダで同時に動かせます。サイドバーには、アプリとターミナルのどちらで始めたものも含め、保存済みの会話がすべて並びます。
 

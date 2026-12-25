@@ -15,11 +15,11 @@ Vesper liest, durchsucht und bearbeitet Dateien, führt Befehle aus, wenn du es 
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+<img src="docs/images/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
-> Gekürzte Übersetzung. Die englische README, [README.md](README.md), ist die vollständige und maßgebliche Fassung. Vesper befindet sich in der Beta-Phase.
+> Gekürzte Übersetzung. Die englische README, [README.md](README.md) + [docs](docs/README.md), ist die vollständige und maßgebliche Fassung. Vesper befindet sich in der Beta-Phase.
 
 ## Installation
 
@@ -149,7 +149,7 @@ Jeder Schritt wird gespeichert, sobald er abgeschlossen ist. Ein Abbruch der Ant
 
 ## Desktop-App
 
-<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
+<img src="docs/images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 Die Desktop-App erledigt dieselbe Arbeit, nur mit einem Fenster drumherum. Sie startet in deinem Home-Ordner; ein Projekt wählst du mit dem Ordner-Button in der oberen Leiste. Jeder Werkzeugaufruf erscheint direkt in der Unterhaltung, und vor jeder Änderung siehst du einen farbigen Diff mit den Buttons Allow, Always allow und Deny. Der Review-Button in der oberen Leiste listet jede Datei auf, die die Unterhaltung geändert hat, jeweils verglichen mit dem Stand, bevor die Unterhaltung sie zum ersten Mal berührt hat; mit Revert file stellst du eine Datei wieder her. Mehrere Unterhaltungen können gleichzeitig laufen, jede in ihrem eigenen Ordner, und die Seitenleiste listet alle gespeicherten Unterhaltungen aus der App und aus dem Terminal.
 

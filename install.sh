@@ -98,7 +98,7 @@ install_app() {
   case "$(uname -s)" in
     Darwin)
       if [ "$(uname -m)" != "arm64" ]; then
-        echo "This build is for Apple Silicon Macs (M1 or newer). Intel Macs: run from source, see the README." >&2
+        echo "This build is for Apple Silicon Macs (M1 or newer). Intel Macs: run from source, see docs/develop.md in the repository." >&2
         exit 1
       fi
       url="$(asset_url mac-arm64.zip)"
@@ -118,7 +118,7 @@ install_app() {
       ;;
     Linux)
       if [ "$(uname -m)" != "x86_64" ]; then
-        echo "This build is for x86_64 Linux. Other CPUs: run from source, see the README." >&2
+        echo "This build is for x86_64 Linux. Other CPUs: run from source, see docs/develop.md in the repository." >&2
         exit 1
       fi
       url="$(asset_url linux-x86_64.AppImage)"
