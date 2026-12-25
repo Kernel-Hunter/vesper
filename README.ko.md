@@ -15,7 +15,7 @@ Vesper는 파일을 읽고 검색하고 편집하며, 허락하면 명령도 실
 [![license: MIT](https://img.shields.io/badge/license-MIT-2dd4bf)](LICENSE)
 ![platforms](https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-555)
 
-<img src="docs/demo.gif" alt="A real run: a login test fails, Vesper runs the tests, reads the code, shows a one-line fix, waits for approval, the tests and the /check pass, then /undo puts the file back" width="760">
+<img src="docs/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
 
 </div>
 
@@ -149,7 +149,7 @@ vesper logs --json        # one JSON object per event, for scripts
 
 ## 데스크톱 앱
 
-<img src="docs/desktop.jpg" alt="The Vesper desktop app asking before it writes a file, with the diff and a task list" width="800">
+<img src="docs/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
 
 데스크톱 앱은 같은 일을 창 안에서 합니다. 홈 폴더에서 시작하며, 상단 바의 폴더 버튼으로 프로젝트를 고릅니다. 모든 도구 호출이 인라인으로 표시되고, 변경이 일어나기 전에 색이 입혀진 diff와 Allow, Always allow, Deny 버튼이 나타납니다. 상단 바의 Review 버튼은 대화가 바꾼 모든 파일을, 대화가 처음 손대기 전의 내용과 비교해 보여 주며, Revert file로 파일 하나를 원래대로 되돌릴 수 있습니다. 여러 대화를 각자의 폴더에서 동시에 실행할 수 있고, 사이드바에는 앱과 터미널에서 시작한 저장된 대화가 모두 나열됩니다.
 
