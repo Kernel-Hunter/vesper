@@ -101,6 +101,24 @@ jobs:
           node apps/desktop/tests/tour.mjs $exe pictures
           if ($LASTEXITCODE -ne 0) { exit 1 }
           node apps/desktop/tests/update-e2e.mjs $exe
+      - uses: astral-sh/setup-uv@v6
+        if: runner.os == 'Windows'
+      - name: Update the vesper command (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          uv tool install --python 3.12 .
+          $bin = Join-Path (uv tool dir --bin) 'vesper.exe'
+          $py = Join-Path (uv tool dir) 'vesper-agent\Scripts\python.exe'
+          $stamp = (Get-Item $bin).LastWriteTimeUtc
+          & $py -c "from vesper import updates; print(updates.install(updates.latest_tag()))"
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 3
+            $now = (Get-Item $bin -ErrorAction SilentlyContinue).LastWriteTimeUtc
+            if ($now -gt $stamp -and -not (Get-Process uv -ErrorAction SilentlyContinue)) { break }
+          }
+          if ((Get-Item $bin).LastWriteTimeUtc -le $stamp) { throw 'vesper update did not install anything' }
+          & $bin --version
       - name: Use and update the app (macOS)
         if: runner.os == 'macOS'
         run: |

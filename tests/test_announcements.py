@@ -130,3 +130,13 @@ def test_the_terminal_says_it_once(world, monkeypatch, capsys):
     tui.update_notice()
     tui.update_notice()
     assert said == [f"Read [this]. The updater is broken. {PAGE}"]
+
+
+def test_a_broken_answer_is_like_being_offline(world, monkeypatch):
+    import http.client
+
+    def cut(timeout=5):
+        raise http.client.IncompleteRead(b"")
+
+    monkeypatch.setattr(announcements, "_download", cut)
+    assert announcements.messages() == []

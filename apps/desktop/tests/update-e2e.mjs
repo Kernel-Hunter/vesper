@@ -97,8 +97,8 @@ const changed = () => { const s = statSync(exe); return s.size !== before.size |
 let back = []
 for (let i = 0; i < 90; i++) {
   await sleep(2000)
-  back = running().filter(l => !l.includes('--type=') && !/setup|win-x64|cmd\.exe|vesper-update/i.test(l))
-  if (existsSync(exe) && changed() && (back.length || MODE === 'quit') && !running().some(l => /setup|win-x64\.exe/i.test(l))) break
+  back = running().filter(l => !l.includes('--type=') && !/setup|win(dows)?-x64|cmd\.exe|vesper-update/i.test(l))
+  if (existsSync(exe) && changed() && (back.length || MODE === 'quit') && !running().some(l => /setup|win(dows)?-x64\.exe/i.test(l))) break
   if (i % 10 === 0) say('waiting', JSON.stringify(running()))
 }
 const log = join(tmpdir(), 'vesper-update.log')

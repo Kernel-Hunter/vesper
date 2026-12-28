@@ -55,7 +55,8 @@ export default {
   },
   dmg: { sign: false, writeUpdateInfo: false },
 
-  win: { icon, target: only('x64', 'nsis') },
+  // Not "win": versions before 0.64.0 fetch that name for ever without installing it (src/install.ts).
+  win: { icon, target: only('x64', 'nsis'), artifactName: 'Vesper-${version}-windows-${arch}.${ext}' },
   // Per-user install with no admin prompt; the user may pick the folder.
   nsis: {
     oneClick: false,

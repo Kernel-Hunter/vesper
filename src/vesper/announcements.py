@@ -11,6 +11,7 @@ link can only lead to Vesper's own pages on GitHub. A message that is not right 
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
 import re
@@ -122,7 +123,7 @@ def messages(where: str = "app", fetch: bool = True) -> list[dict]:
         try:
             found = json.loads(_download())
             listed = found.get("messages") if isinstance(found, dict) else None
-        except (OSError, ValueError):  # offline or damaged: keep the last answer and ask again later
+        except (OSError, ValueError, http.client.HTTPException):  # offline or damaged: keep the last answer and ask again later
             listed = None
         saved = {**_load(), "at": time.time()}
         if isinstance(listed, list):

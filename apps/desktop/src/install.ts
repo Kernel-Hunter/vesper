@@ -27,3 +27,17 @@ export function windowsInstall(setup: string, relaunch: boolean): { args: string
     env: { VESPER_SETUP: setup },
   }
 }
+
+/** The Windows installer's names in a release. It was renamed in 0.64.0 on purpose: older versions
+ *  download the old name for ever and never install it, and without it they stop with an error. */
+export const windowsFiles = (version: string): string[] => [`Vesper-${version}-windows-x64.exe`, `Vesper-${version}-win-x64.exe`]
+
+/** The first of `names` that SHA256SUMS.txt lists, with its checksum. */
+export function listedFile(sums: string, names: string[]): { name: string; sum: string } | null {
+  const lines = sums.split('\n').map(l => l.trim().split(/\s+\*?/))
+  for (const name of names) {
+    const line = lines.find(([sum, file]) => file === name && /^[0-9a-f]{64}$/i.test(sum))
+    if (line) return { name, sum: line[0].toLowerCase() }
+  }
+  return null
+}

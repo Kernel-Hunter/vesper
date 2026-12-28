@@ -22,10 +22,11 @@ import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as WebStream } from 'node:stream/web'
 import { app, net } from 'electron'
-import { failedUpdate, newer, windowsInstall } from './install.js'
+import { failedUpdate, listedFile, newer, windowsFiles, windowsInstall } from './install.js'
 
 const REPO = 'Kernel-Hunter/vesper'
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
+const QUIET_MS = 60_000
 
 export interface UpdateState {
   current: string
@@ -42,12 +43,12 @@ export interface UpdateState {
 
 interface Staged { version: string; file: string; dir: string }
 
-/** The release file for this computer, or '' when there is none (an Intel Mac, an ARM Linux). */
-function assetName(version: string): string {
-  if (process.platform === 'darwin' && process.arch === 'arm64') return `Vesper-${version}-mac-arm64.zip`
-  if (process.platform === 'linux' && process.arch === 'x64' && process.env.APPIMAGE) return `Vesper-${version}-linux-x86_64.AppImage`
-  if (process.platform === 'win32' && process.arch === 'x64') return `Vesper-${version}-win-x64.exe`
-  return ''
+/** The names the release file for this computer can have; none for an Intel Mac or an ARM Linux. */
+function assetNames(version: string): string[] {
+  if (process.platform === 'darwin' && process.arch === 'arm64') return [`Vesper-${version}-mac-arm64.zip`]
+  if (process.platform === 'linux' && process.arch === 'x64' && process.env.APPIMAGE) return [`Vesper-${version}-linux-x86_64.AppImage`]
+  if (process.platform === 'win32' && process.arch === 'x64') return windowsFiles(version)
+  return []
 }
 
 /** What gets replaced: the .app bundle, the AppImage file, or (Windows) nothing by hand. */
@@ -59,7 +60,7 @@ function target(): string {
 
 async function whyBlocked(): Promise<string> {
   if (!app.isPackaged) return 'This is a development build.'
-  if (!assetName('0')) return 'There is no ready-made build for this computer; update from the source.'
+  if (!assetNames('0').length) return 'There is no ready-made build for this computer; update from the source.'
   const place = target()
   if (process.platform === 'darwin' && place.includes('/AppTranslocation/')) {
     return 'Move Vesper to your Applications folder first; macOS runs it from a read-only copy.'
@@ -76,21 +77,35 @@ const WORK = '.vesper-update-'
 const notePath = (): string => join(app.getPath('userData'), 'update.json')
 
 async function download(url: string, file: string): Promise<string> {
-  const res = await net.fetch(url)
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}): ${url}`)
-  const hash = createHash('sha256')
-  const body = Readable.fromWeb(res.body as WebStream)
-  body.on('data', (chunk: Buffer) => hash.update(chunk))
-  await pipeline(body, createWriteStream(file))
-  return hash.digest('hex')
+  // A connection that goes silent must end, or the button says "Downloading" until the next start.
+  const stop = new AbortController()
+  let quiet = setTimeout(() => stop.abort(), QUIET_MS)
+  try {
+    const res = await net.fetch(url, { signal: stop.signal })
+    if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}): ${url}`)
+    const hash = createHash('sha256')
+    const body = Readable.fromWeb(res.body as WebStream)
+    body.on('data', (chunk: Buffer) => {
+      hash.update(chunk)
+      clearTimeout(quiet)
+      quiet = setTimeout(() => stop.abort(), QUIET_MS)
+    })
+    await pipeline(body, createWriteStream(file))
+    return hash.digest('hex')
+  } catch (err) {
+    throw stop.signal.aborted ? new Error('The download stopped. Check the connection and try again.') : err
+  } finally {
+    clearTimeout(quiet)
+  }
 }
 
-async function expectedSum(version: string, name: string): Promise<string> {
-  const res = await net.fetch(`https://github.com/${REPO}/releases/download/v${version}/SHA256SUMS.txt`)
+/** The file to download from a release and its checksum. */
+async function releaseFile(version: string): Promise<{ name: string; sum: string }> {
+  const res = await net.fetch(`https://github.com/${REPO}/releases/download/v${version}/SHA256SUMS.txt`, { signal: AbortSignal.timeout(QUIET_MS) })
   if (!res.ok) throw new Error('The release has no SHA256SUMS.txt; nothing was installed.')
-  const line = (await res.text()).split('\n').find(l => l.trim().endsWith(name))
-  if (!line) throw new Error(`SHA256SUMS.txt does not list ${name}; nothing was installed.`)
-  return line.trim().split(/\s+/)[0].toLowerCase()
+  const names = assetNames(version), found = listedFile(await res.text(), names)
+  if (!found) throw new Error(`SHA256SUMS.txt does not list ${names[0]}; nothing was installed.`)
+  return found
 }
 
 function run(command: string, args: string[]): Promise<void> {
@@ -158,17 +173,14 @@ export class Updater {
   private async fetchNewest(): Promise<void> {
     const version = this.latest
     if (!version || this.staged?.version === version) return
-    const name = assetName(version)
     this.busy = true
     this.error = ''
     let dir = ''
     try {
       dir = await mkdtemp(join(workFolder(), WORK))
+      const { name, sum: want } = await releaseFile(version)
       const file = join(dir, name)
-      const [want, got] = await Promise.all([
-        expectedSum(version, name),
-        download(`https://github.com/${REPO}/releases/download/v${version}/${name}`, file),
-      ])
+      const got = await download(`https://github.com/${REPO}/releases/download/v${version}/${name}`, file)
       if (want !== got) throw new Error('The download does not match its checksum; nothing was installed.')
       if (process.platform === 'darwin') {
         await run('/usr/bin/ditto', ['-x', '-k', file, dir])

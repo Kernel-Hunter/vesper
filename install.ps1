@@ -87,21 +87,26 @@ function Install-Cli {
 function Install-App {
   $tag = Get-LatestTag
   if (-not $tag) { throw 'Could not find the latest release of Vesper. Check your connection and run this again.' }
-  $name = "Vesper-$($tag.TrimStart('v'))-win-x64.exe"
   $base = "https://github.com/$repo/releases/download/$tag"
+
+  # SHA256SUMS.txt of the release lists the installer and what it must look like.
+  try { $sums = (Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -UseBasicParsing -TimeoutSec 60).Content }
+  catch { throw 'The release has no SHA256SUMS.txt; refusing to install an unchecked file.' }
+  if ($sums -is [byte[]]) { $sums = [System.Text.Encoding]::UTF8.GetString($sums) }
+  $name = $null; $want = $null
+  foreach ($end in 'windows-x64.exe', 'win-x64.exe') {  # the second one until 0.63.0
+    $try = "Vesper-$($tag.TrimStart('v'))-$end"
+    $line = ($sums -split "`n") | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($try) + '\s*$') } | Select-Object -First 1
+    if ($line) { $name = $try; $want = ($line -split '\s+')[0].ToLower(); break }
+  }
+  if (-not $name) { throw "Vesper $tag has no installer for Windows. Nothing was installed." }
 
   $setup = Join-Path $env:TEMP $name
   Write-Host "==> Downloading Vesper $tag..." -ForegroundColor Magenta
   Get-File "$base/$name" $setup
 
-  # Check the installer against SHA256SUMS.txt from the same release.
-  try { $sums = (Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -UseBasicParsing -TimeoutSec 60).Content }
-  catch { Remove-Item $setup -Force; throw 'The release has no SHA256SUMS.txt; refusing to install an unchecked file.' }
-  if ($sums -is [byte[]]) { $sums = [System.Text.Encoding]::UTF8.GetString($sums) }
-  $line = ($sums -split "`n") | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($name) + '\s*$') } | Select-Object -First 1
-  $want = if ($line) { ($line -split '\s+')[0].ToLower() } else { '' }
   $got = (Get-FileHash -Algorithm SHA256 -Path $setup).Hash.ToLower()
-  if (-not $want -or $want -ne $got) { Remove-Item $setup -Force; throw "Checksum mismatch for $name. Nothing was installed." }
+  if ($want -ne $got) { Remove-Item $setup -Force; throw "Checksum mismatch for $name. Nothing was installed." }
   Write-Host '==> Checksum OK' -ForegroundColor Magenta
 
   Write-Host '==> Installing...' -ForegroundColor Magenta
