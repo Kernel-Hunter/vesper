@@ -84,7 +84,12 @@ const click = label => js(`(() => { const b = ${button(label)}; b?.click(); retu
 const until = async (expression, seconds = 25) => { for (let i = 0; i < seconds * 4; i++) { if (await js(`!!(${expression})`)) return true; await sleep(250) } return false }
 const says = text => `document.body.innerText.includes(${JSON.stringify(text)})`
 let failed = 0
-const check = (name, ok, more = '') => { if (!ok) failed++; console.log(ok ? 'ok  ' : 'FAIL', name, ok ? '' : more) }
+let before = Date.now()
+const check = (name, ok, more = '') => {
+  if (!ok) failed++
+  console.log(ok ? 'ok  ' : 'FAIL', name, `(${((Date.now() - before) / 1000).toFixed(1)} s)`, ok ? '' : more)
+  before = Date.now()
+}
 const send = async text => { await js(`document.querySelector('textarea,[contenteditable=true]').focus()`); await cdp('Input.insertText', { text }); await sleep(300)
   for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, ...(type === 'keyDown' ? { text: '\r' } : {}) }) }
 const calc = () => readFileSync(join(project, 'src', 'calc.py'), 'utf8')
@@ -121,7 +126,7 @@ check('undo puts the file back', calc() === 'def add(a, b):\n    return a - b\n'
 await picture('6-undone')
 await send('fix the bug')
 for (let i = 0; i < 40 && !(await js(`document.body.innerText.split('The bug is fixed').length > 2`)); i++) { await click('Allow'); await sleep(500) }
-check('commit form opens', await until(button('Commit…')) && await click('Commit…') && await until('document.querySelector(".rail-commit textarea")'))
+check('commit form opens', await until(`${button('Commit…')}?.disabled === false`) && await click('Commit…') && await until('document.querySelector(".rail-commit textarea")'))
 await sleep(500); await picture('7-commit')
 await js(`[...document.querySelectorAll('.rail-commit button')].find(b => /^Commit \\d/.test(b.textContent.trim()))?.click()`)
 await sleep(4000)
