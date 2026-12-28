@@ -7,6 +7,24 @@ When you have checked an item, tick it and add what you saw. Fix what is broken 
 with a test that fails without the fix. Use Windows Terminal, and repeat the starred items in plain
 `cmd.exe` and in the desktop app.
 
+## 0.64.0: updates
+
+Until 0.63.0 no update ever went in place on Windows. The script that waited for Vesper to close used
+`tasklist | find`, and `find` never ends in a process without a console, so the installer behind it
+never started: Vesper closed, the old version came back, and it downloaded the update again. The same
+happened to `vesper update`. Now the desktop app starts the installer directly
+(`apps/desktop/src/install.ts`), and the terminal's script has a hidden console (`src/vesper/updates.py`).
+
+`apps/desktop/tests/update-e2e.mjs` presses the button in the packaged app and `tour.mjs` uses the app
+for a small job. Both ran on Windows Server 2022 or 2025. Please look at what they cannot see:
+
+- [ ] * Install 0.64.0 once by hand over your copy (0.63.0 cannot do it by itself). Your chats and settings are still there.
+- [ ] * When the release after it is out: press Restart now. Vesper closes, comes back within a minute, and Settings → Updates shows the new version. No console window flashes.
+- [ ] The same by only closing Vesper: it does not come back by itself, and the next start is the new version.
+- [ ] The same on a computer with an antivirus other than Defender. If the installer is blocked, the card says the last try did not install it, and Vesper does not download it again by itself.
+- [ ] `vesper update` in Windows Terminal: close it, wait a minute, `vesper --version` is the new one.
+- [ ] The side panel is made of rounded cards again. Look at it in a light and a dark theme, and at 125% and 150% scaling.
+
 ## 0.64.0: redirects that write no file
 
 - [ ] Save the rule `git fetch` with "always", then have Vesper run `git fetch 2>&1` and `git fetch 2>nul`.
