@@ -103,7 +103,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 
 
 /* A message from Vesper (AnnouncementCard) and a newer desktop app (UpdateCard), one above the other. Bottom left, clear of the toasts on the right. */
-.notices { position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(300px, calc(100vw - 28px)); display: grid; gap: 10px; }
+.notices { position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(244px, calc(100vw - 28px)); display: grid; gap: 10px; }
 .update-card {
   display: flex; align-items: flex-start; gap: 10px;
   background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
@@ -264,6 +264,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 .rail-check { display: flex; align-items: center; gap: 8px; margin-top: 8px; min-height: 24px; }
 .rail-check input, .rail-pick { accent-color: var(--accent); width: 14px; height: 14px; margin: 0; }
 .rail-files li { display: flex; align-items: center; }
+.rail-files .rail-row { min-width: 0; }
 .rail-pick { flex: none; margin-left: 8px; }
 .rail-commit textarea { width: 100%; height: auto; min-height: 62px; max-height: 240px; padding: 7px 9px; field-sizing: content; resize: none; font: inherit; font-size: 12.5px; line-height: 1.45; }
 .tone-ok { color: var(--ok); } .tone-err { color: var(--err); } .tone-wait { color: var(--warn); }
