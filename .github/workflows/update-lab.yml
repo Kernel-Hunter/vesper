@@ -1,0 +1,33 @@
+name: update lab
+on:
+  push:
+    branches: [update-lab]
+jobs:
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        early: ["0", "1"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Install the published app
+        shell: powershell
+        run: |
+          $env:VESPER_APP = 'only'
+          Get-Content -Raw install.ps1 | Invoke-Expression
+      - name: Press Update and restart
+        shell: pwsh
+        env: { UPDATE_EARLY: "${{ matrix.early }}" }
+        run: node apps/desktop/tests/update-e2e.mjs "$env:LOCALAPPDATA\Programs\Vesper\Vesper.exe"
+      - name: Events
+        if: always()
+        shell: pwsh
+        run: |
+          Get-WinEvent -LogName Application -MaxEvents 40 | Where-Object { $_.LevelDisplayName -in 'Error','Warning' -or $_.Message -match 'vesper' } | Format-List TimeCreated, ProviderName, Message
+          Get-ChildItem "$env:LOCALAPPDATA\Programs\Vesper" | Select-Object -First 12
+          Get-ChildItem $env:TEMP -Filter '*vesper*' -Force
