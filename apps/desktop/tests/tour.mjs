@@ -50,9 +50,15 @@ const model = createServer((req, res) => {
   })
 }).listen(1234, '127.0.0.1')
 
+// ---- a message from the makers of Vesper
+const messages = join(home, 'announcements.json')
+writeFileSync(messages, JSON.stringify({ messages: [
+  { id: 'later', title: 'Not for this version', text: 'Nobody sees this.', from: '99.0.0', until: '2999-01-01' },
+  { id: 'hand', title: 'Install the next version by hand', text: 'Updates do not work in this version. Your chats and settings stay.', url: 'https://github.com/Kernel-Hunter/vesper/releases/latest', link: 'Download', until: '2999-01-01' }] }))
+
 // ---- the app
 const app = spawn(exe, ['--remote-debugging-port=9334', ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
-  { env: { ...process.env, VESPER_HOME: join(home, '.vesper') }, stdio: 'ignore' })
+  { env: { ...process.env, VESPER_HOME: join(home, '.vesper'), VESPER_ANNOUNCEMENTS_FILE: messages }, stdio: 'ignore' })
 let target
 for (let i = 0; i < 90 && !target; i++) {
   await sleep(1000)
@@ -84,8 +90,14 @@ const send = async text => { await js(`document.querySelector('textarea,[content
 const calc = () => readFileSync(join(project, 'src', 'calc.py'), 'utf8')
 
 await sleep(2500)
+if (!(await js('!!document.querySelector(".environment")'))) await click('Show chat details')  // a small screen starts without it
+await sleep(600)
 await picture('1-start')
 check('start screen names the project', await until(says('my project')))
+check('a message for this version shows', await until(says('Install the next version by hand')) && !(await js(says('Not for this version'))))
+await picture('1-message')
+await click('Close')
+check('and goes when it is closed', await until(`!${says('Install the next version by hand')}`))
 await send('fix the bug')
 check('an edit asks first', await until(button('Always allow edits')))
 check('nothing changed before Allow', calc().includes('a - b'))

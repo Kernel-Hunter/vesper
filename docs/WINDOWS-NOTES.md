@@ -23,6 +23,7 @@ for a small job. Both ran on Windows Server 2022 or 2025. Please look at what th
 - [ ] The same by only closing Vesper: it does not come back by itself, and the next start is the new version.
 - [ ] The same on a computer with an antivirus other than Defender. If the installer is blocked, the card says the last try did not install it, and Vesper does not download it again by itself.
 - [ ] `vesper update` in Windows Terminal: close it, wait a minute, `vesper --version` is the new one.
+- [ ] Messages from us (`docs/announcements.md`): start the app with `VESPER_ANNOUNCEMENTS_FILE` set to a file with one message. The card shows, the link opens in the browser, Close keeps it away after a restart. The terminal says it once.
 - [ ] The side panel is made of rounded cards again. Look at it in a light and a dark theme, and at 125% and 150% scaling.
 
 ## 0.64.0: redirects that write no file

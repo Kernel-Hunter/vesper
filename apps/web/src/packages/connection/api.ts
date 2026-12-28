@@ -54,6 +54,15 @@ export interface UpdateInfo {
   available: boolean
 }
 
+/** A message from the makers of Vesper, already chosen for this version and system. */
+export interface Announcement {
+  id: string
+  title: string
+  text: string
+  url?: string
+  link?: string
+}
+
 export type AgentMode = 'ask' | 'auto-edit' | 'yolo' | 'plan'
 export type Thinking = 'off' | 'low' | 'medium' | 'high'
 
@@ -541,6 +550,8 @@ export const api = {
   saveFallback: async (body: { enabled?: boolean; chain?: FallbackEntry[] | null; routing?: boolean }): Promise<FallbackState> =>
     (await request('/api/fallback', { method: 'POST', json: body })).json(),
   update: async (check = false): Promise<UpdateInfo> => (await request(`/api/update${check ? '?check=1' : ''}`)).json(),
+  announcements: async (): Promise<Announcement[]> => (await request('/api/announcements')).json().then(r => r.messages),
+  closeAnnouncement: async (id: string): Promise<void> => { await request('/api/announcements', { method: 'POST', json: { close: id } }) },
   saveUpdate: async (auto: boolean): Promise<{ auto: boolean }> => (await request('/api/update', { method: 'POST', json: { auto } })).json(),
   permissions: async (): Promise<Permissions> => (await request('/api/permissions')).json(),
   addPermission: async (kind: 'deny' | 'ask', rule: string): Promise<Permissions> =>

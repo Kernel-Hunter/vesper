@@ -2497,14 +2497,22 @@ def pick_resume(store, ref: str | None, here: Path, interactive: bool) -> dict |
 
 
 def update_notice() -> None:
-    """One line when a newer version is out (from yesterday's check: no wait here), and a check
-    in the background for the next start."""
+    """One line when a newer version is out (from yesterday's check: no wait here), any message from
+    the makers of Vesper, once, and a check in the background for the next start."""
     import threading
 
-    from vesper import updates
+    from vesper import announcements, updates
 
     info = updates.check(fetch=False)
-    threading.Thread(target=updates.check, daemon=True).start()
+    for m in announcements.messages("terminal", fetch=False):
+        console.print(Text(f"{m['title']}. {m['text']}" + (f" {m['url']}" if m.get("url") else ""), style=WARN))
+        announcements.close(m["id"], "terminal")
+
+    def look() -> None:
+        updates.check()
+        announcements.messages("terminal")
+
+    threading.Thread(target=look, daemon=True).start()
     if not info or not info["available"]:
         return
     if updates.auto_on() and updates.install_after_exit("v" + info["latest"]):

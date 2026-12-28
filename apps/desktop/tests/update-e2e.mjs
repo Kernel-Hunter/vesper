@@ -22,7 +22,7 @@ function running() {
       const out = execFileSync('powershell', ['-NoProfile', '-Command', "Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'vesper' } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)\" }"], { encoding: 'utf8' })
       return out.trim().split(/\r?\n/).filter(Boolean)
     }
-    return execFileSync('pgrep', ['-fl', '[V]esper|[v]esper-engine'], { encoding: 'utf8' }).trim().split('\n').filter(l => !l.includes('update-e2e'))
+    return execFileSync('pgrep', ['-fl', '[V]esper|[v]esper-engine'], { encoding: 'utf8' }).trim().split('\n').filter(l => !/update-e2e|xvfb|\bnode$/i.test(l))
   } catch { return [] }
 }
 
@@ -81,7 +81,11 @@ if (MODE === 'failed') {
   }
 }
 say('state', JSON.stringify(await evaluate(target, 'window.vesperDesktop.updateState()')))
-if (MODE === 'quit') { say('closing the window'); await evaluate(target, 'window.close()').catch(() => {}) }
+if (MODE === 'quit') {
+  say('quitting')
+  if (process.platform === 'darwin') app.kill()  // there the app stays when its window closes
+  else await evaluate(target, 'window.close()').catch(() => {})
+}
 else {
   say('pressing Update and restart')
   say('answer', JSON.stringify(await evaluate(target, 'window.vesperDesktop.installUpdate()').catch(e => String(e))))

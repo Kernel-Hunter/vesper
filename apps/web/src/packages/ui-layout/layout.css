@@ -102,9 +102,9 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 
 
 
-/* A newer desktop app is out (UpdateCard). Bottom left, clear of the toasts on the right. */
+/* A message from Vesper (AnnouncementCard) and a newer desktop app (UpdateCard), one above the other. Bottom left, clear of the toasts on the right. */
+.notices { position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(300px, calc(100vw - 28px)); display: grid; gap: 10px; }
 .update-card {
-  position: fixed; left: 14px; bottom: 62px; z-index: 80; width: min(300px, calc(100vw - 28px));
   display: flex; align-items: flex-start; gap: 10px;
   background: var(--layer-2); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--line-2); border-radius: var(--r-md); box-shadow: var(--shadow);

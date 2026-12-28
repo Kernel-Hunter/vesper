@@ -1760,6 +1760,22 @@ def create_app(token: str, engine: Engine | None = None, allowed_hosts=None) -> 
         onboarding.save_config({"auto_update": body["auto"]})
         return {"auto": body["auto"]}
 
+    @app.get("/api/announcements", dependencies=[Depends(auth)])
+    def announcements_state():
+        from vesper import announcements
+
+        return {"messages": announcements.messages()}
+
+    @app.post("/api/announcements", dependencies=[Depends(auth)])
+    async def announcements_close(request: Request):
+        body = await json_body(request)
+        if not isinstance(body, dict) or not isinstance(body.get("close"), str) or not 0 < len(body["close"]) <= 64:
+            raise HTTPException(400, 'Send {"close": "<id of the message>"}.')
+        from vesper import announcements
+
+        announcements.close(body["close"])
+        return {"ok": True}
+
     def plugin_call(fn, *args):
         from vesper import plugins
 
