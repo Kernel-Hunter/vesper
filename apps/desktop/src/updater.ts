@@ -5,6 +5,8 @@
 // against SHA256SUMS.txt from the same release, and put it in place of the running copy once
 // the app has quit. macOS: the .app bundle is swapped. Linux: the AppImage file is replaced.
 // Windows: the NSIS installer runs silently over the installed copy.
+// As Vesper quits it notes which version should be there next time. When it is not, that version is
+// no longer fetched by itself, and the window says so.
 //
 // The engine says which release is newest and whether updates install by themselves
 // (GET /api/update); with that on, the update downloads in the background and is put in place
@@ -13,16 +15,18 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { constants, createWriteStream, writeFileSync } from 'node:fs'
-import { access, chmod, mkdtemp, rm } from 'node:fs/promises'
+import { access, chmod, mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { ReadableStream as WebStream } from 'node:stream/web'
 import { app, net } from 'electron'
+import { failedUpdate, listedFile, newer, windowsFiles, windowsInstall } from './install.js'
 
 const REPO = 'Kernel-Hunter/vesper'
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000
+const QUIET_MS = 60_000
 
 export interface UpdateState {
   current: string
@@ -33,23 +37,18 @@ export interface UpdateState {
   /** Why this copy cannot update itself (for example a read-only folder), or '' when it can. */
   blocked: string
   error: string
+  /** The version the last update should have put in place and did not, or ''. */
+  failed: string
 }
 
 interface Staged { version: string; file: string; dir: string }
 
-export function newer(a: string, b: string): boolean {
-  const parts = (v: string) => v.replace(/^v/, '').split('-')[0].split('.').map(n => Number.parseInt(n, 10) || 0)
-  const [x, y] = [parts(a), parts(b)]
-  for (let i = 0; i < 3; i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (x[i] ?? 0) > (y[i] ?? 0)
-  return false
-}
-
-/** The release file for this computer, or '' when there is none (an Intel Mac, an ARM Linux). */
-function assetName(version: string): string {
-  if (process.platform === 'darwin' && process.arch === 'arm64') return `Vesper-${version}-mac-arm64.zip`
-  if (process.platform === 'linux' && process.arch === 'x64' && process.env.APPIMAGE) return `Vesper-${version}-linux-x86_64.AppImage`
-  if (process.platform === 'win32' && process.arch === 'x64') return `Vesper-${version}-win-x64.exe`
-  return ''
+/** The names the release file for this computer can have; none for an Intel Mac or an ARM Linux. */
+function assetNames(version: string): string[] {
+  if (process.platform === 'darwin' && process.arch === 'arm64') return [`Vesper-${version}-mac-arm64.zip`]
+  if (process.platform === 'linux' && process.arch === 'x64' && process.env.APPIMAGE) return [`Vesper-${version}-linux-x86_64.AppImage`]
+  if (process.platform === 'win32' && process.arch === 'x64') return windowsFiles(version)
+  return []
 }
 
 /** What gets replaced: the .app bundle, the AppImage file, or (Windows) nothing by hand. */
@@ -61,7 +60,7 @@ function target(): string {
 
 async function whyBlocked(): Promise<string> {
   if (!app.isPackaged) return 'This is a development build.'
-  if (!assetName('0')) return 'There is no ready-made build for this computer; update from the source.'
+  if (!assetNames('0').length) return 'There is no ready-made build for this computer; update from the source.'
   const place = target()
   if (process.platform === 'darwin' && place.includes('/AppTranslocation/')) {
     return 'Move Vesper to your Applications folder first; macOS runs it from a read-only copy.'
@@ -72,22 +71,41 @@ async function whyBlocked(): Promise<string> {
   return ''
 }
 
+/** Where downloads go: next to the app, so the swap is a rename on the same disk. */
+const workFolder = (): string => process.platform === 'win32' ? tmpdir() : dirname(target())
+const WORK = '.vesper-update-'
+const notePath = (): string => join(app.getPath('userData'), 'update.json')
+
 async function download(url: string, file: string): Promise<string> {
-  const res = await net.fetch(url)
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}): ${url}`)
-  const hash = createHash('sha256')
-  const body = Readable.fromWeb(res.body as WebStream)
-  body.on('data', (chunk: Buffer) => hash.update(chunk))
-  await pipeline(body, createWriteStream(file))
-  return hash.digest('hex')
+  // A connection that goes silent must end, or the button says "Downloading" until the next start.
+  const stop = new AbortController()
+  let quiet = setTimeout(() => stop.abort(), QUIET_MS)
+  try {
+    const res = await net.fetch(url, { signal: stop.signal })
+    if (!res.ok || !res.body) throw new Error(`Download failed (${res.status}): ${url}`)
+    const hash = createHash('sha256')
+    const body = Readable.fromWeb(res.body as WebStream)
+    body.on('data', (chunk: Buffer) => {
+      hash.update(chunk)
+      clearTimeout(quiet)
+      quiet = setTimeout(() => stop.abort(), QUIET_MS)
+    })
+    await pipeline(body, createWriteStream(file))
+    return hash.digest('hex')
+  } catch (err) {
+    throw stop.signal.aborted ? new Error('The download stopped. Check the connection and try again.') : err
+  } finally {
+    clearTimeout(quiet)
+  }
 }
 
-async function expectedSum(version: string, name: string): Promise<string> {
-  const res = await net.fetch(`https://github.com/${REPO}/releases/download/v${version}/SHA256SUMS.txt`)
+/** The file to download from a release and its checksum. */
+async function releaseFile(version: string): Promise<{ name: string; sum: string }> {
+  const res = await net.fetch(`https://github.com/${REPO}/releases/download/v${version}/SHA256SUMS.txt`, { signal: AbortSignal.timeout(QUIET_MS) })
   if (!res.ok) throw new Error('The release has no SHA256SUMS.txt; nothing was installed.')
-  const line = (await res.text()).split('\n').find(l => l.trim().endsWith(name))
-  if (!line) throw new Error(`SHA256SUMS.txt does not list ${name}; nothing was installed.`)
-  return line.trim().split(/\s+/)[0].toLowerCase()
+  const names = assetNames(version), found = listedFile(await res.text(), names)
+  if (!found) throw new Error(`SHA256SUMS.txt does not list ${names[0]}; nothing was installed.`)
+  return found
 }
 
 function run(command: string, args: string[]): Promise<void> {
@@ -104,17 +122,32 @@ export class Updater {
   private busy = false
   private error = ''
   private blocked = ''
+  private failed = ''
+  private preparing: Promise<void> | null = null
 
   /** current: this build's version; ask: reads {latest, auto} from the engine. */
   constructor(private readonly current: string, private readonly ask: () => Promise<{ latest: string | null; auto: boolean }>) {}
 
   start(): void {
-    void this.check(true)
+    void this.lookBack().finally(() => void this.check(true))
     setInterval(() => void this.check(true), CHECK_EVERY_MS).unref()
   }
 
+  /** Reads how the last update ended, and removes what it left behind. */
+  private async lookBack(): Promise<void> {
+    if (!app.isPackaged) return
+    this.failed = failedUpdate(await readFile(notePath(), 'utf8').catch(() => ''), this.current)
+    if (!this.failed) await rm(notePath(), { force: true }).catch(() => {})
+    try {
+      for (const name of await readdir(workFolder())) {
+        // Windows keeps the installer that is just ending; the next start removes it.
+        if (name.startsWith(WORK)) await rm(join(workFolder(), name), { recursive: true, force: true }).catch(() => {})
+      }
+    } catch { /* nothing to remove */ }
+  }
+
   state(): UpdateState {
-    return { current: this.current, latest: this.latest, ready: this.staged !== null, busy: this.busy, blocked: this.blocked, error: this.error }
+    return { current: this.current, latest: this.latest, ready: this.staged !== null, busy: this.busy, blocked: this.blocked, error: this.error, failed: this.failed && this.failed === this.latest ? this.failed : '' }
   }
 
   /** Asks the engine for the newest release; downloads it when updates install by themselves. */
@@ -123,7 +156,7 @@ export class Updater {
       const { latest, auto } = await this.ask()
       this.latest = latest && newer(latest, this.current) ? latest : null
       this.blocked = await whyBlocked()
-      if (this.latest && auto && background && !this.blocked) await this.prepare()
+      if (this.latest && this.latest !== this.failed && auto && background && !this.blocked) await this.prepare()
     } catch (err) {
       if (!background) this.error = err instanceof Error ? err.message : String(err)
     }
@@ -131,21 +164,23 @@ export class Updater {
   }
 
   /** Downloads and checks the newest release, ready to go in place. */
-  async prepare(): Promise<void> {
+  prepare(): Promise<void> {
+    // Someone who presses the button while it downloads by itself waits for that download.
+    this.preparing ??= this.fetchNewest().finally(() => { this.preparing = null })
+    return this.preparing
+  }
+
+  private async fetchNewest(): Promise<void> {
     const version = this.latest
-    if (!version || this.busy || this.staged?.version === version) return
-    const name = assetName(version)
+    if (!version || this.staged?.version === version) return
     this.busy = true
     this.error = ''
     let dir = ''
     try {
-      // Unpack next to the app, so the swap is a rename on the same disk.
-      dir = await mkdtemp(join(process.platform === 'win32' ? tmpdir() : dirname(target()), '.vesper-update-'))
+      dir = await mkdtemp(join(workFolder(), WORK))
+      const { name, sum: want } = await releaseFile(version)
       const file = join(dir, name)
-      const [want, got] = await Promise.all([
-        expectedSum(version, name),
-        download(`https://github.com/${REPO}/releases/download/v${version}/${name}`, file),
-      ])
+      const got = await download(`https://github.com/${REPO}/releases/download/v${version}/${name}`, file)
       if (want !== got) throw new Error('The download does not match its checksum; nothing was installed.')
       if (process.platform === 'darwin') {
         await run('/usr/bin/ditto', ['-x', '-k', file, dir])
@@ -170,41 +205,11 @@ export class Updater {
     const staged = this.staged
     if (!staged) return false
     this.staged = null
+    try { writeFileSync(notePath(), JSON.stringify({ to: staged.version })) } catch { /* only the reminder is lost */ }
     if (process.platform === 'win32') {
-      // A small script waits until this app has really exited (the installer cannot replace files that
-      // are in use), then runs the silent installer over the installed copy and writes a log. It is a
-      // file because cmd.exe cannot be handed a quoted installer path on its command line reliably.
-      const log = join(tmpdir(), 'vesper-update.log')
-      const script = join(tmpdir(), 'vesper-update.cmd')
-      writeFileSync(script, [
-        '@echo off',
-        'chcp 65001 >nul',
-        'setlocal',
-        `set "PID=${process.pid}"`,
-        `set "SETUP=${staged.file}"`,
-        `set "DIR=${staged.dir}"`,
-        `set "LOG=${log}"`,
-        'echo [%date% %time%] waiting for Vesper (pid %PID%) to close > "%LOG%"',
-        'set N=0',
-        ':wait',
-        'tasklist /FI "PID eq %PID%" 2>nul | "%SystemRoot%\\System32\\find.exe" "%PID%" >nul',
-        'if errorlevel 1 goto closed',
-        'set /a N+=1',
-        'if %N% gtr 60 goto closed',
-        'ping -n 2 127.0.0.1 >nul',
-        'goto wait',
-        ':closed',
-        'rem the engine ends when this app closes its input; make sure no copy of it is left holding files',
-        'taskkill /F /T /IM vesper-engine.exe >nul 2>&1',
-        'ping -n 3 127.0.0.1 >nul',
-        `"%SETUP%" /S --updated${relaunch ? ' --force-run' : ''} >> "%LOG%" 2>&1`,
-        'echo [%date% %time%] installer finished with exit code %ERRORLEVEL% >> "%LOG%"',
-        'rd /s /q "%DIR%" >nul 2>&1',
-        'exit /b 0',
-      ].join('\r\n') + '\r\n')
-      // /s strips the outer quotes, so the path needs its own pair (user names with spaces)
-      spawn('cmd.exe', ['/d', '/s', '/c', `""${script}""`],
-        { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true }).unref()
+      const { args, env } = windowsInstall(staged.file, relaunch)
+      spawn('cmd.exe', args, { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true, env: { ...process.env, ...env } })
+        .on('error', () => {}).unref()
       return true
     }
     const script = [

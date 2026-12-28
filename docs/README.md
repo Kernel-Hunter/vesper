@@ -15,4 +15,5 @@
 | [Editor, Telegram, schedules and GitHub](elsewhere.md) | Vesper outside its own window |
 | [Help and logs](help.md) | when something does not work, and what was saved |
 | [How Vesper is built](develop.md) | the parts, and running it from source |
+| [Messages to users](announcements.md) | tell everyone about a problem, inside the app |
 | [Roadmap](ROADMAP.md) | what is done and what comes next |

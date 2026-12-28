@@ -709,7 +709,7 @@ function listen(cid: string, userId: string, firstBot: string, past = false, com
       case 'output':
         { // "helper 2: grep foo" is a helper's step; anything else is a running command's output
           const helper = e.data.line.startsWith('helper ')
-          patchTool(t => (e.data.call ? t.id === e.data.call : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
+          patchTool(t => (e.data.call || (e.data.step && !helper) ? t.id === (e.data.call || e.data.step) : helper ? t.name === 'subagent' : t.name === 'run_command' || t.name === 'run_check') && t.output === undefined,
             t => ({ live: ((t.live ?? '') + (e.data.call ? e.data.line.replace(/^helper \d+: /, '') : e.data.line) + '\n').slice(-MAX_TOOL_OUTPUT) }))
         }
         break
@@ -961,6 +961,8 @@ export interface DesktopUpdate {
   busy: boolean
   blocked: string
   error: string
+  /** The version the last update should have installed and did not; missing in older apps. */
+  failed?: string
 }
 const desktop = (): DesktopBridge | undefined => (window as unknown as { vesperDesktop?: DesktopBridge }).vesperDesktop
 export const isDesktop = (): boolean => typeof desktop()?.pickFolder === 'function'

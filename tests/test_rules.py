@@ -267,3 +267,59 @@ def test_settings_that_cannot_be_read_at_the_start_make_everything_ask(ws):
     assert ws.asked and perm.unreadable()
     perm._config_path().write_text("{}")
     assert not perm.unreadable()
+
+
+@pytest.mark.parametrize("command", [
+    "python3 -m unittest 2>&1",
+    "python3 -m unittest -v 2>&1 && git status",
+    "python3 -m unittest 2>/dev/null",
+    "python3 -m unittest > /dev/null 2>&1",
+    "git status 2>&1; python3 -m unittest",
+])
+def test_a_redirect_that_writes_no_file_changes_nothing(command):
+    assert perm.allowed(command, ["python3 -m unittest"], windows=False)
+
+
+@pytest.mark.parametrize("command", [
+    "python3 -m unittest > out.txt",
+    "python3 -m unittest 2>&1 > out.txt",
+    "python3 -m unittest 2>/dev/null.txt",
+    "python3 -m unittest 2>/dev/nullx",
+    "python3 -m unittest 2>/dev/null/../sda",
+    "python3 -m unittest >&out.txt",
+    "python3 -m unittest 2>&1out",
+    "python3 -m unittest 2>&1 & rm -r x",
+    "python3 -m unittest 2>&1& rm -r x",
+    "python3 -m unittest 2>&1\nrm -r x",
+    "python3 -m unittest 2>&1; rm -r x",
+    "python3 -m unittest 2>&1 $(rm -r x)",
+    "python3 -m unittest 2>&1 `rm -r x`",
+    "python3 -m unittest < 2>&1",
+    "2>&1",
+])
+def test_other_redirects_still_ask(command):
+    assert not perm.allowed(command, ["python3 -m unittest"], windows=False)
+
+
+def test_windows_has_its_own_nothing():
+    rules = ["pytest"]
+    assert perm.allowed("pytest -q 2>nul", rules, windows=True)
+    assert perm.allowed("pytest -q 2>&1", rules, windows=True)
+    assert not perm.allowed("pytest -q 2>/dev/null", rules, windows=True)  # a file there
+    assert not perm.allowed("pytest -q 2>nul", rules, windows=False)  # a file here
+
+
+def test_always_saves_the_rule_without_the_redirect():
+    assert perm.command_prefix("python3 -m unittest 2>&1") == "python3 -m unittest"
+    assert perm.command_prefix("python3 -m unittest > out.txt") is None
+
+
+def test_a_deny_rule_still_finds_a_command_with_a_redirect(ws):
+    perm.add_guard("deny", "git push")
+    assert perm.guard("deny", "run", "git push 2>&1", windows=False)
+
+
+def test_commands_that_only_read_may_have_a_quiet_redirect():
+    assert perm.is_safe("git status 2>&1", windows=False) and perm.is_safe("ls 2>/dev/null", windows=False)
+    assert not perm.is_safe("git diff 2>&1 --output=x", windows=False)
+    assert not perm.is_safe("ls 2>&1 > out", windows=False)

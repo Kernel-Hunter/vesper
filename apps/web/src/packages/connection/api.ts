@@ -54,6 +54,15 @@ export interface UpdateInfo {
   available: boolean
 }
 
+/** A message from the makers of Vesper, already chosen for this version and system. */
+export interface Announcement {
+  id: string
+  title: string
+  text: string
+  url?: string
+  link?: string
+}
+
 export type AgentMode = 'ask' | 'auto-edit' | 'yolo' | 'plan'
 export type Thinking = 'off' | 'low' | 'medium' | 'high'
 
@@ -82,6 +91,8 @@ export interface ApprovalRequest {
   /** One of the user's agents asks, from this step (a tool call's id). */
   agent?: string
   call?: string
+  /** The agent's own tool call that asks: one reply may call the same tool twice. */
+  step?: string
 }
 
 /** For a question any text is an answer; '' skips it. */
@@ -269,8 +280,8 @@ export type StreamEvent =
   | { event: 'tool_draft'; data: { name: string; chars: number } }
   | { event: 'tool_start'; data: { id: string | null; name: string; args: Record<string, unknown> } }
   | { event: 'tool_end'; data: { id: string | null; name: string; output: string; ok: boolean; ms?: number | null } }
-  | { event: 'output'; data: { line: string; call?: string } }
-  | { event: 'auto'; data: { kind: 'edit' | 'run' | 'web'; tool: string; path?: string; diff?: string; agent?: string; call?: string } }
+  | { event: 'output'; data: { line: string; call?: string; step?: string } }
+  | { event: 'auto'; data: { kind: 'edit' | 'run' | 'web'; tool: string; path?: string; diff?: string; agent?: string; call?: string; step?: string } }
   | { event: 'tasks'; data: { items: Task[] } }
   | { event: 'commit'; data: { sha: string; message: string; files: string[]; skipped: string[]; error: string } }
   | { event: 'usage'; data: Usage }
@@ -541,6 +552,8 @@ export const api = {
   saveFallback: async (body: { enabled?: boolean; chain?: FallbackEntry[] | null; routing?: boolean }): Promise<FallbackState> =>
     (await request('/api/fallback', { method: 'POST', json: body })).json(),
   update: async (check = false): Promise<UpdateInfo> => (await request(`/api/update${check ? '?check=1' : ''}`)).json(),
+  announcements: async (): Promise<Announcement[]> => (await request('/api/announcements')).json().then(r => r.messages),
+  closeAnnouncement: async (id: string): Promise<void> => { await request('/api/announcements', { method: 'POST', json: { close: id } }) },
   saveUpdate: async (auto: boolean): Promise<{ auto: boolean }> => (await request('/api/update', { method: 'POST', json: { auto } })).json(),
   permissions: async (): Promise<Permissions> => (await request('/api/permissions')).json(),
   addPermission: async (kind: 'deny' | 'ask', rule: string): Promise<Permissions> =>

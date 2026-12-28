@@ -60,6 +60,13 @@ or under Settings → Updates; you are still told when a new version is out. Set
 clone are not touched: update them the way you installed them. Versions before 0.43.0 have
 no updater, so run the install command once more to get it.
 
+From 0.64.0 on, Vesper also reads a short [list of messages](../announcements.json) from this
+repository every few hours, so that you hear about a problem even when updates do not work. It sends
+nothing about you, and `VESPER_NO_UPDATE_CHECK=1` turns it off as well.
+
+On Windows, versions before 0.64.0 download an update but never install it. Close Vesper and run the
+install command above once more. Later updates work by themselves.
+
 ## A request for a GitHub star
 
 Vesper asks for a GitHub star once and then stays quiet. The desktop app shows a small card

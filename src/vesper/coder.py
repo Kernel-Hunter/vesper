@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import after_model, before_model, wrap_model_call
+from langchain.agents.middleware import after_model, before_model, wrap_model_call, wrap_tool_call
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import (
     AIMessage,
@@ -49,7 +49,7 @@ from langchain_core.messages import (
 from vesper.attachments import for_blind_model, human_content, without_images
 from vesper.prompts import ASIDE_PROMPT, COMPACT_PROMPT, TITLE_PROMPT, agent_system_prompt
 from vesper.store import Store, new_id, note_undo
-from vesper.workspace import Workspace, as_lines
+from vesper.workspace import STEP, Workspace, as_lines
 from vesper.providers import hide_keys
 
 MCP_WAIT_S = 10.0              # how long an answer waits for MCP servers that are still starting
@@ -1101,7 +1101,12 @@ class Session:
             return (session._run_check() or session._run_review(last) or session._follow_through(last)
                     or session._run_goal(state["messages"]) or session._run_stop_hooks(last))
 
-        return [guard, steering, check, *prov.agent_middleware(self._llm)]
+        @wrap_tool_call
+        def named(request, handler):
+            STEP.set(request.tool_call.get("id") or "")
+            return handler(request)
+
+        return [guard, steering, check, named, *prov.agent_middleware(self._llm)]
 
     def _interrupted(self, call: str) -> str:
         """The result of an agent that was stopped half way: undo and the app look there for what it changed."""

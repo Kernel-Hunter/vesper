@@ -70,13 +70,82 @@ jobs:
             apps/desktop/release/*.tar.gz
           if-no-files-found: error
 
+  # Installs each app the way a person does, uses it for a small job, and lets it replace itself with
+  # the version that is out now. A release whose updater does not work strands everyone who has it.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-${{ runner.os }}
+          path: app
+      - name: Use and update the app (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem app -Filter *.exe).FullName -ArgumentList '/S' -Wait
+          $exe = "$env:LOCALAPPDATA\Programs\Vesper\Vesper.exe"
+          node apps/desktop/tests/tour.mjs $exe pictures
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          node apps/desktop/tests/update-e2e.mjs $exe
+      - uses: astral-sh/setup-uv@v6
+        if: runner.os == 'Windows'
+      - name: Update the vesper command (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          uv tool install --python 3.12 .
+          $bin = Join-Path (uv tool dir --bin) 'vesper.exe'
+          $py = Join-Path (uv tool dir) 'vesper-agent\Scripts\python.exe'
+          $stamp = (Get-Item $bin).LastWriteTimeUtc
+          & $py -c "from vesper import updates; print(updates.install(updates.latest_tag()))"
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep 3
+            $now = (Get-Item $bin -ErrorAction SilentlyContinue).LastWriteTimeUtc
+            if ($now -gt $stamp -and -not (Get-Process uv -ErrorAction SilentlyContinue)) { break }
+          }
+          if ((Get-Item $bin).LastWriteTimeUtc -le $stamp) { throw 'vesper update did not install anything' }
+          & $bin --version
+      - name: Use and update the app (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Applications && ditto -x -k app/*.zip ~/Applications
+          node apps/desktop/tests/tour.mjs ~/Applications/Vesper.app/Contents/MacOS/Vesper pictures
+          node apps/desktop/tests/update-e2e.mjs ~/Applications/Vesper.app/Contents/MacOS/Vesper
+      - name: Use and update the app (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libfuse2 xvfb
+          mkdir -p ~/Apps && cp app/*.AppImage ~/Apps/Vesper.AppImage && chmod +x ~/Apps/Vesper.AppImage
+          xvfb-run -a -s "-screen 0 1400x900x24" node apps/desktop/tests/tour.mjs ~/Apps/Vesper.AppImage pictures
+          xvfb-run -a node apps/desktop/tests/update-e2e.mjs ~/Apps/Vesper.AppImage
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pictures-${{ runner.os }}
+          path: pictures
+
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [build, try]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
+          pattern: app-*
           path: assets
           merge-multiple: true
       - name: Write checksums

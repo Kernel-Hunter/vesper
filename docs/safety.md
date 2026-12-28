@@ -16,13 +16,13 @@ An agent that can edit files and run commands should be boring about permissions
   to run the command outside the sandbox. Put `"sandbox": false` in `~/.vesper/config.json`
   to ask for every command instead.
 - **Read-only commands do not ask.** `ls`, `pwd`, `git status`, `git diff`, `git log` and a
-  few more run without a question, as long as the command is one plain command with no
-  pipe, redirect or `;`.
+  few more run without a question, alone or joined with `&&`, `||`, `;` or `|` when every part
+  only reads. A redirect to a file asks.
 - **"Always allow" saves a narrow rule.** Answering `a` to `git commit -m "..."` saves the
   prefix `git commit`, which then covers later `git commit` commands in every session. It
-  covers a chain such as `cd web && npm test` only when every part is allowed, never a redirect or
-  `$(...)`, and commands such as `rm`, `sudo`, `curl` or
-  `python script.py` cannot become a rule. `/permissions` lists and removes rules.
+  covers a chain such as `cd web && npm test` only when every part is allowed. `2>&1` and
+  `/dev/null` (`nul` on Windows) make no difference; any other redirect and `$(...)` still ask.
+  Commands such as `rm`, `sudo`, `curl` or `python script.py` cannot become a rule. `/permissions` lists and removes rules.
 - **Your own rules count in every mode.** `/permissions never git push` forbids a command,
   `/permissions ask npm publish` makes it ask every time, also in `yolo`. Rules work for files
   (`never file secrets`, `never file *.env`), sites (`never site example.com`) and MCP servers

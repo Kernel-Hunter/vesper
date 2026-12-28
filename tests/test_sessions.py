@@ -460,7 +460,7 @@ def test_engine_session_history_api(server, make_client, tmp_path, monkeypatch):
     kinds = [e for e, _ in events]
     assert kinds[0] == "session" and "output" in kinds and "reasoning" in kinds and "usage" in kinds
     sid = events[0][1]["id"]
-    assert ("output", {"line": "hello"}) in events
+    assert ("output", {"line": "hello", "step": "c1"}) in events
 
     client = make_client(engine=engine)
     rows = client.get("/api/sessions").json()["sessions"]

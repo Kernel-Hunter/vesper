@@ -38,7 +38,7 @@ describe('turnsToMessages', () => {
 
 describe('parseTasks', () => {
   it('reads a mark whose first bracket is missing', () => {
-    expect(parseTasks('>] fix\nx] read\n> quoted').map(t => [t.text, t.status])).toEqual([['fix', 'active'], ['read', 'done'], ['> quoted', 'pending']])
+    expect(parseTasks('>] fix\nx] read\n ] test\n] ship\n> quoted').map(t => [t.text, t.status])).toEqual([['fix', 'active'], ['read', 'done'], ['test', 'pending'], ['ship', 'pending'], ['> quoted', 'pending']])
   })
   it('reads the marks a model writes', () => {
     expect(parseTasks('[x] read the code\n- [>] fix the bug\n2. [ ] run the tests\nplain line')).toEqual([

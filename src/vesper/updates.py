@@ -171,8 +171,8 @@ def _windows_helper(command: list[str]) -> subprocess.Popen:
         "goto wait",
     ]
     script.write_text("\r\n".join(lines) + "\r\n", encoding="utf-8")
-    flags = (getattr(subprocess, "DETACHED_PROCESS", 0x8) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200)
-             | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+    # A hidden console, not DETACHED_PROCESS: without any console `tasklist | find` never ends.
+    flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200) | getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
     _helper = subprocess.Popen(["cmd.exe", "/d", "/c", str(script)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, creationflags=flags, close_fds=True, env=child_env())
     return _helper

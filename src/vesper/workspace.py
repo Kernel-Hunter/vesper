@@ -32,6 +32,7 @@ import time
 import weakref
 from collections.abc import Callable
 from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated
@@ -41,6 +42,8 @@ from pydantic import BeforeValidator
 
 from vesper import diagnostics, hooks, permissions
 from vesper.providers import HIDDEN, child_env, hide_keys, key_hider
+
+STEP: ContextVar[str] = ContextVar("step", default="")  # id of the tool call the agent runs in this thread
 
 IGNORED_DIRS = {
     ".git", ".hg", ".svn", "node_modules", ".venv", "venv", "env", "__pycache__", ".mypy_cache",
@@ -215,6 +218,7 @@ class Workspace:
     on_cwd: Callable[[Path], None] | None = None        # the working directory changed
     on_auto: Callable[[dict], None] | None = None       # an edit or command ran without asking
     on_output: Callable[[str], None] | None = None      # a line of output from a running command
+    step: str = ""                                      # id of the tool call that runs now: one reply may call a tool twice
     on_helper: Callable[[str, str], None] | None = None  # a step of a helper: (line, the tool call it works for); else on_output
     on_rule: Callable[[str, str], None] | None = None   # the user saved a rule: (config key, rule)
     on_change: Callable[[Path, bytes | None], None] | None = None  # a file is about to change (its old bytes)
@@ -398,7 +402,7 @@ class Workspace:
 
         if self.mode == "plan" and kind != "web" and not (kind == "run" and permissions.is_safe(command)):
             raise ToolError(PLAN_REFUSAL)
-        action = {**action, "kind": kind, "strict": strict, "rule": None if strict else rule}
+        action = {**action, "kind": kind, "strict": strict, "rule": None if strict else rule, "step": self.step}
         if free() and not strict:
             if self.on_auto is not None:
                 self.on_auto(action)
@@ -759,7 +763,7 @@ class Workspace:
             return f"Nobody is there to answer. {decide}"
         with self._question():
             answer = self.ask({"kind": "question", "tool": "ask_user", "question": question, "options": choices,
-                               "multiple": bool(multiple and choices)})
+                               "multiple": bool(multiple and choices), "step": self.step})
         if self.stopped:
             raise ToolError("The user stopped the turn.")
         answer = (answer or "").strip()
@@ -768,7 +772,7 @@ class Workspace:
     def update_tasks(self, tasks: str) -> str:
         items = []
         for line in as_lines(tasks).splitlines():
-            m = re.match(r"\s*(?:[-*]\s*|\d+[.)]\s*)?(?:\[(?=.?\])|(?=[xX>~]\]))(.?)\]\s*(.+)", line)
+            m = re.match(r"\s*(?:[-*]\s*|\d+[.)]\s*)?(?:\[(?=.?\])|(?=[xX>~ ]?\]))(.?)\]\s*(.+)", line)
             mark, text = (m.group(1).lower(), m.group(2)) if m else (" ", line.strip(" \t-*"))
             if text.strip():
                 status = "done" if mark == "x" else "active" if mark in (">", "~") else "pending"
@@ -1137,12 +1141,15 @@ class Workspace:
                     blocked = ws.hooks.before_tool(ws.root, hook_tool, hook_args)
                     if blocked:
                         return blocked
+                ws.step = STEP.get()
                 try:
                     result = fn(*args)
                 except ToolError as exc:
                     return f"Error: {exc}"
                 except (OSError, ValueError) as exc:
                     return f"Error: {getattr(exc, 'strerror', None) or exc}"
+                finally:
+                    ws.step = ""  # a check that runs later is no part of this call
                 if name in READ_ONLY:
                     ws._seen.add(key)
                 if ws.hooks is not None and isinstance(result, str) and not result.startswith("Error:"):

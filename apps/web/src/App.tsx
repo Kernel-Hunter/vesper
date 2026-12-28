@@ -15,6 +15,7 @@ import { Settings } from './packages/ui-settings/Settings'
 import { LabsModal } from './packages/ui-settings/Labs'
 import { Icon } from './packages/ui-primitives/Icon'
 import { Toasts } from './packages/ui-primitives/Toasts'
+import { AnnouncementCard } from './packages/ui-layout/AnnouncementCard'
 import { UpdateCard } from './packages/ui-layout/UpdateCard'
 import { StarPrompt } from './packages/ui-layout/StarCard'
 
@@ -132,7 +133,10 @@ export function App() {
         <div className="drop-overlay"><div><Icon name="paperclip" size={34} />Drop to attach to your message</div></div>
       )}
       <Toasts />
-      <UpdateCard />
+      <div className="notices">
+        <AnnouncementCard />
+        <UpdateCard />
+      </div>
       <StarPrompt />
     </>
   )

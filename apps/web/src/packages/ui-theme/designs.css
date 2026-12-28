@@ -17,7 +17,6 @@
 [data-theme="midnight"] .empty-logo { filter: drop-shadow(0 0 20px rgba(154, 185, 255, .4)); }
 [data-theme="midnight"] .msg.bot .body { border-left: 1px solid rgba(179, 191, 255, .35); padding-left: 16px; }
 [data-theme="midnight"] .chat-row.active { box-shadow: inset 2px 0 var(--accent); }
-[data-theme="midnight"] .environment { background: #141c30; }
 [data-theme="midnight"] .settings { border-top: 2px solid #869cd8; }
 
 /* Ocean: curved, tidal surfaces with a luminous horizon. */
@@ -35,7 +34,6 @@
 [data-theme="ocean"] .suggestion { border-radius: 20px 20px 20px 6px; }
 [data-theme="ocean"] .avatar { border-radius: 50%; background: #20454b; }
 [data-theme="ocean"] .msg.bot .body { padding: 15px 18px; border-radius: 6px 22px 22px 22px; background: rgba(64, 145, 146, .1); border: 1px solid rgba(115, 224, 208, .12); }
-[data-theme="ocean"] .environment { background: #102b34; }
 [data-theme="ocean"] .settings { border-color: rgba(115, 224, 208, .3); }
 
 /* Forest: a quiet field journal, with botanical hatching and editorial type. */
@@ -53,7 +51,6 @@
 [data-theme="forest"] .composer { border-top: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); }
 [data-theme="forest"] .msg.bot .body { padding-left: 16px; border-left: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); }
 [data-theme="forest"] .md h1, [data-theme="forest"] .md h2, [data-theme="forest"] .md h3 { font-family: var(--title-font); }
-[data-theme="forest"] .environment { background: #182a20; }
 [data-theme="forest"] .settings { border-top: 3px solid #709c70; }
 
 /* Nebula: layered atmospheric glass and pinpoints of starlight. */
@@ -71,7 +68,6 @@
 [data-theme="nebula"] .empty-logo { filter: drop-shadow(0 0 24px rgba(212, 163, 255, .55)); }
 [data-theme="nebula"] .avatar { border-radius: 50%; box-shadow: 0 0 15px rgba(208, 173, 255, .2); }
 [data-theme="nebula"] .msg.bot .body { padding: 15px 18px; border: 1px solid rgba(208, 173, 255, .14); border-radius: 8px 20px 20px 20px; background: linear-gradient(145deg, rgba(105, 74, 137, .23), rgba(48, 36, 64, .2)); }
-[data-theme="nebula"] .environment { background: #281d37; }
 [data-theme="nebula"] .settings { box-shadow: var(--shadow), 0 0 45px rgba(166, 112, 225, .15); }
 
 /* Ember: an old study in warm leather and fine brass rules. */
@@ -90,7 +86,6 @@
 [data-theme="ember"] .suggestion { border-bottom: 2px solid color-mix(in srgb, var(--accent) 25%, transparent); }
 [data-theme="ember"] .msg.bot .body { padding: 12px 16px; border-left: 3px solid color-mix(in srgb, var(--accent) 40%, transparent); background: rgba(69, 44, 33, .36); }
 [data-theme="ember"] .md h1, [data-theme="ember"] .md h2, [data-theme="ember"] .md h3 { font-family: var(--title-font); }
-[data-theme="ember"] .environment { background: #30201b; }
 [data-theme="ember"] .settings { border-top: 2px solid #b17450; }
 
 /* Rosewood: a deco-inspired writing room with double rules and elegant type. */
@@ -109,7 +104,6 @@
 [data-theme="rose"] .msg.bot .body { padding: 13px 0; border-top: 3px double rgba(255, 188, 216, .22); border-bottom: 1px solid rgba(255, 188, 216, .16); }
 [data-theme="rose"] .md h1, [data-theme="rose"] .md h2, [data-theme="rose"] .md h3 { font-family: var(--title-font); }
 [data-theme="rose"] .avatar { border: 3px double rgba(255, 188, 216, .4); }
-[data-theme="rose"] .environment { background: #32212c; }
 [data-theme="rose"] .settings { border: 3px double rgba(255, 188, 216, .3); }
 
 /* Sandstone: a bookish, sunlit workspace with paper rules. */
@@ -127,7 +121,6 @@
 [data-theme="sand"] .suggestion { background: #f8f0e1; border-left: 3px solid rgba(155, 72, 29, .4); }
 [data-theme="sand"] .msg.bot .body { padding-left: 16px; border-left: 1px solid rgba(155, 72, 29, .28); }
 [data-theme="sand"] .md h1, [data-theme="sand"] .md h2, [data-theme="sand"] .md h3 { font-family: var(--title-font); }
-[data-theme="sand"] .environment { background: #f7eedf; }
 [data-theme="sand"] .settings { border-top: 3px solid #bd9168; }
 
 /* Lavender: soft stationery, rounded panels and a pressed-flower motif. */
@@ -146,7 +139,6 @@
 [data-theme="lavender"] .avatar { border-radius: 50%; background: #fffaff; }
 [data-theme="lavender"] .msg.bot .body { padding: 15px 18px; border-radius: 6px 20px 20px 20px; background: #fffbff; border: 1px solid rgba(117, 79, 143, .1); box-shadow: 0 6px 20px rgba(91, 64, 120, .06); }
 [data-theme="lavender"] .md h1, [data-theme="lavender"] .md h2, [data-theme="lavender"] .md h3 { font-family: var(--title-font); }
-[data-theme="lavender"] .environment { background: #f4eef9; }
 [data-theme="lavender"] .settings { box-shadow: var(--shadow), 0 12px 50px rgba(129, 91, 159, .12); }
 
 /* Sky: airy modern drafting, with a fine graph-paper ground. */
@@ -165,7 +157,6 @@
 [data-theme="sky"] .group-label { text-transform: uppercase; letter-spacing: .08em; font-size: 10px; }
 [data-theme="sky"] .msg.bot .body { padding-left: 16px; border-left: 2px solid rgba(29, 98, 142, .3); }
 [data-theme="sky"] .avatar { border-radius: 12px; background: #faffff; }
-[data-theme="sky"] .environment { background: #eaf5fa; }
 [data-theme="sky"] .settings { border-top: 2px solid #8abed2; }
 
 /* Workbench: a complete late-90s desktop, with raised controls and title bar. */
@@ -196,7 +187,6 @@
 [data-theme="workbench"] .set-nav { box-shadow: inset -1px 0 #fff; }
 [data-theme="workbench"] .msg.bot .body { padding: 12px 14px; background: #f8f7ef; border: 1px solid #777b70; box-shadow: inset 1px 1px #aaa99c, inset -1px -1px #fff; }
 [data-theme="workbench"] .avatar { border-radius: 0; border: 1px solid #777b70; box-shadow: inset 1px 1px #fff; }
-[data-theme="workbench"] .environment { background: #e2dfd2; border-left: 2px solid #a1a79f; }
 
 /* Synthwave: neon trim, horizon and a static sunset; no flashing animation. */
 [data-theme="synthwave"] {
@@ -223,7 +213,6 @@
 [data-theme="synthwave"] .suggestion { border-color: color-mix(in srgb, var(--accent) 25%, transparent); }
 [data-theme="synthwave"] .msg.bot .body { padding: 14px 16px; border-left: 2px solid var(--accent); background: rgba(85, 39, 99, .2); box-shadow: -4px 0 18px rgba(255, 116, 210, .08); }
 [data-theme="synthwave"] .avatar { border-color: color-mix(in srgb, var(--accent) 45%, transparent); box-shadow: 0 0 12px rgba(255, 116, 210, .16); }
-[data-theme="synthwave"] .environment { background: #211333; }
 [data-theme="synthwave"] .settings { border-color: rgba(255, 157, 222, .4); box-shadow: var(--shadow), 0 0 30px rgba(255, 116, 210, .14); }
 
 /* Pixel Arcade: crisp square geometry, checkerboard and offset shadows. */
@@ -246,7 +235,6 @@
 [data-theme="pixel"] .send, [data-theme="pixel"] .chip-btn, [data-theme="pixel"] .status, [data-theme="pixel"] .avatar { border-radius: 0; }
 [data-theme="pixel"] .avatar { border: 2px solid #7096ad; }
 [data-theme="pixel"] .msg.bot .body { padding: 12px 14px; border: 2px solid #7096ad; background: #1c2844; box-shadow: 4px 4px 0 #0a1020; }
-[data-theme="pixel"] .environment { background: #19243d; border-left: 2px solid #56718d; }
 
 /* Typewriter: ruled paper, ink and restrained mechanical details. */
 [data-theme="typewriter"] {
@@ -267,7 +255,6 @@
 [data-theme="typewriter"] .msg.user .bubble { border-left: 3px solid #873c28; }
 [data-theme="typewriter"] .msg.bot .body { padding: 0 0 14px; border-bottom: 1px dashed rgba(105, 75, 48, .4); }
 [data-theme="typewriter"] .avatar { border-radius: 0; border-style: dashed; }
-[data-theme="typewriter"] .environment { background: #eee3ce; }
 [data-theme="typewriter"] .settings { border: 1px solid #a38c6f; box-shadow: 5px 5px 0 rgba(103, 77, 48, .2); }
 
 /* Shared application of the identity tokens; all interactive elements remain native. */
@@ -301,7 +288,6 @@
 [data-custom-palette] :is(.composer, .suggestion, .avatar) { background: var(--layer-1); border-color: var(--line-2); }
 [data-custom-palette]:is([data-theme="midnight"], [data-theme="ocean"], [data-theme="nebula"], [data-theme="synthwave"]) .composer { background: linear-gradient(135deg, var(--layer-1), var(--layer-2)); }
 [data-custom-palette] :is(.settings, .msg.bot .body) { border-color: var(--line-2); }
-[data-custom-palette] .environment { background: var(--bg-side); }
 [data-custom-palette] :is(.topbar) { background: color-mix(in srgb, var(--bg) 75%, var(--layer-1)); }
 [data-custom-palette]:is([data-theme="ocean"], [data-theme="nebula"], [data-theme="ember"], [data-theme="lavender"], [data-theme="workbench"], [data-theme="synthwave"], [data-theme="pixel"]) .msg.bot .body { background: var(--layer-1); }
 [data-custom-palette][data-theme="workbench"] .topbar { background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 90%, var(--accent-ink))); }

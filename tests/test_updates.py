@@ -40,3 +40,13 @@ def test_a_copy_not_installed_by_the_script_does_not_update_itself(monkeypatch):
     assert updates.install_command("v1.0.0") is None
     ok, message = updates.install("v1.0.0")
     assert not ok and ("install.ps1" if sys.platform == "win32" else "install.sh") in message
+
+
+def test_the_windows_script_gets_a_console(tmp_path, monkeypatch):
+    """Without one `tasklist | find` never ends, and no update was ever installed (until 0.63.0)."""
+    started = {}
+    monkeypatch.setattr(updates, "_cache", lambda: tmp_path / "update.json")
+    monkeypatch.setattr(updates, "_helper", None)
+    monkeypatch.setattr(updates.subprocess, "Popen", lambda args, **how: started.update(how, args=args))
+    updates._windows_helper(["uv", "tool", "install", "x"])
+    assert started["creationflags"] & 0x08000000 and not started["creationflags"] & 0x8
