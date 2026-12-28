@@ -1,6 +1,6 @@
 # The desktop app
 
-<img src="images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote" width="880">
+<img src="images/commit.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message to edit or to let Vesper write" width="880">
 
 The desktop app does the same work with a window around it. It starts in your home folder;
 pick a project with the folder button in the top bar. The `+` button next to the message box
@@ -20,7 +20,7 @@ for a Python install of the browser app, run `pip install "vesper-agent[dictatio
 
 ## Plan, stop and steer
 
-<img src="images/approve.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny, and the task list beside it" width="880">
+<img src="images/approve.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny" width="880">
 
 Plan, in the permissions menu under the message box, turns plan mode on: the answer is a plan with a
 "Run this plan" button under it. The task list is drawn as a checklist inside the answer,

@@ -18,7 +18,7 @@ included, or a model on your own computer.
 
 [Download](https://github.com/Kernel-Hunter/vesper/releases/latest) · [Install](#install) · [Docs](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Contributing](CONTRIBUTING.md)
 
-<img src="docs/images/demo.gif" alt="The desktop app: two tests fail, Vesper runs them, reads the code, shows two one-line edits and waits for Allow, runs the tests again, then the change is reviewed and committed on a new branch" width="880">
+<img src="docs/images/demo.gif" alt="The desktop app: two tests fail. Vesper runs them, reads the code, shows two one-line edits and waits for Allow each time, then runs the tests again and they pass" width="880">
 
 <sub>A real run with a free model. The waits are sped up.</sub>
 
@@ -43,12 +43,12 @@ x86_64 Linux and Windows. For the command alone, or pip, see [Install and update
 
 ## The desktop app
 
-<img src="docs/images/desktop.png" alt="The desktop app after a task: chats grouped by project on the left, the answer with its finished task list and edited files, and a side panel with the branch, the changes and the tasks" width="880">
+<img src="docs/images/desktop.png" alt="The desktop app after a task: chats grouped by project on the left, the answer with the edited file, and a side panel with the branch and the changes" width="880">
 
 <table>
 <tr>
-<td width="50%"><a href="docs/images/approve.png"><img src="docs/images/approve-close.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny, and the task list beside it"></a><br><b>You see every change first.</b> Allow it, deny it, or allow all edits. The task list shows what is left.</td>
-<td width="50%"><a href="docs/images/commit.png"><img src="docs/images/commit-close.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message Vesper wrote"></a><br><b>From a change to a pull request.</b> Tick the files, commit them on a new branch and open the request.</td>
+<td width="50%"><a href="docs/images/approve.png"><img src="docs/images/approve-close.png" alt="An edit waits for an answer: the diff with Allow, Always allow edits and Deny"></a><br><b>You see every change first.</b> Allow it, deny it, or allow all edits.</td>
+<td width="50%"><a href="docs/images/commit.png"><img src="docs/images/commit-close.png" alt="A chat that fixed two failing tests. In the panel beside it the change is ready to commit, with a message to edit or to let Vesper write"></a><br><b>From a change to a pull request.</b> Tick the files, commit them on a new branch and open the request.</td>
 </tr>
 <tr>
 <td><a href="docs/images/review.png"><img src="docs/images/review-close.png" alt="Review changes: the diff of a file with line numbers, removed lines in red and added lines in green"></a><br><b>Review like on GitHub.</b> Comment on a line, or take back one file or one block.</td>
