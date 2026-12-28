@@ -38,15 +38,17 @@ export function UpdateCard() {
         <span>
           {state.blocked ? state.blocked
             : busy ? 'Downloading and checking it…'
+            : state.failed ? 'The last try did not install it. Get it from the download page, or try again.'
               : state.ready ? 'It is downloaded and goes in place when you quit.'
                 : `You have ${state.current}.`}
         </span>
         <div className="update-actions">
-          {state.blocked ? (
+          {(state.blocked || state.failed) && (
             <a className="btn ghost" href="https://github.com/Kernel-Hunter/vesper/releases/latest" target="_blank" rel="noreferrer">Open the download page</a>
-          ) : (
-            <button type="button" className="btn primary" disabled={busy} onClick={() => void install()}>
-              {state.ready ? 'Restart now' : 'Update and restart'}
+          )}
+          {!state.blocked && (
+            <button type="button" className={`btn ${state.failed ? 'ghost' : 'primary'}`} disabled={busy} onClick={() => void install()}>
+              {state.ready ? 'Restart now' : state.failed ? 'Try again' : 'Update and restart'}
             </button>
           )}
           <button type="button" className="btn ghost" disabled={installing} onClick={() => setHidden(state.latest ?? '')}>Later</button>

@@ -5,8 +5,8 @@
 // The app is told that it is an old version (VESPER_VERSION_OVERRIDE), so it takes the newest
 // release from GitHub, the same way it does on a user's computer.
 import { spawn, execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const [exe, want] = process.argv.slice(2)
@@ -48,6 +48,14 @@ function evaluate(target, expression) {
   })
 }
 
+const MODE = process.env.UPDATE_MODE ?? 'button'  // button | quit (close the window) | failed (the last try did not work)
+if (MODE === 'failed') {
+  const data = windows ? join(process.env.APPDATA, 'Vesper')
+    : process.platform === 'darwin' ? join(homedir(), 'Library/Application Support/Vesper') : join(homedir(), '.config/Vesper')
+  mkdirSync(data, { recursive: true })
+  writeFileSync(join(data, 'update.json'), JSON.stringify({ to: process.env.UPDATE_LATEST }))
+}
+
 const before = statSync(exe)
 say('starting', exe, 'written', before.mtime.toISOString())
 const app = spawn(exe, [`--remote-debugging-port=${PORT}`, ...(process.platform === 'linux' ? ['--no-sandbox'] : [])],
@@ -60,24 +68,33 @@ const target = await page()
 say('window open')
 await sleep(3000)
 say('state', JSON.stringify(await evaluate(target, 'window.vesperDesktop.updateState()')))
-if (process.env.UPDATE_EARLY !== '1') {
-  for (let i = 0; i < 90; i++) {  // it downloads by itself first, as with a user who takes their time
+if (MODE === 'failed') {
+  await sleep(20_000)
+  const state = await evaluate(target, 'window.vesperDesktop.updateState()')
+  say('state', JSON.stringify(state))
+  if (state.ready || state.busy || state.failed !== process.env.UPDATE_LATEST) { say('IT TRIED AGAIN BY ITSELF'); process.exit(1) }
+} else if (MODE === 'quit') {
+  for (let i = 0; i < 90; i++) {
     const state = await evaluate(target, 'window.vesperDesktop.updateState()')
     if (state?.ready || state?.error) break
     await sleep(2000)
   }
 }
 say('state', JSON.stringify(await evaluate(target, 'window.vesperDesktop.updateState()')))
-say('pressing Update and restart')
-say('answer', JSON.stringify(await evaluate(target, 'window.vesperDesktop.installUpdate()').catch(e => String(e))))
-for (let i = 0; i < 60 && !exited; i++) await sleep(1000)
+if (MODE === 'quit') { say('closing the window'); await evaluate(target, 'window.close()').catch(() => {}) }
+else {
+  say('pressing Update and restart')
+  say('answer', JSON.stringify(await evaluate(target, 'window.vesperDesktop.installUpdate()').catch(e => String(e))))
+}
+for (let i = 0; i < 240 && !exited; i++) await sleep(1000)
 if (!exited) { say('STILL OPEN', running()); process.exit(1) }
 
+const changed = () => { const s = statSync(exe); return s.size !== before.size || s.mtimeMs !== before.mtimeMs || s.ino !== before.ino }
 let back = []
 for (let i = 0; i < 90; i++) {
   await sleep(2000)
   back = running().filter(l => !l.includes('--type=') && !/setup|win-x64|cmd\.exe|vesper-update/i.test(l))
-  if (existsSync(exe) && statSync(exe).mtimeMs !== before.mtimeMs && back.length) break
+  if (existsSync(exe) && changed() && (back.length || MODE === 'quit') && !running().some(l => /setup|win-x64\.exe/i.test(l))) break
   if (i % 10 === 0) say('waiting', JSON.stringify(running()))
 }
 const log = join(tmpdir(), 'vesper-update.log')
@@ -88,7 +105,8 @@ say('file now', after?.mtime.toISOString() ?? 'GONE', 'size', before.size, '->',
 say('running', JSON.stringify(running(), null, 1))
 let version = ''
 if (windows && after) version = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item '${exe}').VersionInfo.ProductVersion`], { encoding: 'utf8' }).trim()
+if (process.platform === 'darwin' && after) version = execFileSync('defaults', ['read', join(exe, '../../Info.plist'), 'CFBundleShortVersionString'], { encoding: 'utf8' }).trim()
 say('version', version || '(not read)')
-const ok = after && back.length > 0 && after.ctimeMs !== before.ctimeMs && (!want || !version || version.startsWith(want))
+const ok = after && changed() && (MODE === 'quit' ? back.length === 0 : back.length > 0) && (!want || !version || version.startsWith(want))
 say(ok ? 'UPDATED' : 'NOT UPDATED')
 process.exit(ok ? 0 : 1)

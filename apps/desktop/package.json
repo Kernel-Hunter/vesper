@@ -9,7 +9,7 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node --test tests/notices.test.mjs",
+    "test": "node --test tests/notices.test.mjs tests/install.test.mjs",
     "test:layout": "electron tests/message-layout.cjs",
     "test:themes": "electron tests/theme-layout.cjs",
     "start": "npm run build && electron .",

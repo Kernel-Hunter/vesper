@@ -13,8 +13,8 @@
 
 .app { overflow: clip; }
 .presence > .environment { animation: details-in var(--t-slow) var(--ease); }
-.presence.leaving > .environment { margin-right: -304px; opacity: 0; animation: details-out .24s var(--ease); }
-@keyframes details-in { from { margin-right: -304px; opacity: 0; } }
+.presence.leaving > .environment { margin-right: -312px; opacity: 0; animation: details-out .24s var(--ease); }
+@keyframes details-in { from { margin-right: -312px; opacity: 0; } }
 @keyframes details-out { from { margin-right: 0; opacity: 1; } }
 
 .presence > .review-backdrop, .presence > .scrim { animation: fade var(--t-mid) var(--ease); }

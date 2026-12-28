@@ -961,6 +961,8 @@ export interface DesktopUpdate {
   busy: boolean
   blocked: string
   error: string
+  /** The version the last update should have installed and did not; missing in older apps. */
+  failed?: string
 }
 const desktop = (): DesktopBridge | undefined => (window as unknown as { vesperDesktop?: DesktopBridge }).vesperDesktop
 export const isDesktop = (): boolean => typeof desktop()?.pickFolder === 'function'

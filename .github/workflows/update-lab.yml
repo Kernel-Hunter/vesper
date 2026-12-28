@@ -2,32 +2,91 @@ name: update lab
 on:
   push:
     branches: [update-lab]
+env:
+  CSC_IDENTITY_AUTO_DISCOVERY: "false"
 jobs:
-  windows:
+  build:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
-        early: ["0", "1"]
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pip install -e ".[dictation]" pyinstaller pillow
+      - run: python packaging/build_engine.py
+      - run: npm --prefix apps/desktop ci
+      - run: npm --prefix apps/desktop run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-${{ runner.os }}
+          path: |
+            apps/desktop/release/*.zip
+            apps/desktop/release/*.exe
+            apps/desktop/release/*.AppImage
+  update:
+    needs: build
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025, macos-latest, ubuntu-22.04]
+        mode: [button, quit, failed]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    env:
+      UPDATE_MODE: ${{ matrix.mode }}
+      UPDATE_LATEST: "0.63.0"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Install the published app
-        shell: powershell
-        run: |
-          $env:VESPER_APP = 'only'
-          Get-Content -Raw install.ps1 | Invoke-Expression
-      - name: Press Update and restart
-        shell: pwsh
-        env: { UPDATE_EARLY: "${{ matrix.early }}" }
-        run: node apps/desktop/tests/update-e2e.mjs "$env:LOCALAPPDATA\Programs\Vesper\Vesper.exe"
-      - name: Events
-        if: always()
+      - uses: actions/download-artifact@v4
+        with: { name: "app-${{ runner.os }}", path: app }
+      - name: Windows
+        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Get-WinEvent -LogName Application -MaxEvents 40 | Where-Object { $_.LevelDisplayName -in 'Error','Warning' -or $_.Message -match 'vesper' } | Format-List TimeCreated, ProviderName, Message
-          Get-ChildItem "$env:LOCALAPPDATA\Programs\Vesper" | Select-Object -First 12
-          Get-ChildItem $env:TEMP -Filter '*vesper*' -Force
+          $setup = (Get-ChildItem app -Filter *.exe).FullName
+          Start-Process $setup -ArgumentList '/S' -Wait
+          New-Item -ItemType Directory "C:\Te mp & Co" | Out-Null
+          $env:TEMP = "C:\Te mp & Co"; $env:TMP = $env:TEMP
+          node apps/desktop/tests/update-e2e.mjs "$env:LOCALAPPDATA\Programs\Vesper\Vesper.exe" 0.63.0
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p ~/Applications && ditto -x -k app/*.zip ~/Applications
+          node apps/desktop/tests/update-e2e.mjs ~/Applications/Vesper.app/Contents/MacOS/Vesper 0.63.0
+      - name: Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq libfuse2 xvfb
+          mkdir -p ~/Apps && cp app/*.AppImage ~/Apps/Vesper.AppImage && chmod +x ~/Apps/Vesper.AppImage
+          xvfb-run -a node apps/desktop/tests/update-e2e.mjs ~/Apps/Vesper.AppImage
+  terminal:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [published, fixed]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - shell: pwsh
+        run: |
+          if ('${{ matrix.code }}' -eq 'fixed') { uv tool install --python 3.12 . } else { uv tool install --python 3.12 "vesper-agent @ https://github.com/Kernel-Hunter/vesper/archive/v0.63.0.tar.gz" }
+          $bin = Join-Path (uv tool dir --bin) 'vesper.exe'
+          & $bin --version
+          $py = Join-Path (uv tool dir) 'vesper-agent\Scripts\python.exe'
+          $stamp = (Get-Item $bin).LastWriteTimeUtc
+          & $py -c "from vesper import updates; print(updates.install('v0.63.0'))"
+          for ($i = 0; $i -lt 60; $i++) { Start-Sleep 3; if ((Get-Item $bin -ErrorAction SilentlyContinue).LastWriteTimeUtc -gt $stamp -and -not (Get-Process uv -ErrorAction SilentlyContinue)) { break } }
+          Get-ChildItem $env:USERPROFILE\.vesper -Recurse -Filter update.* | ForEach-Object { $_.FullName; Get-Content $_.FullName }
+          Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'cmd.exe','find.exe','tasklist.exe' } | Select-Object Name, CommandLine | Format-List
+          if ((Get-Item $bin).LastWriteTimeUtc -le $stamp) { throw 'not updated' }
+          & $bin --version
