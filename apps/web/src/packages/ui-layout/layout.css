@@ -112,7 +112,7 @@ button.status:hover { background: var(--layer-1); color: var(--text); }
 }
 .update-card > svg { margin-top: 2px; color: var(--accent); flex: none; }
 .update-card strong { display: block; font-weight: 600; }
-.update-card span { display: block; color: var(--text-3); margin-top: 2px; line-height: 1.4; }
+.update-card span { display: block; color: var(--text-2); margin-top: 2px; line-height: 1.4; }
 .update-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
 .update-actions .btn { font-size: 12.5px; padding: 5px 11px; text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .update-card { animation: none; } }
