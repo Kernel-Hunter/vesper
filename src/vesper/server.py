@@ -758,7 +758,7 @@ class Engine:
 
         session.workspace.approve = session.workspace.ask = approve
         # Shown live by the app: output of a running command, and edits that needed no approval.
-        session.workspace.on_output = lambda line: turn.put(("output", {"line": line[:2000]}))
+        session.workspace.on_output = lambda line: turn.put(("output", {"line": line[:2000], "step": session.workspace.step}))
         session.workspace.on_helper = lambda line, call: turn.put(("output", {"line": line[:2000], "call": call}))
         session.workspace.on_auto = lambda action: turn.put(("auto", action))
         session.emit = lambda kind, data: turn.put((kind, data))  # checks show while they run

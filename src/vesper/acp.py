@@ -234,7 +234,7 @@ class AcpSession:
             return "no"
         name = action.get("tool", "")
         by = action.get("agent")  # one of the user's agents asks: its step is the one that shows
-        call_id = action.get("call") if by else next((cid for cid, n in reversed(list(self.open_tools.items())) if n == name), None)
+        call_id = action.get("call") if by else action.get("step") or next((cid for cid, n in reversed(list(self.open_tools.items())) if n == name), None)
         args = {k: v for k, v in action.items() if k in ("path", "command", "url", "server", "mcp_tool")}
         tool_call: dict = {"toolCallId": call_id or f"approval-{id(action)}", "title": (f"{by}: " if by else "") + tool_title(name, args),
                            "kind": KINDS.get(name, "other"), "status": "pending"}

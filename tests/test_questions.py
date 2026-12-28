@@ -23,7 +23,7 @@ def test_the_answer_goes_back_to_the_agent(tmp_path):
     out = ws.ask_user("Which database?", "- SQLite: one file\n2. Postgres\n\n* SQLite: one file")
     assert out == "The user answered: SQLite"
     assert seen == [{"kind": "question", "tool": "ask_user", "question": "Which database?",
-                     "options": ["SQLite: one file", "Postgres"], "multiple": False}]
+                     "options": ["SQLite: one file", "Postgres"], "multiple": False, "step": ""}]
 
 
 @pytest.mark.parametrize("options", ["SQLite | Postgres", '["SQLite", "Postgres"]', '[{"label": "SQLite"}, {"label": "Postgres"}]', "SQLite\nPostgres"])

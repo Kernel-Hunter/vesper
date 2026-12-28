@@ -29,6 +29,7 @@ const SCRIPTS = {
     tool('edit_file', { path: 'src/calc.py', old_string: 'return a - b', new_string: 'return a + b' }),
     tool('run_command', { command: 'python -c "import sys; sys.path.insert(0, \'src\'); import calc; print(\'sum\', calc.add(2, 3))"' }),
     tool('update_tasks', { tasks: '[x] Read the code\n[x] Fix it\n[x] Run it' }), 'The bug is fixed: `add` subtracted.'],
+  'two at once': [[tool('edit_file', { path: 'notes é.txt', old_string: 'one', new_string: 'uno' }), tool('edit_file', { path: 'notes é.txt', old_string: 'two', new_string: 'dos' })], 'Both lines are changed.'],
   'read only': [tool('run_command', { command: 'git status 2>&1' }), tool('grep', { pattern: 'def add' }), 'Nothing asked, nothing changed.'],
 }
 const model = createServer((req, res) => {
@@ -41,7 +42,7 @@ const model = createServer((req, res) => {
     const script = Object.entries(SCRIPTS).find(([k]) => text(messages[last]).toLowerCase().includes(k))?.[1] ?? ['A short title']
     const step = script[Math.min(messages.slice(last + 1).filter(m => m.role === 'assistant').length, script.length - 1)]
     const message = typeof step === 'string' ? { role: 'assistant', content: step }
-      : { role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_${Date.now()}`, type: 'function', function: { name: step.name, arguments: JSON.stringify(step.args) } }] }
+      : { role: 'assistant', content: null, tool_calls: [step].flat().map((call, index) => ({ index, id: `call_${Date.now()}_${index}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } })) }
     const finish = typeof step === 'string' ? 'stop' : 'tool_calls', usage = { prompt_tokens: 900, completion_tokens: 20, total_tokens: 920 }
     if (!stream) { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ id: 'c', object: 'chat.completion', created: 1, model: 'scripted', choices: [{ index: 0, message, finish_reason: finish }], usage })); return }
     res.setHeader('content-type', 'text/event-stream')
@@ -131,6 +132,13 @@ await sleep(500); await picture('7-commit')
 await js(`[...document.querySelectorAll('.rail-commit button')].find(b => /^Commit \\d/.test(b.textContent.trim()))?.click()`)
 await sleep(4000)
 check('the commit is made', git('log', '--oneline').trim().split('\n').length === 2, git('status', '--short'))
+await send('two at once')
+check('the first of two edits asks', await until(button('Always allow edits')))
+await click('Allow')
+check('then the second asks too', await until(`${button('Always allow edits')} && document.querySelector('.approval.waiting').innerText.includes('dos')`), await js('document.querySelector("main")?.innerText.slice(-500)'))
+await picture('8-second')
+await click('Allow')
+check('and both are made', await until(says('Both lines are changed')) && readFileSync(join(project, 'notes é.txt'), 'utf8') === 'uno\ndos\n')
 await send('read only')
 check('reading asks nothing', await until(says('Nothing asked, nothing changed'), 15), await js('document.querySelector("main")?.innerText.slice(-500)'))
 await picture('8-read')
