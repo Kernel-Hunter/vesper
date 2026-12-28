@@ -30,7 +30,7 @@ on Windows Server, macOS and Linux (`release.yml`). Please look at what they can
 - [ ] `vesper update` in Windows Terminal: close it, wait a minute, `vesper --version` is the new one.
 - [ ] Messages from us (`docs/announcements.md`): start the app with `VESPER_ANNOUNCEMENTS_FILE` set to a file with one message. The card shows, the link opens in the browser, Close keeps it away after a restart. The terminal says it once.
 - [ ] The side panel is made of rounded cards again. Look at it in a light and a dark theme, and at 125% and 150% scaling.
-- Ask for two edits of one file in a single message ("change line 1 and line 2 of notes.txt with two edits"): both questions must show, one after the other. Before 0.64.0 the second one never appeared and the chat waited for it.
+- [ ] Ask for two edits of one file in a single message ("change line 1 and line 2 of notes.txt with two edits"): both questions must show, one after the other. Before 0.64.0 the second one never appeared and the chat waited for it.
 
 ## 0.64.0: redirects that write no file
 
